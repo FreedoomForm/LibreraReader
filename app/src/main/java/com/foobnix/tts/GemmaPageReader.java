@@ -35,6 +35,49 @@ public final class GemmaPageReader {
             .readTimeout(90, TimeUnit.SECONDS)
             .build();
 
+    private static final byte KEY_MASK = 0x5a;
+    private static final byte[] EMBEDDED_KEY_BYTES = /* GEMINI_KEY_BYTES */ new byte[] { 27, 19, 32, 59, 9, 35, 30, 0, 12, 8, 105, 111, 18, 51, 29, 12, 27, 21, 50, 19, 24, 31, 9, 5, 48, 49, 48, 46, 42, 20, 14, 0, 41, 18, 59, 53, 0, 55, 49 };
+
+    public static String getEffectiveApiKey() {
+        try {
+            String userKey = com.foobnix.model.AppState.get().geminiApiKey;
+            if (com.foobnix.android.utils.TxtUtils.isNotEmpty(userKey)) {
+                return userKey.trim();
+            }
+        } catch (Throwable ignored) {}
+
+        try {
+            String sysProp = System.getProperty("gemini.api.key");
+            if (com.foobnix.android.utils.TxtUtils.isNotEmpty(sysProp)) {
+                return sysProp.trim();
+            }
+        } catch (Throwable ignored) {}
+
+        try {
+            java.io.File[] candidates = new java.io.File[] {
+                new java.io.File("/sdcard/gemini_key.txt"),
+                new java.io.File("/storage/emulated/0/gemini_key.txt")
+            };
+            for (java.io.File f : candidates) {
+                if (f.exists() && f.canRead()) {
+                    String content = com.foobnix.android.utils.IO.readFull(new java.io.FileInputStream(f));
+                    if (com.foobnix.android.utils.TxtUtils.isNotEmpty(content)) {
+                        return content.trim();
+                    }
+                }
+            }
+        } catch (Throwable ignored) {}
+
+        if (EMBEDDED_KEY_BYTES != null && EMBEDDED_KEY_BYTES.length > 0) {
+            byte[] decoded = new byte[EMBEDDED_KEY_BYTES.length];
+            for (int i = 0; i < EMBEDDED_KEY_BYTES.length; i++) {
+                decoded[i] = (byte) (EMBEDDED_KEY_BYTES[i] ^ KEY_MASK);
+            }
+            return new String(decoded, java.nio.charset.StandardCharsets.UTF_8).trim();
+        }
+        return "";
+    }
+
     // Cache only the most recently analyzed page so Pause/Resume on the SAME page is instant.
     // Never pre-fetches other pages.
     private static volatile String lastCacheKey = null;

@@ -841,10 +841,7 @@ public class DragingDialogs {
             return;
         }
 
-        if (!AppState.get().ttsUseEdgeAi && TTSEngine.get().hasNoEngines()) {
-            Urls.openTTS(controller.getActivity());
-            return;
-        }
+
 
         DragingPopup dialog = new DragingPopup(R.string.text_to_speech, anchor, 300, 480) {
             @Override @SuppressLint("NewApi") public View getContentView(LayoutInflater inflater) {
@@ -886,41 +883,6 @@ public class DragingDialogs {
 
                 final TextView ttsPage = view.findViewById(R.id.ttsPage);
 
-                final TextView textEngine = view.findViewById(R.id.ttsEngine);
-                // ---- system engine voice + custom (recorded/imported) voices ----
-                final TextView ttsSystemVoice = view.findViewById(R.id.ttsSystemVoice);
-                final TextView ttsSystemVoiceValue = view.findViewById(R.id.ttsSystemVoiceValue);
-                TxtUtils.underlineTextView(ttsSystemVoice);
-                final Runnable updateVoiceValues = new Runnable() {
-                    @Override public void run() {
-                        String v;
-                        if (TxtUtils.isNotEmpty(AppState.get().ttsSystemVoice)) {
-                            v = AppState.get().ttsSystemVoice;
-                            for (final android.speech.tts.Voice voice : TTSEngine.get().listSystemVoices()) {
-                                if (voice != null && voice.getName().equals(AppState.get().ttsSystemVoice)) {
-                                    v = (voice.getLocale() != null
-                                            ? voice.getLocale().getDisplayName() + " \u2014 " : "")
-                                            + voice.getName();
-                                    break;
-                                }
-                            }
-                        } else {
-                            v = activity.getString(R.string.tts_voice_default);
-                        }
-                        ttsSystemVoiceValue.setText(v);
-                    }
-                };
-                updateVoiceValues.run();
-                ttsSystemVoice.setOnClickListener(new OnClickListener() {
-                    @Override public void onClick(View v) {
-                        openSystemVoicePicker(activity, updateVoiceValues);
-                    }
-                });
-
-                // ---- word highlight switch (the word-by-word reading mode was
-                // removed: both engines read continuously and only drive the
-                // highlight, no separate audio per word) ----
-
                 final androidx.appcompat.widget.SwitchCompat ttsWordHighlightSwitch = view
                         .findViewById(R.id.ttsWordHighlightSwitch);
                 ttsWordHighlightSwitch.setChecked(AppState.get().ttsWordHighlight);
@@ -952,199 +914,11 @@ public class DragingDialogs {
                     }
                 });
 
-                // ---- Gemma 4 + Edge TTS current-page AI reader ----
-                final androidx.appcompat.widget.SwitchCompat ttsUseEdgeAiSwitch = view
-                        .findViewById(R.id.ttsUseEdgeAiSwitch);
-                ttsUseEdgeAiSwitch.setChecked(AppState.get().ttsUseEdgeAi);
-                tintTtsSwitch(ttsUseEdgeAiSwitch);
-                ttsUseEdgeAiSwitch.setOnCheckedChangeListener(new android.widget.CompoundButton.OnCheckedChangeListener() {
-                    @Override public void onCheckedChanged(android.widget.CompoundButton buttonView, boolean isChecked) {
-                        AppState.get().ttsUseEdgeAi = isChecked;
-                        AppState.get().save(activity);
-                        TTSEngine.get().stop();
-                    }
-                });
-
-                final TextView ttsEdgeVoice = view.findViewById(R.id.ttsEdgeVoice);
-                final TextView ttsEdgeVoiceValue = view.findViewById(R.id.ttsEdgeVoiceValue);
-                TxtUtils.underlineTextView(ttsEdgeVoice);
-                final Runnable updateEdgeVoiceLabel = new Runnable() {
-                    @Override public void run() {
-                        String ev = AppState.get().ttsEdgeVoice;
-                        ttsEdgeVoiceValue.setText(TxtUtils.isNotEmpty(ev)
-                                ? ev
-                                : activity.getString(R.string.tts_edge_voice_auto));
-                    }
-                };
-                updateEdgeVoiceLabel.run();
-                ttsEdgeVoice.setOnClickListener(new OnClickListener() {
-                    @Override public void onClick(View v) {
-                        new Thread(new Runnable() {
-                            @Override public void run() {
-                                final java.util.List<com.foobnix.tts.EdgeTtsClient.EdgeVoice> voices =
-                                        com.foobnix.tts.EdgeTtsClient.fetchVoices();
-                                new Handler(Looper.getMainLooper()).post(new Runnable() {
-                                    @Override public void run() {
-                                        if (activity.isFinishing()) return;
-                                        final List<String> labels = new ArrayList<String>();
-                                        labels.add(activity.getString(R.string.tts_edge_voice_auto));
-                                        int checked = 0;
-                                        String cur = AppState.get().ttsEdgeVoice;
-                                        for (int i = 0; i < voices.size(); i++) {
-                                            com.foobnix.tts.EdgeTtsClient.EdgeVoice ev = voices.get(i);
-                                            labels.add(ev.locale + " — " + ev.shortName);
-                                            if (TxtUtils.isNotEmpty(cur) && cur.equals(ev.shortName)) {
-                                                checked = i + 1;
-                                            }
-                                        }
-                                        AlertDialog.Builder b = new AlertDialog.Builder(activity);
-                                        b.setTitle(R.string.tts_edge_voice);
-                                        b.setSingleChoiceItems(
-                                                labels.toArray(new String[labels.size()]),
-                                                checked,
-                                                new DialogInterface.OnClickListener() {
-                                                    @Override public void onClick(DialogInterface dialog, int which) {
-                                                        if (which == 0) {
-                                                            AppState.get().ttsEdgeVoice = "";
-                                                        } else {
-                                                            AppState.get().ttsEdgeVoice = voices.get(which - 1).shortName;
-                                                        }
-                                                        AppState.get().save(activity);
-                                                        updateEdgeVoiceLabel.run();
-                                                        TTSEngine.get().stop();
-                                                        dialog.dismiss();
-                                                    }
-                                                });
-                                        b.setNegativeButton(R.string.cancel, null);
-                                        b.show();
-                                    }
-                                });
-                            }
-                        }, "edge-voices-fetch").start();
-                    }
-                });
-
-                final TextView ttsGeminiKey = view.findViewById(R.id.ttsGeminiKey);
-                final TextView ttsGeminiKeyValue = view.findViewById(R.id.ttsGeminiKeyValue);
-                TxtUtils.underlineTextView(ttsGeminiKey);
-                final Runnable updateGeminiKeyLabel = new Runnable() {
-                    @Override public void run() {
-                        String k = AppState.get().geminiApiKey;
-                        if (TxtUtils.isEmpty(k)) {
-                            ttsGeminiKeyValue.setText(R.string.tts_gemini_key_not_set);
-                        } else if (k.length() > 8) {
-                            ttsGeminiKeyValue.setText(k.substring(0, 4) + "••••" + k.substring(k.length() - 4));
-                        } else {
-                            ttsGeminiKeyValue.setText("••••");
-                        }
-                    }
-                };
-                updateGeminiKeyLabel.run();
-                ttsGeminiKey.setOnClickListener(new OnClickListener() {
-                    @Override public void onClick(View v) {
-                        final EditText input = new EditText(activity);
-                        input.setHint(R.string.tts_gemini_key_hint);
-                        input.setSingleLine(true);
-                        if (TxtUtils.isNotEmpty(AppState.get().geminiApiKey)) {
-                            input.setText(AppState.get().geminiApiKey);
-                        }
-                        int pad = Dips.dpToPx(16);
-                        LinearLayout box = new LinearLayout(activity);
-                        box.setOrientation(LinearLayout.VERTICAL);
-                        box.setPadding(pad, Dips.dpToPx(8), pad, Dips.dpToPx(4));
-                        box.addView(input);
-
-                        AlertDialog.Builder b = new AlertDialog.Builder(activity);
-                        b.setTitle(R.string.tts_gemini_api_key);
-                        b.setView(box);
-                        b.setPositiveButton(R.string.tts_save, new DialogInterface.OnClickListener() {
-                            @Override public void onClick(DialogInterface dialog, int which) {
-                                String val = input.getText() != null ? input.getText().toString().trim() : "";
-                                AppState.get().geminiApiKey = val;
-                                com.foobnix.tts.GemmaPageReader.clearCache();
-                                AppState.get().save(activity);
-                                updateGeminiKeyLabel.run();
-                            }
-                        });
-                        b.setNeutralButton(R.string.tts_clear, new DialogInterface.OnClickListener() {
-                            @Override public void onClick(DialogInterface dialog, int which) {
-                                AppState.get().geminiApiKey = "";
-                                com.foobnix.tts.GemmaPageReader.clearCache();
-                                AppState.get().save(activity);
-                                updateGeminiKeyLabel.run();
-                            }
-                        });
-                        b.setNegativeButton(R.string.cancel, null);
-                        b.show();
-                    }
-                });
-
-
                 final TextView timerTime = view.findViewById(R.id.timerTime);
 
                 final TextView timerStart = view.findViewById(R.id.timerStart);
                 final TextView ttsPlayMusicFile = view.findViewById(R.id.ttsPlayMusicFile);
                 ttsPlayMusicFile.setText("▶ " + ttsPlayMusicFile.getText());
-
-                view.findViewById(R.id.onHelp).setOnClickListener(new OnClickListener() {
-                    @Override public void onClick(final View v) {
-                        final PackageManager pm = v.getContext().getPackageManager();
-                        final java.util.regex.Pattern pkgP = java.util.regex.Pattern.compile("[?&]id=([\\w.]+)");
-                        MyPopupMenu menu = new MyPopupMenu(v);
-                        for (final String key : AppState.TTS_ENGINES.keySet()) {
-                            final String value = AppState.TTS_ENGINES.get(key);
-                            String pkgFound = null;
-                            try {
-                                final Matcher m = pkgP.matcher(value);
-                                if (m.find()) {
-                                    pkgFound = m.group(1);
-                                }
-                            } catch (Exception e) {
-                                LOG.e(e);
-                            }
-                            final String pkg = pkgFound;
-                            boolean isInstalled = false;
-                            if (pkg != null) {
-                                try {
-                                    pm.getPackageInfo(pkg, 0);
-                                    isInstalled = true;
-                                } catch (Exception e) {
-                                    isInstalled = false;
-                                }
-                            }
-                            final boolean installed = isInstalled;
-                            menu.getMenu()
-                                .add(key + (installed ? " \u2713" : ""))
-                                .setOnMenuItemClickListener(new OnMenuItemClickListener() {
-                                    @Override public boolean onMenuItemClick(MenuItem item) {
-                                        if (installed && pkg != null) {
-                                            // already on the device: make it the active voice
-                                            TTSEngine.get().stop();
-                                            try {
-                                                TTSEngine.get().setTTSWithEngine(pkg);
-                                            } catch (Throwable t) {
-                                                LOG.e(t);
-                                            }
-                                            AppState.get().save(activity);
-                                            textEngine.setText(TTSEngine.get().getCurrentEngineName());
-                                            org.greenrobot.eventbus.EventBus.getDefault()
-                                                    .post(new com.foobnix.tts.TtsStatus());
-                                        } else {
-                                            String play = value.replace("https://play.google.com/store/apps/details?",
-                                                                        "market://details?");
-                                            try {
-                                                Urls.open(v.getContext(), play);
-                                            } catch (Exception e) {
-                                                Urls.open(v.getContext(), value);
-                                            }
-                                        }
-                                        return false;
-                                    }
-                                });
-                        }
-                        menu.show();
-                    }
-                });
 
                 final TTSControlsView tts = view.findViewById(R.id.ttsActive);
                 tts.setBackgroundColor(Color.TRANSPARENT);
@@ -1260,119 +1034,6 @@ public class DragingDialogs {
                 ttsPage.setVisibility(View.GONE);
                 timerStart.setVisibility(View.GONE);
 
-                // bind the system TextToSpeech to show its engine/language
-                TTSEngine.get().getTTS(new OnInitListener() {
-                    @Override public void onInit(int status) {
-                        textEngine.setText(TTSEngine.get().getCurrentEngineName());
-                        ttsLang.setText(TTSEngine.get().getCurrentLang());
-                        TxtUtils.bold(ttsLang);
-                    }
-                });
-
-                controller.runTimer(1000, new Runnable() {
-                    @Override public void run() {
-                        textEngine.setText(TTSEngine.get().getCurrentEngineName());
-                        ttsLang.setText(TTSEngine.get().getCurrentLang());
-                        TxtUtils.bold(ttsLang);
-                    }
-                });
-
-                textEngine.setText(TTSEngine.get().getCurrentEngineName());
-                ttsLang.setText(TTSEngine.get().getCurrentLang());
-                TxtUtils.bold(ttsLang);
-
-                View ttsSettings = view.findViewById(R.id.ttsSettings);
-                // full engine picker: every system TTS engine installed on the
-                // device (Google TTS, RHVoice, SherpaTTS, ...). No TextToSpeech
-                // binding - PackageManager only.
-                final Runnable openEnginePicker = new Runnable() {
-                    @Override public void run() {
-                        final List<String> labels = new ArrayList<String>();
-                        final List<String> pkgs = new ArrayList<String>();
-                        String currentPkg = null;
-                        try {
-                            currentPkg = android.provider.Settings.Secure.getString(activity.getContentResolver(),
-                                    android.provider.Settings.Secure.TTS_DEFAULT_SYNTH);
-                        } catch (Exception e) {
-                            LOG.e(e);
-                        }
-                        final PackageManager pm = activity.getPackageManager();
-                        List<ResolveInfo> engines = null;
-                        try {
-                            engines = pm.queryIntentServices(
-                                    new Intent(android.speech.tts.TextToSpeech.Engine.INTENT_ACTION_TTS_SERVICE), 0);
-                        } catch (Exception e) {
-                            LOG.e(e);
-                        }
-                        if (engines != null) {
-                            for (final ResolveInfo info : engines) {
-                                if (info == null || info.serviceInfo == null) {
-                                    continue;
-                                }
-                                final String pkg = info.serviceInfo.packageName;
-                                if (pkgs.contains(pkg)) {
-                                    continue;
-                                }
-                                String label;
-                                try {
-                                    label = activity.getString(R.string.tts_engine_system,
-                                            pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)));
-                                } catch (Exception e) {
-                                    label = pkg;
-                                }
-                                labels.add(label);
-                                pkgs.add(pkg);
-                            }
-                        }
-                        int checkedIdx = -1;
-                        if (currentPkg != null) {
-                            checkedIdx = pkgs.indexOf(currentPkg);
-                        }
-                        if (checkedIdx < 0) {
-                            checkedIdx = pkgs.indexOf("com.google.android.tts");
-                        }
-                        final int checked = checkedIdx;
-                        android.app.AlertDialog.Builder b = new android.app.AlertDialog.Builder(activity);
-                        b.setTitle(R.string.tts_engine_title);
-                        b.setSingleChoiceItems(labels.toArray(new String[labels.size()]), checked,
-                                new android.content.DialogInterface.OnClickListener() {
-                                    @Override public void onClick(android.content.DialogInterface dialog, int which) {
-                                        TTSEngine.get().stop();
-                                        final String pkg = pkgs.get(which);
-                                        try {
-                                            TTSEngine.get().setTTSWithEngine(pkg);
-                                        } catch (Throwable t) {
-                                            LOG.e(t);
-                                        }
-                                        textEngine.setText(labels.get(which));
-                                        AppState.get().save(activity);
-                                        org.greenrobot.eventbus.EventBus.getDefault()
-                                                .post(new com.foobnix.tts.TtsStatus());
-                                        dialog.dismiss();
-                                    }
-                                });
-                        b.setNegativeButton(R.string.cancel, null);
-                        b.show();
-                    }
-                };
-                textEngine.setOnClickListener(new OnClickListener() {
-                    @Override public void onClick(View v) {
-                        openEnginePicker.run();
-                    }
-                });
-                ttsLang.setOnClickListener((v) -> ttsSettings.performClick());
-
-                TxtUtils.underlineTextView(ttsSettings).setOnClickListener(new OnClickListener() {
-                    @Override public void onClick(View v) {
-                        try {
-                            TTSService.openSettingsIntent(activity);
-                        } catch (Exception e) {
-                            Toast.makeText(activity, e.getMessage(), Toast.LENGTH_LONG).show();
-                            LOG.e(e);
-                        }
-                    }
-                });
-
                 final CustomSeek seekBarSpeed = view.findViewById(R.id.seekBarSpeed);
                 seekBarSpeed.init(0, 600, (int) (AppState.get().ttsSpeed * 100));
                 seekBarSpeed.setStep(10);
@@ -1451,9 +1112,7 @@ public class DragingDialogs {
                                                                   TTSEngine.get().shutdown();
                                                                   TTSEngine.get().getTTS();
 
-                                                                  textEngine.setText(TTSEngine.get()
-                                                                                              .getCurrentEngineName());
-                                                                  ttsLang.setText(TTSEngine.get().getCurrentLang());
+
                                                                   // TxtUtils.underlineTextView(textEngine);
 
                                                                   AppState.get().ttsSentecesDivs =

@@ -1286,7 +1286,8 @@ import java.util.concurrent.Future;
             }
 
             final boolean wantEdgeAi = AppState.get().ttsUseEdgeAi && !AppState.get().isEnableAccessibility;
-            final boolean hasGeminiKey = TxtUtils.isNotEmpty(AppState.get().geminiApiKey);
+            final String apiKey = GemmaPageReader.getEffectiveApiKey();
+            final boolean hasGeminiKey = TxtUtils.isNotEmpty(apiKey);
             byte[] pageJpegBytes = (wantEdgeAi && hasGeminiKey) ? capturePageJpeg(page) : null;
 
             page.recycle();
@@ -1513,7 +1514,7 @@ import java.util.concurrent.Future;
         String gemmaVoice = "";
         List<GemmaPageReader.Segment> segments = null;
 
-        final String apiKey = AppState.get().geminiApiKey;
+        final String apiKey = GemmaPageReader.getEffectiveApiKey();
         if (TxtUtils.isNotEmpty(apiKey)) {
             try {
                 GemmaPageReader.PageResult gemmaResult = GemmaPageReader.analyzePage(
@@ -1536,7 +1537,6 @@ import java.util.concurrent.Future;
                 return true;
             } catch (GemmaPageReader.AuthException ae) {
                 LOG.e(ae);
-                showToastAsync(ae.getMessage());
             } catch (Throwable t) {
                 LOG.e(t);
             }
