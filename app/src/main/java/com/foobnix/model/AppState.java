@@ -421,6 +421,10 @@ public class AppState {
     // abbreviations to full words, make numbers speech friendly and drop junk
     // lines (page numbers, watermarks, urls). A local deterministic pipeline.
     public volatile boolean ttsCleanText = true;
+    // Current-page Gemma 4 multimodal preparation + Microsoft Edge TTS reading
+    public volatile boolean ttsUseEdgeAi = true;
+    public volatile String ttsEdgeVoice = "";
+    public volatile String geminiApiKey = "";
     @IgnoreHashCode public boolean isEnalbeTTSReplacements = true;
     public boolean isReferenceMode = false;
     public boolean isShowPageNumbers = false;

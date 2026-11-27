@@ -723,4 +723,12 @@
     <string name="tts_engine_google_local">Google TTS (local)</string>
     <string name="tts_installed">installed</string>
     <string name="tts_continues_in_background">Reading continues in the background - tap the notification to return</string>
+    <string name="tts_edge_ai_title">Gemma 4 + Edge TTS (current page AI)</string>
+    <string name="tts_gemini_api_key">Gemini API Key</string>
+    <string name="tts_gemini_key_hint">Paste AIza... key for Gemma 4 26B</string>
+    <string name="tts_gemini_key_not_set">Not set (Edge TTS only)</string>
+    <string name="tts_edge_voice">Edge AI Voice</string>
+    <string name="tts_edge_voice_auto">Auto (match page language)</string>
+    <string name="tts_save">Save</string>
+    <string name="tts_clear">Clear</string>
 </resources>

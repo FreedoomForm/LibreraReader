@@ -1,0 +1,389 @@
+package com.foobnix.tts;
+
+import android.graphics.RectF;
+import android.util.Base64;
+
+import com.foobnix.android.utils.LOG;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
+
+import okhttp3.Call;
+import okhttp3.MediaType;
+import okhttp3.OkHttpClient;
+import okhttp3.Request;
+import okhttp3.RequestBody;
+import okhttp3.Response;
+
+public final class GemmaPageReader {
+
+    public static final String MODEL_ID = "gemma-4-26b-a4b-it";
+    private static final String ENDPOINT =
+            "https://generativelanguage.googleapis.com/v1beta/models/" + MODEL_ID + ":generateContent";
+    private static final MediaType JSON_MEDIA = MediaType.parse("application/json; charset=utf-8");
+
+    private static final OkHttpClient HTTP_CLIENT = new OkHttpClient.Builder()
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .writeTimeout(30, TimeUnit.SECONDS)
+            .readTimeout(90, TimeUnit.SECONDS)
+            .build();
+
+    // Cache only the most recently analyzed page so Pause/Resume on the SAME page is instant.
+    // Never pre-fetches other pages.
+    private static volatile String lastCacheKey = null;
+    private static volatile PageResult lastCacheResult = null;
+
+    public static final class Segment {
+        public final boolean isVisual;
+        public final String text;
+        public final RectF box; // normalized 0..1 page coordinates, or null
+
+        public Segment(boolean isVisual, String text, RectF box) {
+            this.isVisual = isVisual;
+            this.text = text;
+            this.box = box;
+        }
+    }
+
+    public static final class PageResult {
+        public final String languageCode;
+        public final String recommendedVoice;
+        public final List<Segment> segments;
+
+        public PageResult(String languageCode, String recommendedVoice, List<Segment> segments) {
+            this.languageCode = languageCode;
+            this.recommendedVoice = recommendedVoice;
+            this.segments = segments;
+        }
+    }
+
+    public static final class AuthException extends IOException {
+        public AuthException(String msg) {
+            super(msg);
+        }
+    }
+
+    public static final class CancelledException extends IOException {
+        public CancelledException() {
+            super("Cancelled");
+        }
+    }
+
+    private GemmaPageReader() {
+    }
+
+    public static void clearCache() {
+        lastCacheKey = null;
+        lastCacheResult = null;
+    }
+
+    public static PageResult analyzePage(
+            final String apiKey,
+            final String bookPath,
+            final int pageNumber,
+            final byte[] pageJpegBytes,
+            final String rawText,
+            final String configuredVoice,
+            final EdgeTtsClient.CancelCheck cancel) throws IOException {
+
+        if (apiKey == null || apiKey.trim().isEmpty()) {
+            throw new AuthException("Gemini API key is empty");
+        }
+        if (cancel != null && cancel.isCancelled()) {
+            throw new CancelledException();
+        }
+
+        final String trimmedText = rawText == null ? "" : rawText.trim();
+        final String safeText = trimmedText.length() > 9000 ? trimmedText.substring(0, 9000) : trimmedText;
+        final String keyMaterial = (bookPath == null ? "" : bookPath)
+                + "|" + pageNumber
+                + "|" + safeText.hashCode()
+                + "|" + (pageJpegBytes != null ? pageJpegBytes.length : 0);
+
+        if (keyMaterial.equals(lastCacheKey) && lastCacheResult != null) {
+            return lastCacheResult;
+        }
+
+        final String requestJson = buildRequestJson(pageJpegBytes, safeText, configuredVoice);
+        final String cleanKey = apiKey.trim();
+
+        int attempt = 0;
+        while (true) {
+            if (cancel != null && cancel.isCancelled()) {
+                throw new CancelledException();
+            }
+            attempt++;
+            final AtomicReference<Call> callRef = new AtomicReference<Call>();
+            try {
+                Request req = new Request.Builder()
+                        .url(ENDPOINT)
+                        .header("Content-Type", "application/json")
+                        .header("x-goog-api-key", cleanKey)
+                        .post(RequestBody.create(JSON_MEDIA, requestJson))
+                        .build();
+
+                Call call = HTTP_CLIENT.newCall(req);
+                callRef.set(call);
+
+                // Monitor cancellation while HTTP call is in flight
+                Thread watcher = null;
+                final boolean[] callFinished = new boolean[]{false};
+                if (cancel != null) {
+                    watcher = new Thread(new Runnable() {
+                        @Override
+                        public void run() {
+                            while (!callFinished[0]) {
+                                if (cancel.isCancelled()) {
+                                    Call c = callRef.get();
+                                    if (c != null) {
+                                        c.cancel();
+                                    }
+                                    return;
+                                }
+                                try {
+                                    Thread.sleep(120);
+                                } catch (InterruptedException ignored) {
+                                    return;
+                                }
+                            }
+                        }
+                    }, "gemma-cancel-watch");
+                    watcher.start();
+                }
+
+                int statusCode;
+                String respBody;
+                try (Response resp = call.execute()) {
+                    statusCode = resp.code();
+                    respBody = resp.body() != null ? resp.body().string() : "";
+                } finally {
+                    callFinished[0] = true;
+                }
+
+                if (cancel != null && cancel.isCancelled()) {
+                    throw new CancelledException();
+                }
+
+                if (statusCode >= 200 && statusCode < 300) {
+                    PageResult parsed = parseGeminiResponse(respBody);
+                    if (parsed != null && !parsed.segments.isEmpty()) {
+                        lastCacheKey = keyMaterial;
+                        lastCacheResult = parsed;
+                        return parsed;
+                    }
+                    // Empty/malformed output on 200 - retry cleanly once or twice, otherwise fail over
+                    if (attempt >= 3) {
+                        throw new IOException("Gemma returned empty segments");
+                    }
+                } else if (statusCode == 400 || statusCode == 401 || statusCode == 403 || statusCode == 404) {
+                    throw new AuthException("Gemini API error (" + statusCode + "): " + extractApiError(respBody));
+                } else {
+                    // 503 high demand, 429 rate limit, 500/502/504 transient errors -> retry indefinitely
+                    LOG.d("GemmaPageReader retryable HTTP", statusCode, "attempt", attempt);
+                }
+            } catch (AuthException ae) {
+                throw ae;
+            } catch (CancelledException ce) {
+                throw ce;
+            } catch (IOException ioe) {
+                if (cancel != null && cancel.isCancelled()) {
+                    throw new CancelledException();
+                }
+                LOG.d("GemmaPageReader network/retryable error attempt", attempt, ioe.getMessage());
+            }
+
+            // Exponential backoff capped at 10s (sliced every 150ms for instant pause/stop responsiveness)
+            long delayMs = Math.min(10_000L, 1_500L * (1L << Math.min(attempt - 1, 3)));
+            long end = System.currentTimeMillis() + delayMs;
+            while (System.currentTimeMillis() < end) {
+                if (cancel != null && cancel.isCancelled()) {
+                    throw new CancelledException();
+                }
+                try {
+                    Thread.sleep(150);
+                } catch (InterruptedException ie) {
+                    Thread.currentThread().interrupt();
+                    throw new CancelledException();
+                }
+            }
+        }
+    }
+
+    private static String buildRequestJson(byte[] pageJpegBytes, String rawText, String configuredVoice) {
+        try {
+            StringBuilder prompt = new StringBuilder();
+            prompt.append("You are preparing a SINGLE book/PDF page for natural audiobook narration via Microsoft Edge TTS.\n")
+                    .append("Inspect both the attached page image (if present) and the extracted OCR/HTML text below.\n\n")
+                    .append("Tasks:\n")
+                    .append("1. Detect the primary language of this page (`languageCode`, e.g. \"ru\", \"en\", \"uk\", \"de\", \"fr\", \"es\").\n")
+                    .append("2. Recommend an Edge Neural voice matching that language (`recommendedVoice`, e.g. \"ru-RU-DmitryNeural\", \"en-US-AndrewMultilingualNeural\").");
+            if (configuredVoice != null && !configuredVoice.trim().isEmpty()) {
+                prompt.append(" (User preferred voice: ").append(configuredVoice.trim()).append(").");
+            }
+            prompt.append("\n")
+                    .append("3. Output ordered `segments` in top-to-bottom natural reading order for THIS PAGE ONLY:\n")
+                    .append("   - For text blocks (`kind`: \"text\"): rewrite/smooth the text so it sounds completely natural when read aloud by TTS (fix line-break hyphens, merge broken lines, ignore standalone page numbers/running headers/watermarks, expand symbols cleanly), while keeping core vocabulary faithful to the printed words so word highlighting aligns well. Include `box`: [ymin, xmin, ymax, xmax] (integers 0..1000) covering that paragraph/block on the page.\n")
+                    .append("   - For meaningful figures, diagrams, charts, tables, equations rendered as graphics, photos, or illustrations (`kind`: \"visual\"): insert them at the exact point in reading order where a narrator should describe them. Set `text` to a clear, concise spoken description in the page's language, and `box` to the exact normalized bounding box [ymin, xmin, ymax, xmax] (0..1000 integers) around that visual element on the page image.\n")
+                    .append("   - Skip purely decorative page borders or tiny icons.\n\n")
+                    .append("Return STRICT JSON ONLY with this schema:\n")
+                    .append("{\"languageCode\":\"...\",\"recommendedVoice\":\"...\",\"segments\":[{\"kind\":\"text\"|\"visual\",\"text\":\"...\",\"box\":[ymin,xmin,ymax,xmax]}]}\n\n");
+
+            if (!rawText.isEmpty()) {
+                prompt.append("Extracted page text:\n\"\"\"\n").append(rawText).append("\n\"\"\"");
+            } else {
+                prompt.append("Extracted page text is empty (this may be a scanned page or full-page illustration/diagram). Read or describe everything visible on the page.");
+            }
+
+            JSONArray parts = new JSONArray();
+            if (pageJpegBytes != null && pageJpegBytes.length > 0) {
+                JSONObject inlineData = new JSONObject();
+                inlineData.put("mimeType", "image/jpeg");
+                inlineData.put("data", Base64.encodeToString(pageJpegBytes, Base64.NO_WRAP));
+                JSONObject imgPart = new JSONObject();
+                imgPart.put("inlineData", inlineData);
+                parts.put(imgPart);
+            }
+            JSONObject textPart = new JSONObject();
+            textPart.put("text", prompt.toString());
+            parts.put(textPart);
+
+            JSONObject content = new JSONObject();
+            content.put("role", "user");
+            content.put("parts", parts);
+
+            JSONObject genCfg = new JSONObject();
+            genCfg.put("temperature", 0.2);
+            genCfg.put("responseMimeType", "application/json");
+
+            JSONObject root = new JSONObject();
+            root.put("contents", new JSONArray().put(content));
+            root.put("generationConfig", genCfg);
+            return root.toString();
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    static PageResult parseGeminiResponse(String responseBody) {
+        try {
+            JSONObject root = new JSONObject(responseBody);
+            JSONArray candidates = root.optJSONArray("candidates");
+            if (candidates == null || candidates.length() == 0) {
+                return null;
+            }
+            JSONObject first = candidates.optJSONObject(0);
+            if (first == null) return null;
+            JSONObject content = first.optJSONObject("content");
+            if (content == null) return null;
+            JSONArray parts = content.optJSONArray("parts");
+            if (parts == null) return null;
+
+            StringBuilder textBuilder = new StringBuilder();
+            for (int i = 0; i < parts.length(); i++) {
+                JSONObject p = parts.optJSONObject(i);
+                if (p == null) continue;
+                if (p.optBoolean("thought", false)) {
+                    continue;
+                }
+                String t = p.optString("text", "");
+                if (!t.isEmpty()) {
+                    textBuilder.append(t);
+                }
+            }
+            String jsonText = stripJsonFences(textBuilder.toString());
+            if (jsonText.isEmpty()) {
+                return null;
+            }
+            JSONObject obj = new JSONObject(jsonText);
+            String lang = obj.optString("languageCode", "");
+            String voice = obj.optString("recommendedVoice", "");
+            JSONArray segArr = obj.optJSONArray("segments");
+            List<Segment> segments = new ArrayList<Segment>();
+            if (segArr != null) {
+                for (int i = 0; i < segArr.length(); i++) {
+                    JSONObject s = segArr.optJSONObject(i);
+                    if (s == null) continue;
+                    String text = s.optString("text", "").trim();
+                    if (text.isEmpty()) continue;
+                    String kind = s.optString("kind", "text").trim().toLowerCase(Locale.US);
+                    boolean isVisual = "visual".equals(kind) || "image".equals(kind) || "figure".equals(kind);
+                    RectF rect = parseBox(s.optJSONArray("box"));
+                    segments.add(new Segment(isVisual, text, rect));
+                }
+            }
+            return new PageResult(lang, voice, segments);
+        } catch (Throwable t) {
+            LOG.e(t);
+            return null;
+        }
+    }
+
+    private static RectF parseBox(JSONArray arr) {
+        if (arr == null || arr.length() < 4) {
+            return null;
+        }
+        float ymin = (float) arr.optDouble(0, -1);
+        float xmin = (float) arr.optDouble(1, -1);
+        float ymax = (float) arr.optDouble(2, -1);
+        float xmax = (float) arr.optDouble(3, -1);
+        if (ymin < 0 || xmin < 0 || ymax <= ymin || xmax <= xmin) {
+            return null;
+        }
+        // Normalize from 0..1000 (or keep 0..1 if already normalized)
+        float scale = (ymax > 1.5f || xmax > 1.5f) ? 1000f : 1f;
+        float left = clamp01(xmin / scale);
+        float top = clamp01(ymin / scale);
+        float right = clamp01(xmax / scale);
+        float bottom = clamp01(ymax / scale);
+        if (right <= left || bottom <= top) {
+            return null;
+        }
+        return new RectF(left, top, right, bottom);
+    }
+
+    private static float clamp01(float v) {
+        return Math.max(0f, Math.min(1f, v));
+    }
+
+    private static String stripJsonFences(String s) {
+        if (s == null) return "";
+        String t = s.trim();
+        if (t.startsWith("```")) {
+            int nl = t.indexOf('\n');
+            if (nl >= 0) {
+                t = t.substring(nl + 1);
+            }
+            int end = t.lastIndexOf("```");
+            if (end >= 0) {
+                t = t.substring(0, end);
+            }
+            t = t.trim();
+        }
+        int firstBrace = t.indexOf('{');
+        int lastBrace = t.lastIndexOf('}');
+        if (firstBrace >= 0 && lastBrace > firstBrace) {
+            t = t.substring(firstBrace, lastBrace + 1);
+        }
+        return t;
+    }
+
+    private static String extractApiError(String body) {
+        try {
+            JSONObject obj = new JSONObject(body);
+            JSONObject err = obj.optJSONObject("error");
+            if (err != null) {
+                String msg = err.optString("message", "");
+                if (!msg.isEmpty()) return msg;
+            }
+        } catch (Throwable ignored) {
+        }
+        return body != null && body.length() > 160 ? body.substring(0, 160) : (body == null ? "" : body);
+    }
+}

@@ -1,0 +1,605 @@
+package com.foobnix.tts;
+
+import com.foobnix.android.utils.LOG;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.SecureRandom;
+import java.text.SimpleDateFormat;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.Date;
+import java.util.List;
+import java.util.Locale;
+import java.util.TimeZone;
+import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+import okhttp3.OkHttpClient;
+import okhttp3.Request;
+import okhttp3.Response;
+import okhttp3.WebSocket;
+import okhttp3.WebSocketListener;
+import okio.ByteString;
+
+public final class EdgeTtsClient {
+
+    public static final String TRUSTED_CLIENT_TOKEN = "6A5AA1D4EAFF4E9FB37E23D68491D6F4";
+    public static final String WSS_URL = "wss://api.msedgeservices.com/tts/cognitiveservices/websocket/v1";
+    public static final String VOICES_URL = "https://speech.platform.bing.com/consumer/speech/synthesize/readaloud/voices/list";
+    public static final String HEAD_URL = "https://api.msedgeservices.com/";
+    public static final String VERSION_MS_GEC = "1-155.0.4283.45";
+    public static final String OUTPUT_FORMAT = "audio-24khz-48kbitrate-mono-mp3";
+    public static final String ORIGIN = "chrome-extension://jdiccldimpdaibmpdkjnbmckianbfold";
+    public static final String USER_AGENT =
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/155.0.0.0 Safari/537.36 Edg/155.0.0.0";
+
+    private static final Pattern PATH_PATTERN = Pattern.compile("Path:([^\\r\\n]*)", Pattern.CASE_INSENSITIVE);
+    private static final long WIN_EPOCH_SEC = 11644473600L;
+    private static final SecureRandom RANDOM = new SecureRandom();
+
+    private static volatile long clockOffsetMs = 0L;
+    private static volatile List<EdgeVoice> cachedVoices = null;
+    private static volatile long cachedVoicesExpiryMs = 0L;
+
+    private static final OkHttpClient WS_CLIENT = new OkHttpClient.Builder()
+            .connectTimeout(6, TimeUnit.SECONDS)
+            .readTimeout(15, TimeUnit.SECONDS)
+            .writeTimeout(10, TimeUnit.SECONDS)
+            .pingInterval(20, TimeUnit.SECONDS)
+            .build();
+
+    private static final OkHttpClient HTTP_CLIENT = new OkHttpClient.Builder()
+            .connectTimeout(6, TimeUnit.SECONDS)
+            .readTimeout(12, TimeUnit.SECONDS)
+            .build();
+
+    public interface CancelCheck {
+        boolean isCancelled();
+    }
+
+    public static final class WordBoundary {
+        public final long offsetMs;
+        public final long durationMs;
+        public final String text;
+
+        public WordBoundary(long offsetMs, long durationMs, String text) {
+            this.offsetMs = offsetMs;
+            this.durationMs = durationMs;
+            this.text = text;
+        }
+    }
+
+    public static final class SynthesisResult {
+        public final File audioFile;
+        public final List<WordBoundary> wordBoundaries;
+
+        public SynthesisResult(File audioFile, List<WordBoundary> wordBoundaries) {
+            this.audioFile = audioFile;
+            this.wordBoundaries = wordBoundaries;
+        }
+    }
+
+    public static final class EdgeVoice {
+        public final String shortName;
+        public final String locale;
+        public final String gender;
+        public final String friendlyName;
+
+        public EdgeVoice(String shortName, String locale, String gender, String friendlyName) {
+            this.shortName = shortName;
+            this.locale = locale;
+            this.gender = gender;
+            this.friendlyName = friendlyName;
+        }
+    }
+
+    private EdgeTtsClient() {
+    }
+
+    public static String generateSecMsGec(long nowMs) {
+        try {
+            long ticks = (nowMs / 1000L) + WIN_EPOCH_SEC;
+            long rounded = ticks - (ticks % 300L);
+            long windowsTicks = rounded * 10_000_000L;
+            String raw = windowsTicks + TRUSTED_CLIENT_TOKEN;
+            MessageDigest md = MessageDigest.getInstance("SHA-256");
+            byte[] digest = md.digest(raw.getBytes(StandardCharsets.UTF_8));
+            StringBuilder sb = new StringBuilder(digest.length * 2);
+            for (byte b : digest) {
+                sb.append(String.format(Locale.US, "%02X", b & 0xFF));
+            }
+            return sb.toString();
+        } catch (Exception e) {
+            throw new IllegalStateException("SHA-256 unavailable", e);
+        }
+    }
+
+    private static String randomHex32Upper() {
+        byte[] bytes = new byte[16];
+        RANDOM.nextBytes(bytes);
+        StringBuilder sb = new StringBuilder(32);
+        for (byte b : bytes) {
+            sb.append(String.format(Locale.US, "%02X", b & 0xFF));
+        }
+        return sb.toString();
+    }
+
+    private static String nowTimestamp() {
+        SimpleDateFormat fmt = new SimpleDateFormat("EEE MMM dd yyyy HH:mm:ss 'GMT+0000 (Coordinated Universal Time)'", Locale.US);
+        fmt.setTimeZone(TimeZone.getTimeZone("UTC"));
+        return fmt.format(new Date(System.currentTimeMillis() + clockOffsetMs));
+    }
+
+    private static boolean refreshClockOffset() {
+        try {
+            Request req = new Request.Builder()
+                    .url(HEAD_URL)
+                    .head()
+                    .header("User-Agent", USER_AGENT)
+                    .build();
+            try (Response resp = HTTP_CLIENT.newCall(req).execute()) {
+                String dateStr = resp.header("Date");
+                if (dateStr != null) {
+                    SimpleDateFormat rfc1123 = new SimpleDateFormat("EEE, dd MMM yyyy HH:mm:ss zzz", Locale.US);
+                    Date serverDate = rfc1123.parse(dateStr);
+                    if (serverDate != null) {
+                        clockOffsetMs = serverDate.getTime() - System.currentTimeMillis();
+                        return true;
+                    }
+                }
+            }
+        } catch (Throwable t) {
+            LOG.e(t);
+        }
+        return false;
+    }
+
+    public static SynthesisResult synthesize(
+            final String text,
+            final String voiceName,
+            final float speed,
+            final float pitch,
+            final File outFile,
+            final CancelCheck cancel) throws IOException {
+        if (text == null || text.trim().isEmpty()) {
+            throw new IOException("Empty text for Edge TTS");
+        }
+        if (cancel != null && cancel.isCancelled()) {
+            throw new IOException("Cancelled");
+        }
+        try {
+            return synthesizeOnce(text, voiceName, speed, pitch, outFile, cancel);
+        } catch (HandshakeRetryException retryEx) {
+            if (cancel != null && cancel.isCancelled()) {
+                throw new IOException("Cancelled");
+            }
+            if (refreshClockOffset()) {
+                return synthesizeOnce(text, voiceName, speed, pitch, outFile, cancel);
+            }
+            throw new IOException(retryEx.getMessage(), retryEx);
+        }
+    }
+
+    private static final class HandshakeRetryException extends IOException {
+        HandshakeRetryException(String msg, Throwable cause) {
+            super(msg, cause);
+        }
+    }
+
+    private static SynthesisResult synthesizeOnce(
+            final String text,
+            final String voiceName,
+            final float speed,
+            final float pitch,
+            final File outFile,
+            final CancelCheck cancel) throws IOException {
+
+        final String requestId = UUID.randomUUID().toString();
+        final String secMsGec = generateSecMsGec(System.currentTimeMillis() + clockOffsetMs);
+        final String url = WSS_URL
+                + "?Ocp-Apim-Subscription-Key=" + TRUSTED_CLIENT_TOKEN
+                + "&Sec-MS-GEC=" + secMsGec
+                + "&Sec-MS-GEC-Version=" + VERSION_MS_GEC
+                + "&ConnectionId=" + requestId;
+
+        final String safeVoice = (voiceName != null && !voiceName.trim().isEmpty())
+                ? voiceName.trim()
+                : "en-US-AndrewMultilingualNeural";
+
+        final float clampedSpeed = Math.max(0.25f, Math.min(2.5f, speed));
+        final int ratePct = Math.round((clampedSpeed - 1.0f) * 100f);
+        final String rateAttr = (ratePct >= 0 ? "+" : "") + ratePct + "%";
+
+        final float clampedPitch = Math.max(0.5f, Math.min(2.0f, pitch));
+        final int pitchHz = Math.round((clampedPitch - 1.0f) * 50f);
+        final String pitchAttr = (pitchHz >= 0 ? "+" : "") + pitchHz + "Hz";
+
+        final String timestamp = nowTimestamp();
+        final String configMsg = "X-Timestamp:" + timestamp
+                + "\r\nContent-Type:application/json; charset=utf-8"
+                + "\r\nPath:speech.config\r\n\r\n"
+                + "{\"context\":{\"synthesis\":{\"audio\":{\"metadataoptions\":{\"sentenceBoundaryEnabled\":true,\"wordBoundaryEnabled\":true},\"outputFormat\":\""
+                + OUTPUT_FORMAT + "\"}}}}";
+
+        final String ssml = "<speak version=\"1.0\" xmlns=\"http://www.w3.org/2001/10/synthesis\" "
+                + "xmlns:mstts=\"https://www.w3.org/2001/mstts\" xml:lang=\"en-US\">"
+                + "<voice name=\"" + escapeXml(safeVoice) + "\">"
+                + "<prosody pitch=\"" + pitchAttr + "\" rate=\"" + rateAttr + "\" volume=\"+0%\">"
+                + escapeXml(text)
+                + "</prosody></voice></speak>";
+
+        final String ssmlMsg = "X-RequestId:" + requestId
+                + "\r\nContent-Type:application/ssml+xml"
+                + "\r\nX-Timestamp:" + timestamp
+                + "\r\nPath:ssml\r\n\r\n" + ssml;
+
+        final Request request = new Request.Builder()
+                .url(url)
+                .header("Pragma", "no-cache")
+                .header("Cache-Control", "no-cache")
+                .header("Origin", ORIGIN)
+                .header("User-Agent", USER_AGENT)
+                .header("Accept-Language", "en-US,en;q=0.9")
+                .header("Cookie", "MUID=" + randomHex32Upper())
+                .build();
+
+        final CountDownLatch doneLatch = new CountDownLatch(1);
+        final ByteArrayOutputStream audioOut = new ByteArrayOutputStream(32768);
+        final List<WordBoundary> boundaries = Collections.synchronizedList(new ArrayList<WordBoundary>());
+        final AtomicReference<Throwable> failureRef = new AtomicReference<Throwable>();
+        final boolean[] opened = new boolean[]{false};
+
+        final WebSocket ws = WS_CLIENT.newWebSocket(request, new WebSocketListener() {
+            @Override
+            public void onOpen(WebSocket webSocket, Response response) {
+                opened[0] = true;
+                if (cancel != null && cancel.isCancelled()) {
+                    webSocket.cancel();
+                    doneLatch.countDown();
+                    return;
+                }
+                webSocket.send(configMsg);
+                webSocket.send(ssmlMsg);
+            }
+
+            @Override
+            public void onMessage(WebSocket webSocket, String msgText) {
+                if (cancel != null && cancel.isCancelled()) {
+                    webSocket.cancel();
+                    doneLatch.countDown();
+                    return;
+                }
+                int split = msgText.indexOf("\r\n\r\n");
+                String head = split >= 0 ? msgText.substring(0, split) : msgText;
+                String body = split >= 0 ? msgText.substring(split + 4) : "";
+                String path = extractPath(head);
+                if ("audio.metadata".equalsIgnoreCase(path)) {
+                    parseMetadata(body, boundaries);
+                } else if ("turn.end".equalsIgnoreCase(path)) {
+                    webSocket.close(1000, "done");
+                    doneLatch.countDown();
+                }
+            }
+
+            @Override
+            public void onMessage(WebSocket webSocket, ByteString bytes) {
+                if (cancel != null && cancel.isCancelled()) {
+                    webSocket.cancel();
+                    doneLatch.countDown();
+                    return;
+                }
+                byte[] data = bytes.toByteArray();
+                if (data.length < 2) {
+                    return;
+                }
+                int headerLen = ((data[0] & 0xFF) << 8) | (data[1] & 0xFF);
+                if (headerLen < 0 || 2 + headerLen > data.length) {
+                    return;
+                }
+                String head = new String(data, 2, headerLen, StandardCharsets.UTF_8);
+                String path = extractPath(head);
+                if ("audio".equalsIgnoreCase(path)) {
+                    int audioLen = data.length - 2 - headerLen;
+                    if (audioLen > 0) {
+                        synchronized (audioOut) {
+                            audioOut.write(data, 2 + headerLen, audioLen);
+                        }
+                    }
+                }
+            }
+
+            @Override
+            public void onClosing(WebSocket webSocket, int code, String reason) {
+                webSocket.close(code, reason);
+                if (code != 1000 && code != 1005 && code != 1006 && audioOut.size() == 0) {
+                    failureRef.compareAndSet(null, new IOException("Edge TTS closed (" + code + "): " + reason));
+                }
+                doneLatch.countDown();
+            }
+
+            @Override
+            public void onClosed(WebSocket webSocket, int code, String reason) {
+                doneLatch.countDown();
+            }
+
+            @Override
+            public void onFailure(WebSocket webSocket, Throwable t, Response response) {
+                if (!opened[0] && response != null && (response.code() == 403 || response.code() == 401)) {
+                    failureRef.compareAndSet(null,
+                            new HandshakeRetryException("Edge TTS handshake " + response.code(), t));
+                } else {
+                    failureRef.compareAndSet(null, t != null ? t : new IOException("Edge TTS websocket error"));
+                }
+                doneLatch.countDown();
+            }
+        });
+
+        try {
+            long deadlineMs = System.currentTimeMillis() + 25_000L;
+            while (!doneLatch.await(150, TimeUnit.MILLISECONDS)) {
+                if (cancel != null && cancel.isCancelled()) {
+                    ws.cancel();
+                    throw new IOException("Cancelled");
+                }
+                if (System.currentTimeMillis() > deadlineMs) {
+                    ws.cancel();
+                    throw new IOException("Edge TTS synthesis timeout");
+                }
+            }
+        } catch (InterruptedException e) {
+            ws.cancel();
+            Thread.currentThread().interrupt();
+            throw new IOException("Interrupted", e);
+        }
+
+        if (cancel != null && cancel.isCancelled()) {
+            throw new IOException("Cancelled");
+        }
+        Throwable err = failureRef.get();
+        if (err instanceof HandshakeRetryException) {
+            throw (HandshakeRetryException) err;
+        }
+        if (err != null && audioOut.size() == 0) {
+            throw new IOException(err.getMessage(), err);
+        }
+        byte[] mp3 = audioOut.toByteArray();
+        if (mp3.length == 0) {
+            throw new IOException("Edge TTS returned empty audio for voice " + safeVoice);
+        }
+
+        File parent = outFile.getParentFile();
+        if (parent != null && !parent.exists()) {
+            parent.mkdirs();
+        }
+        try (FileOutputStream fos = new FileOutputStream(outFile)) {
+            fos.write(mp3);
+        }
+        List<WordBoundary> sorted;
+        synchronized (boundaries) {
+            sorted = new ArrayList<WordBoundary>(boundaries);
+        }
+        Collections.sort(sorted, new Comparator<WordBoundary>() {
+            @Override
+            public int compare(WordBoundary a, WordBoundary b) {
+                return Long.compare(a.offsetMs, b.offsetMs);
+            }
+        });
+        return new SynthesisResult(outFile, sorted);
+    }
+
+    public static List<EdgeVoice> fetchVoices() {
+        long now = System.currentTimeMillis();
+        if (cachedVoices != null && now < cachedVoicesExpiryMs && !cachedVoices.isEmpty()) {
+            return new ArrayList<EdgeVoice>(cachedVoices);
+        }
+        try {
+            String secMsGec = generateSecMsGec(now + clockOffsetMs);
+            String url = VOICES_URL
+                    + "?TrustedClientToken=" + TRUSTED_CLIENT_TOKEN
+                    + "&Sec-MS-GEC=" + secMsGec
+                    + "&Sec-MS-GEC-Version=" + VERSION_MS_GEC;
+            Request req = new Request.Builder()
+                    .url(url)
+                    .header("User-Agent", USER_AGENT)
+                    .header("Accept", "*/*")
+                    .header("Accept-Encoding", "identity")
+                    .header("Accept-Language", "en-US,en;q=0.9")
+                    .header("Cookie", "MUID=" + randomHex32Upper())
+                    .build();
+            try (Response resp = HTTP_CLIENT.newCall(req).execute()) {
+                if (resp.isSuccessful() && resp.body() != null) {
+                    String body = resp.body().string();
+                    JSONArray arr = new JSONArray(body);
+                    List<EdgeVoice> out = new ArrayList<EdgeVoice>(arr.length());
+                    for (int i = 0; i < arr.length(); i++) {
+                        JSONObject o = arr.optJSONObject(i);
+                        if (o == null) continue;
+                        String shortName = o.optString("ShortName", "");
+                        if (shortName.isEmpty()) continue;
+                        String locale = o.optString("Locale", "");
+                        String gender = o.optString("Gender", "");
+                        String friendly = o.optString("FriendlyName", shortName);
+                        out.add(new EdgeVoice(shortName, locale, gender, friendly));
+                    }
+                    Collections.sort(out, new Comparator<EdgeVoice>() {
+                        @Override
+                        public int compare(EdgeVoice a, EdgeVoice b) {
+                            int c = a.locale.compareToIgnoreCase(b.locale);
+                            return c != 0 ? c : a.shortName.compareToIgnoreCase(b.shortName);
+                        }
+                    });
+                    if (!out.isEmpty()) {
+                        cachedVoices = out;
+                        cachedVoicesExpiryMs = System.currentTimeMillis() + 10 * 60_000L;
+                        return new ArrayList<EdgeVoice>(out);
+                    }
+                }
+            }
+        } catch (Throwable t) {
+            LOG.e(t);
+        }
+        return builtInFallbackVoices();
+    }
+
+    public static List<EdgeVoice> builtInFallbackVoices() {
+        List<EdgeVoice> list = new ArrayList<EdgeVoice>();
+        list.add(new EdgeVoice("ru-RU-DmitryNeural", "ru-RU", "Male", "Dmitry (Russian)"));
+        list.add(new EdgeVoice("ru-RU-SvetlanaNeural", "ru-RU", "Female", "Svetlana (Russian)"));
+        list.add(new EdgeVoice("en-US-AndrewMultilingualNeural", "en-US", "Male", "Andrew Multilingual (English)"));
+        list.add(new EdgeVoice("en-US-AvaMultilingualNeural", "en-US", "Female", "Ava Multilingual (English)"));
+        list.add(new EdgeVoice("en-US-JennyNeural", "en-US", "Female", "Jenny (English US)"));
+        list.add(new EdgeVoice("en-GB-RyanNeural", "en-GB", "Male", "Ryan (English UK)"));
+        list.add(new EdgeVoice("uk-UA-OstapNeural", "uk-UA", "Male", "Ostap (Ukrainian)"));
+        list.add(new EdgeVoice("uk-UA-PolinaNeural", "uk-UA", "Female", "Polina (Ukrainian)"));
+        list.add(new EdgeVoice("de-DE-ConradNeural", "de-DE", "Male", "Conrad (German)"));
+        list.add(new EdgeVoice("fr-FR-HenriNeural", "fr-FR", "Male", "Henri (French)"));
+        list.add(new EdgeVoice("es-ES-AlvaroNeural", "es-ES", "Male", "Alvaro (Spanish)"));
+        list.add(new EdgeVoice("it-IT-DiegoNeural", "it-IT", "Male", "Diego (Italian)"));
+        list.add(new EdgeVoice("pt-BR-AntonioNeural", "pt-BR", "Male", "Antonio (Portuguese)"));
+        list.add(new EdgeVoice("pl-PL-MarekNeural", "pl-PL", "Male", "Marek (Polish)"));
+        list.add(new EdgeVoice("zh-CN-XiaoxiaoNeural", "zh-CN", "Female", "Xiaoxiao (Chinese)"));
+        list.add(new EdgeVoice("ja-JP-NanamiNeural", "ja-JP", "Female", "Nanami (Japanese)"));
+        list.add(new EdgeVoice("ko-KR-SunHiNeural", "ko-KR", "Female", "SunHi (Korean)"));
+        return list;
+    }
+
+    public static String resolveVoice(String configuredVoice, String languageCode, String gemmaRecommendedVoice, String sampleText) {
+        if (configuredVoice != null && !configuredVoice.trim().isEmpty()) {
+            return configuredVoice.trim();
+        }
+        String detectedLang = normalizeLang(languageCode);
+        if (detectedLang.isEmpty()) {
+            detectedLang = detectLanguageFromText(sampleText);
+        }
+        if (gemmaRecommendedVoice != null && gemmaRecommendedVoice.contains("Neural")) {
+            if (detectedLang.isEmpty() || gemmaRecommendedVoice.toLowerCase(Locale.US).startsWith(detectedLang + "-")) {
+                return gemmaRecommendedVoice.trim();
+            }
+        }
+        switch (detectedLang) {
+            case "ru": return "ru-RU-DmitryNeural";
+            case "uk": return "uk-UA-OstapNeural";
+            case "de": return "de-DE-ConradNeural";
+            case "fr": return "fr-FR-HenriNeural";
+            case "es": return "es-ES-AlvaroNeural";
+            case "it": return "it-IT-DiegoNeural";
+            case "pt": return "pt-BR-AntonioNeural";
+            case "pl": return "pl-PL-MarekNeural";
+            case "tr": return "tr-TR-AhmetNeural";
+            case "ar": return "ar-EG-SalmaNeural";
+            case "he": return "he-IL-HilaNeural";
+            case "hi": return "hi-IN-SwaraNeural";
+            case "zh": return "zh-CN-XiaoxiaoNeural";
+            case "ja": return "ja-JP-NanamiNeural";
+            case "ko": return "ko-KR-SunHiNeural";
+            default: return "en-US-AndrewMultilingualNeural";
+        }
+    }
+
+    private static String normalizeLang(String lang) {
+        if (lang == null) return "";
+        String l = lang.trim().toLowerCase(Locale.US);
+        int dash = l.indexOf('-');
+        if (dash > 0) l = l.substring(0, dash);
+        int under = l.indexOf('_');
+        if (under > 0) l = l.substring(0, under);
+        return l;
+    }
+
+    private static String detectLanguageFromText(String text) {
+        if (text == null || text.isEmpty()) return "en";
+        int cyr = 0, ukr = 0, cjk = 0, jp = 0, ko = 0, ar = 0, he = 0, latin = 0;
+        int limit = Math.min(text.length(), 1500);
+        for (int i = 0; i < limit; i++) {
+            char c = text.charAt(i);
+            if (c >= '\u0400' && c <= '\u04FF') {
+                cyr++;
+                if (c == 'і' || c == 'І' || c == 'ї' || c == 'Ї' || c == 'є' || c == 'Є' || c == 'ґ' || c == 'Ґ') {
+                    ukr++;
+                }
+            } else if ((c >= '\u3040' && c <= '\u30FF')) {
+                jp++;
+            } else if (c >= '\uAC00' && c <= '\uD7AF') {
+                ko++;
+            } else if (c >= '\u4E00' && c <= '\u9FFF') {
+                cjk++;
+            } else if (c >= '\u0600' && c <= '\u06FF') {
+                ar++;
+            } else if (c >= '\u0590' && c <= '\u05FF') {
+                he++;
+            } else if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')) {
+                latin++;
+            }
+        }
+        if (cyr > latin && cyr > 4) return ukr >= 2 ? "uk" : "ru";
+        if (jp > 3) return "ja";
+        if (ko > 3) return "ko";
+        if (cjk > 4) return "zh";
+        if (ar > 4) return "ar";
+        if (he > 4) return "he";
+        return "en";
+    }
+
+    private static String extractPath(String head) {
+        Matcher m = PATH_PATTERN.matcher(head);
+        return m.find() ? m.group(1).trim() : "";
+    }
+
+    private static void parseMetadata(String body, List<WordBoundary> out) {
+        try {
+            JSONObject obj = new JSONObject(body);
+            JSONArray meta = obj.optJSONArray("Metadata");
+            if (meta == null) return;
+            for (int i = 0; i < meta.length(); i++) {
+                JSONObject item = meta.optJSONObject(i);
+                if (item == null) continue;
+                String type = item.optString("Type", "");
+                if (!"WordBoundary".equals(type)) continue;
+                JSONObject data = item.optJSONObject("Data");
+                if (data == null) continue;
+                long offsetMs = data.optLong("Offset", 0L) / 10_000L;
+                long durationMs = data.optLong("Duration", 0L) / 10_000L;
+                JSONObject txtObj = data.optJSONObject("text");
+                String word = txtObj != null ? txtObj.optString("Text", "") : "";
+                if (!word.isEmpty()) {
+                    out.add(new WordBoundary(offsetMs, durationMs, word));
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static String escapeXml(String s) {
+        if (s == null) return "";
+        StringBuilder sb = new StringBuilder(s.length() + 16);
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            switch (c) {
+                case '&': sb.append("&amp;"); break;
+                case '<': sb.append("&lt;"); break;
+                case '>': sb.append("&gt;"); break;
+                case '"': sb.append("&quot;"); break;
+                case '\'': sb.append("&apos;"); break;
+                default:
+                    if (c >= 0x20 || c == '\t' || c == '\n' || c == '\r') {
+                        sb.append(c);
+                    }
+                    break;
+            }
+        }
+        return sb.toString();
+    }
+}

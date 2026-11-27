@@ -76,7 +76,18 @@ import java.util.Arrays;
 import androidx.media.MediaBrowserServiceCompat;
 
 import java.util.ArrayList;
+import android.graphics.RectF;
+import android.media.PlaybackParams;
+import android.os.Handler;
+import android.os.Looper;
+import android.widget.Toast;
+import java.io.ByteArrayOutputStream;
+import java.io.File;
 import java.util.List;
+import java.util.concurrent.Callable;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 
 @TargetApi(Build.VERSION_CODES.O) public class TTSService extends MediaBrowserServiceCompat {
     public static final String EXTRA_PATH = "EXTRA_PATH";
@@ -764,6 +775,7 @@ import java.util.List;
             AppState.get().mp3seek = 0;
             stopMediaSesstionAndReleaweWakeLock();
 
+            resetEdgeResumeState();
             TTSEngine.get()
                      .stopDestroy();
 
@@ -823,6 +835,7 @@ import java.util.List;
                 return START_STICKY;
             }
 
+            resetEdgeResumeState();
             AppSP.get().lastBookParagraph = 0;
             playPage("", AppSP.get().lastBookPage + 1, null);
         }
@@ -835,6 +848,7 @@ import java.util.List;
                 return START_STICKY;
             }
 
+            resetEdgeResumeState();
             AppSP.get().lastBookParagraph = 0;
             //stopMediaSesstionAndReleaweWakeLock();
             playPage("", AppSP.get().lastBookPage - 1, null);
@@ -857,6 +871,7 @@ import java.util.List;
             }
 
             if (pageNumber != -1) {
+                resetEdgeResumeState();
                 playPage("", pageNumber, anchor);
             }
         }
@@ -870,6 +885,9 @@ import java.util.List;
     private void stopMediaSesstionAndReleaweWakeLock() {
         TTSEngine.get()
                  .stop(mMediaSessionCompat);
+        try {
+            EventBus.getDefault().post(new MessageTTSWord(AppSP.get().lastBookPage, -1));
+        } catch (Throwable ignored) {}
         releaseWakeLock();
         updatePlaybackState();
         EventBus.getDefault()
@@ -1021,6 +1039,7 @@ import java.util.List;
 
         LOG.d("playPage", preText, pageNumber, anchor);
         if (pageNumber != -1) {
+            TTSEngine.get().stopEdgePlayback();
             isActivated = true;
             EventBus.getDefault()
                     .post(new MessagePageNumber(pageNumber));
@@ -1050,12 +1069,140 @@ import java.util.List;
         if (idx < 0) {
             return;
         }
-        final android.graphics.RectF wordRect = TTSEngine.get().getTTSWordRect(idx);
+        final RectF wordRect = TTSEngine.get().getTTSWordRect(idx);
         EventBus.getDefault()
                 .post(new MessageTTSWord(AppSP.get().lastBookPage, idx, wordRect));
         android.util.Log.i(TTS_DIAG,
                 "tts word event: page=" + AppSP.get().lastBookPage
                         + " idx=" + idx + " rect=" + (wordRect != null));
+    }
+
+    private void fireDirectBoxHighlight(final int pageNumber, final int idx, final RectF rect) {
+        if (idx < 0 || rect == null) {
+            return;
+        }
+        EventBus.getDefault()
+                .post(new MessageTTSWord(pageNumber, idx, new RectF(rect)));
+        android.util.Log.i(TTS_DIAG,
+                "tts word event: page=" + pageNumber
+                        + " idx=" + idx + " rect=true");
+    }
+
+    private volatile String edgeResumeBookPath = null;
+    private volatile int edgeResumePage = -1;
+    private volatile int edgeResumeSegIdx = 0;
+
+    private void resetEdgeResumeState() {
+        edgeResumeBookPath = null;
+        edgeResumePage = -1;
+        edgeResumeSegIdx = 0;
+    }
+
+    private byte[] capturePageJpeg(CodecPage page) {
+        if (page == null) {
+            return null;
+        }
+        try {
+            int pw = page.getWidth();
+            int ph = page.getHeight();
+            if (pw <= 0 || ph <= 0) {
+                return null;
+            }
+            Bitmap bmp = page.renderThumbnail(768);
+            if (bmp == null) {
+                return null;
+            }
+            Bitmap scaled = bmp;
+            try {
+                int w = bmp.getWidth();
+                int h = bmp.getHeight();
+                if (Math.max(w, h) > 1024) {
+                    float scale = 1024f / Math.max(w, h);
+                    scaled = Bitmap.createScaledBitmap(
+                            bmp,
+                            Math.max(1, Math.round(w * scale)),
+                            Math.max(1, Math.round(h * scale)),
+                            true);
+                }
+                ByteArrayOutputStream baos = new ByteArrayOutputStream(65536);
+                scaled.compress(Bitmap.CompressFormat.JPEG, 72, baos);
+                return baos.toByteArray();
+            } finally {
+                if (scaled != null && scaled != bmp) {
+                    scaled.recycle();
+                }
+            }
+        } catch (Throwable t) {
+            LOG.e(t);
+            return null;
+        }
+    }
+
+    private void showToastAsync(final String msg) {
+        if (TxtUtils.isEmpty(msg)) {
+            return;
+        }
+        new Handler(Looper.getMainLooper()).post(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    Toast.makeText(getApplicationContext(), msg, Toast.LENGTH_LONG).show();
+                } catch (Throwable ignored) {}
+            }
+        });
+    }
+
+    private void cleanEdgeTempDir() {
+        try {
+            File dir = new File(getCacheDir(), "edge_tts");
+            File[] files = dir.listFiles();
+            if (files != null) {
+                for (File f : files) {
+                    f.delete();
+                }
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    private List<GemmaPageReader.Segment> splitTextSegments(String text) {
+        List<GemmaPageReader.Segment> out = new ArrayList<GemmaPageReader.Segment>();
+        if (TxtUtils.isEmpty(text)) {
+            return out;
+        }
+        String clean = text.replace(TxtUtils.TTS_PAUSE, " ").replaceAll("\\s+", " ").trim();
+        if (clean.isEmpty()) {
+            return out;
+        }
+        final int maxChunk = 1400;
+        int pos = 0;
+        while (pos < clean.length()) {
+            int end = Math.min(clean.length(), pos + maxChunk);
+            if (end < clean.length()) {
+                int breakAt = -1;
+                for (int i = end; i > pos + 400; i--) {
+                    char ch = clean.charAt(i - 1);
+                    if (ch == '.' || ch == '!' || ch == '?' || ch == '\n') {
+                        breakAt = i;
+                        break;
+                    }
+                }
+                if (breakAt < 0) {
+                    int space = clean.lastIndexOf(' ', end);
+                    if (space > pos + 200) {
+                        breakAt = space;
+                    }
+                }
+                if (breakAt > pos) {
+                    end = breakAt;
+                }
+            }
+            String piece = clean.substring(pos, end).trim();
+            if (!piece.isEmpty()) {
+                out.add(new GemmaPageReader.Segment(false, piece, null));
+            }
+            pos = end;
+        }
+        return out;
     }
 
     private void playPageHeavy(String preText, int pageNumber, String anchor) {
@@ -1090,8 +1237,8 @@ import java.util.List;
                 stopSelf();
                 return;
             }
-            String pageHTML = page.getPageHTML();
-            pageHTML = TxtUtils.replaceHTMLforTTS(pageHTML);
+            String rawPageText = TxtUtils.replaceHTMLforTTS(page.getPageHTML());
+            String pageHTML = rawPageText;
             // Local smart cleanup (abbreviations -> full words, numbers fixed,
             // junk lines dropped) runs BEFORE the word boxes are registered so
             // the spoken text and the highlight boxes stay in sync
@@ -1137,6 +1284,11 @@ import java.util.List;
                         "tts words FAILED: " + t);
                 TTSEngine.get().setTTSSourceWords(null, 0);
             }
+
+            final boolean wantEdgeAi = AppState.get().ttsUseEdgeAi && !AppState.get().isEnableAccessibility;
+            final boolean hasGeminiKey = TxtUtils.isNotEmpty(AppState.get().geminiApiKey);
+            byte[] pageJpegBytes = (wantEdgeAi && hasGeminiKey) ? capturePageJpeg(page) : null;
+
             page.recycle();
 
             if (TxtUtils.isNotEmpty(anchor)) {
@@ -1145,11 +1297,15 @@ import java.util.List;
                     pageHTML = pageHTML.substring(indexOf);
                     LOG.d("find anchor new text", pageHTML);
                 }
+                int rawIdx = rawPageText != null ? rawPageText.indexOf(anchor) : -1;
+                if (rawIdx > 0) {
+                    rawPageText = rawPageText.substring(rawIdx);
+                }
             }
 
             LOG.d(TAG, pageHTML);
 
-            if (TxtUtils.isEmpty(pageHTML)) {
+            if (TxtUtils.isEmpty(pageHTML) && !(wantEdgeAi && hasGeminiKey && pageJpegBytes != null)) {
                 LOG.d("empty page play next one", emptyPageCount);
                 emptyPageCount++;
                 if (emptyPageCount < 3) {
@@ -1158,6 +1314,13 @@ import java.util.List;
                 return;
             }
             emptyPageCount = 0;
+
+            if (wantEdgeAi && playPageWithEdgeAi(dc.getPageCount(), pageNumber, preText, rawPageText, pageHTML, pageJpegBytes)) {
+                return;
+            }
+            if (TxtUtils.isEmpty(pageHTML)) {
+                return;
+            }
 
             String[] parts = TxtUtils.getParts(pageHTML);
             String firstPart =
@@ -1310,6 +1473,334 @@ import java.util.List;
             }, "@T TTS Save").start();
             }
 
+    private boolean playPageWithEdgeAi(
+            final int totalPages,
+            final int pageNumber,
+            final String preText,
+            final String rawPageText,
+            final String cleanedPageText,
+            final byte[] pageJpegBytes) {
+        final long sessionToken = TTSEngine.get().beginEdgeSession();
+        final EdgeTtsClient.CancelCheck cancel = new EdgeTtsClient.CancelCheck() {
+            @Override
+            public boolean isCancelled() {
+                return !TTSEngine.get().isEdgeSessionValid(sessionToken);
+            }
+        };
+
+        TTSNotification.show(AppSP.get().lastBookPath, pageNumber + 1, totalPages);
+        EventBus.getDefault().post(new TtsStatus());
+        updatePlaybackState();
+        TTSNotification.showLast();
+
+        final String bookPath = AppSP.get().lastBookPath;
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    Thread.sleep(300);
+                } catch (InterruptedException ignored) {}
+                try {
+                    AppBook load = SharedBooks.load(bookPath);
+                    load.currentPageChanged(pageNumber + 1, AppSP.get().lastBookPageCount);
+                    SharedBooks.saveAsync(load);
+                    AppProfile.save(TTSService.this);
+                } catch (Throwable ignored) {}
+            }
+        }, "@T TTS Save").start();
+
+        String detectedLang = "";
+        String gemmaVoice = "";
+        List<GemmaPageReader.Segment> segments = null;
+
+        final String apiKey = AppState.get().geminiApiKey;
+        if (TxtUtils.isNotEmpty(apiKey)) {
+            try {
+                GemmaPageReader.PageResult gemmaResult = GemmaPageReader.analyzePage(
+                        apiKey,
+                        bookPath,
+                        pageNumber,
+                        pageJpegBytes,
+                        rawPageText,
+                        AppState.get().ttsEdgeVoice,
+                        cancel);
+                if (cancel.isCancelled()) {
+                    return true;
+                }
+                if (gemmaResult != null && !gemmaResult.segments.isEmpty()) {
+                    detectedLang = gemmaResult.languageCode;
+                    gemmaVoice = gemmaResult.recommendedVoice;
+                    segments = gemmaResult.segments;
+                }
+            } catch (GemmaPageReader.CancelledException ce) {
+                return true;
+            } catch (GemmaPageReader.AuthException ae) {
+                LOG.e(ae);
+                showToastAsync(ae.getMessage());
+            } catch (Throwable t) {
+                LOG.e(t);
+            }
+        }
+
+        if (cancel.isCancelled()) {
+            return true;
+        }
+
+        if (segments == null || segments.isEmpty()) {
+            String fallbackText = cleanedPageText;
+            if (TxtUtils.isNotEmpty(preText) && TxtUtils.isNotEmpty(fallbackText)) {
+                fallbackText = preText + " " + fallbackText;
+            }
+            segments = splitTextSegments(fallbackText);
+        }
+        if (segments.isEmpty()) {
+            TTSEngine.get().stopEdgePlayback();
+            return false;
+        }
+
+        String sample = segments.get(0).text;
+        final String voice = EdgeTtsClient.resolveVoice(
+                AppState.get().ttsEdgeVoice, detectedLang, gemmaVoice, sample);
+
+        int tmpStartIdx = 0;
+        if (bookPath != null && bookPath.equals(edgeResumeBookPath) && pageNumber == edgeResumePage
+                && edgeResumeSegIdx > 0 && edgeResumeSegIdx < segments.size()) {
+            tmpStartIdx = edgeResumeSegIdx;
+        } else {
+            edgeResumeBookPath = bookPath;
+            edgeResumePage = pageNumber;
+            edgeResumeSegIdx = 0;
+        }
+        final int startIdx = tmpStartIdx;
+
+        StringBuilder spokenSummary = new StringBuilder();
+        for (GemmaPageReader.Segment s : segments) {
+            if (spokenSummary.length() > 0) spokenSummary.append(' ');
+            spokenSummary.append(s.text);
+        }
+        onPageSpeechStarted(spokenSummary.toString());
+
+        final File cacheDir = new File(getCacheDir(), "edge_tts");
+        if (!cacheDir.exists()) {
+            cacheDir.mkdirs();
+        }
+
+        final int[] alignPtr = new int[]{0};
+        final ExecutorService lookaheadExec = Executors.newSingleThreadExecutor();
+        boolean anySegmentPlayed = false;
+
+        try {
+            final List<GemmaPageReader.Segment> finalSegments = segments;
+            Future<EdgeTtsClient.SynthesisResult> currentFuture = lookaheadExec.submit(
+                    new Callable<EdgeTtsClient.SynthesisResult>() {
+                        @Override
+                        public EdgeTtsClient.SynthesisResult call() throws Exception {
+                            File out = new File(cacheDir, "seg_" + sessionToken + "_" + startIdx + ".mp3");
+                            return EdgeTtsClient.synthesize(
+                                    finalSegments.get(startIdx).text,
+                                    voice,
+                                    AppState.get().ttsSpeed,
+                                    AppState.get().ttsPitch,
+                                    out,
+                                    cancel);
+                        }
+                    });
+
+            for (int i = startIdx; i < finalSegments.size(); i++) {
+                if (cancel.isCancelled()) {
+                    return true;
+                }
+                edgeResumeBookPath = bookPath;
+                edgeResumePage = pageNumber;
+                edgeResumeSegIdx = i;
+
+                TTSEngine.get().setEdgePreparing(sessionToken, true);
+                EventBus.getDefault().post(new TtsStatus());
+                updatePlaybackState();
+
+                EdgeTtsClient.SynthesisResult currentAudio;
+                try {
+                    currentAudio = currentFuture.get();
+                } catch (Throwable synthErr) {
+                    if (cancel.isCancelled()) {
+                        return true;
+                    }
+                    LOG.e(synthErr);
+                    if (!anySegmentPlayed) {
+                        TTSEngine.get().stopEdgePlayback();
+                        return false;
+                    }
+                    break;
+                }
+
+                // Pre-synthesize ONLY the next segment of THIS SAME PAGE while current segment plays
+                Future<EdgeTtsClient.SynthesisResult> nextFuture = null;
+                if (i + 1 < finalSegments.size() && !cancel.isCancelled()) {
+                    final int nextIdx = i + 1;
+                    nextFuture = lookaheadExec.submit(new Callable<EdgeTtsClient.SynthesisResult>() {
+                        @Override
+                        public EdgeTtsClient.SynthesisResult call() throws Exception {
+                            File out = new File(cacheDir, "seg_" + sessionToken + "_" + nextIdx + ".mp3");
+                            return EdgeTtsClient.synthesize(
+                                    finalSegments.get(nextIdx).text,
+                                    voice,
+                                    AppState.get().ttsSpeed,
+                                    AppState.get().ttsPitch,
+                                    out,
+                                    cancel);
+                        }
+                    });
+                }
+
+                boolean playedOk = playEdgeAudioSegment(
+                        sessionToken,
+                        pageNumber,
+                        i,
+                        finalSegments.get(i),
+                        currentAudio,
+                        alignPtr,
+                        cancel);
+
+                if (!playedOk && !anySegmentPlayed && !cancel.isCancelled()) {
+                    if (nextFuture != null) nextFuture.cancel(true);
+                    TTSEngine.get().stopEdgePlayback();
+                    return false;
+                }
+                anySegmentPlayed = true;
+                currentFuture = nextFuture;
+            }
+        } finally {
+            lookaheadExec.shutdownNow();
+            if (!cancel.isCancelled()) {
+                resetEdgeResumeState();
+            }
+        }
+
+        if (cancel.isCancelled()) {
+            return true;
+        }
+
+        if (System.currentTimeMillis() > TempHolder.get().timerFinishTime) {
+            LOG.d(TAG, "Update-timer-Stop Edge");
+            stopMediaSesstionAndReleaweWakeLock();
+            stopSelf();
+            return true;
+        }
+
+        onPageSpeechFinished();
+        AppSP.get().lastBookParagraph = 0;
+        TTSEngine.get().stopEdgePlayback();
+        playPage("", pageNumber + 1, null);
+        return true;
+    }
+
+    private boolean playEdgeAudioSegment(
+            final long sessionToken,
+            final int pageNumber,
+            final int segIdx,
+            final GemmaPageReader.Segment seg,
+            final EdgeTtsClient.SynthesisResult syn,
+            final int[] alignPtr,
+            final EdgeTtsClient.CancelCheck cancel) {
+        if (syn == null || syn.audioFile == null || !syn.audioFile.isFile()) {
+            return false;
+        }
+        MediaPlayer mp = new MediaPlayer();
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                mp.setAudioAttributes(new AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .build());
+            } else {
+                mp.setAudioStreamType(AudioManager.STREAM_MUSIC);
+            }
+            mp.setDataSource(syn.audioFile.getAbsolutePath());
+            mp.prepare();
+
+            if (AppState.get().ttsSpeed > 2.5f && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                try {
+                    PlaybackParams pp = mp.getPlaybackParams();
+                    pp.setSpeed(Math.min(2.4f, AppState.get().ttsSpeed / 2.5f));
+                    mp.setPlaybackParams(pp);
+                } catch (Throwable ignored) {}
+            }
+
+            final boolean[] completed = new boolean[]{false};
+            final boolean[] errored = new boolean[]{false};
+            mp.setOnCompletionListener(new MediaPlayer.OnCompletionListener() {
+                @Override
+                public void onCompletion(MediaPlayer m) {
+                    completed[0] = true;
+                }
+            });
+            mp.setOnErrorListener(new MediaPlayer.OnErrorListener() {
+                @Override
+                public boolean onError(MediaPlayer m, int what, int extra) {
+                    errored[0] = true;
+                    return true;
+                }
+            });
+
+            if (cancel.isCancelled()) {
+                mp.release();
+                return false;
+            }
+
+            TTSEngine.get().setEdgeMediaPlayer(sessionToken, mp);
+            TTSEngine.get().setEdgePreparing(sessionToken, false);
+            mp.start();
+            EventBus.getDefault().post(new TtsStatus());
+            updatePlaybackState();
+            TTSNotification.showLast();
+
+            if (AppState.get().ttsWordHighlight && seg.isVisual && seg.box != null) {
+                fireDirectBoxHighlight(pageNumber, 100000 + segIdx, seg.box);
+            }
+
+            int wbIdx = 0;
+            boolean firedParagraphBox = false;
+            final List<EdgeTtsClient.WordBoundary> boundaries = syn.wordBoundaries;
+
+            while (!cancel.isCancelled() && !completed[0] && !errored[0]) {
+                if (!seg.isVisual && AppState.get().ttsWordHighlight) {
+                    int posMs;
+                    try {
+                        posMs = mp.getCurrentPosition();
+                    } catch (Throwable t) {
+                        break;
+                    }
+                    while (wbIdx < boundaries.size() && boundaries.get(wbIdx).offsetMs <= posMs) {
+                        EdgeTtsClient.WordBoundary wb = boundaries.get(wbIdx++);
+                        int match = TTSEngine.get().matchWordFrom(wb.text, alignPtr[0], 20);
+                        if (match >= 0) {
+                            alignPtr[0] = match + 1;
+                            fireWordHighlight(match);
+                        } else if (!firedParagraphBox && seg.box != null) {
+                            fireDirectBoxHighlight(pageNumber, Math.max(0, alignPtr[0]), seg.box);
+                            firedParagraphBox = true;
+                        }
+                    }
+                }
+                try {
+                    Thread.sleep(40);
+                } catch (InterruptedException ie) {
+                    Thread.currentThread().interrupt();
+                    break;
+                }
+            }
+            return !errored[0];
+        } catch (Throwable t) {
+            LOG.e(t);
+            return false;
+        } finally {
+            TTSEngine.get().clearEdgeMediaPlayer(mp);
+            try {
+                syn.audioFile.delete();
+            } catch (Throwable ignored) {}
+        }
+    }
+
     @Override public void onDestroy() {
         super.onDestroy();
 
@@ -1327,6 +1818,8 @@ import java.util.List;
         }
 
         stopMediaSesstionAndReleaweWakeLock();
+        resetEdgeResumeState();
+        cleanEdgeTempDir();
         TTSEngine.get()
                  .shutdown();
 

@@ -184,7 +184,7 @@ public class TTSControlsView extends FrameLayout {
                     return;
                 }
 
-                if (TTSEngine.get().getEngineCount() == 0) {
+                if (!AppState.get().ttsUseEdgeAi && TTSEngine.get().getEngineCount() == 0) {
                     Urls.openTTS(getContext());
                 } else {
                     TTSService.playPause(context, controller);

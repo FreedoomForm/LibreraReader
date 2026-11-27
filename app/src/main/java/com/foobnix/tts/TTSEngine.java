@@ -281,6 +281,7 @@ public class TTSEngine {
         }
 
         LOG.d(TAG, "stop");
+        stopEdgePlayback();
         ttsRangeIndex.clear();
         synchronized (helpObject) {
 
@@ -291,14 +292,15 @@ public class TTSEngine {
                     ttsEngine.setOnUtteranceCompletedListener(null);
                 }
                 ttsEngine.stop();
-                EventBus.getDefault()
-                        .post(new TtsStatus());
             }
+            EventBus.getDefault()
+                    .post(new TtsStatus());
         }
     }
 
     public void stopDestroy() {
         LOG.d(TAG, "stop");
+        stopEdgePlayback();
         TxtUtils.dictHash = "";
         ttsRangeIndex.clear();
         systemTtsReady = false;
@@ -351,6 +353,81 @@ public class TTSEngine {
     private final java.util.concurrent.atomic.AtomicLong ttsWordEpoch =
             new java.util.concurrent.atomic.AtomicLong(0);
 
+    private final java.util.concurrent.atomic.AtomicLong edgeSessionToken =
+            new java.util.concurrent.atomic.AtomicLong(0);
+    private final Object edgeLock = new Object();
+    private volatile boolean edgeActive = false;
+    private volatile boolean edgePreparing = false;
+    private volatile MediaPlayer edgeMp = null;
+
+    public long beginEdgeSession() {
+        long token = edgeSessionToken.incrementAndGet();
+        synchronized (edgeLock) {
+            releaseEdgeMediaPlayerLocked();
+            edgeActive = true;
+            edgePreparing = true;
+        }
+        return token;
+    }
+
+    public boolean isEdgeSessionValid(long token) {
+        return edgeActive && edgeSessionToken.get() == token;
+    }
+
+    public void setEdgePreparing(long token, boolean preparing) {
+        if (edgeSessionToken.get() == token) {
+            edgePreparing = preparing;
+        }
+    }
+
+    public void setEdgeMediaPlayer(long token, MediaPlayer player) {
+        synchronized (edgeLock) {
+            if (edgeSessionToken.get() != token || !edgeActive) {
+                try {
+                    if (player != null) player.release();
+                } catch (Throwable ignored) {}
+                return;
+            }
+            releaseEdgeMediaPlayerLocked();
+            edgeMp = player;
+        }
+    }
+
+    public void clearEdgeMediaPlayer(MediaPlayer expected) {
+        synchronized (edgeLock) {
+            if (edgeMp == expected) {
+                releaseEdgeMediaPlayerLocked();
+            }
+        }
+    }
+
+    public void stopEdgePlayback() {
+        edgeSessionToken.incrementAndGet();
+        synchronized (edgeLock) {
+            edgeActive = false;
+            edgePreparing = false;
+            releaseEdgeMediaPlayerLocked();
+        }
+    }
+
+    private void releaseEdgeMediaPlayerLocked() {
+        MediaPlayer cur = edgeMp;
+        edgeMp = null;
+        if (cur != null) {
+            try {
+                if (cur.isPlaying()) {
+                    cur.stop();
+                }
+            } catch (Throwable ignored) {}
+            try {
+                cur.reset();
+            } catch (Throwable ignored) {}
+            try {
+                cur.release();
+            } catch (Throwable ignored) {}
+        }
+    }
+
     public void setTTSSourceWords(final java.util.List<org.ebookdroid.droids.mupdf.codec.TextWord> words,
                                   final int preTextTokens) {
         this.ttsSourceWords = words;
@@ -381,6 +458,29 @@ public class TTSEngine {
      * Tolerant matching (punctuation/case stripped, hyphenated line breaks
      * joined by MuPdf on one side only). Returns -1 when nothing matches.
      */
+    public int matchWordFrom(final String token, final int ptr, final int window) {
+        final java.util.List<org.ebookdroid.droids.mupdf.codec.TextWord> src = ttsSourceWords;
+        if (src == null || ptr < 0 || ptr >= src.size()) {
+            return -1;
+        }
+        final String norm = normalizeWord(token);
+        if (norm.isEmpty()) {
+            return -1;
+        }
+        final int limit = Math.min(src.size(), ptr + Math.max(1, window));
+        for (int k = ptr; k < limit; k++) {
+            String wn = normalizeWord(src.get(k).getWord());
+            if (wn.isEmpty()) {
+                continue;
+            }
+            if (wn.equals(norm) || (wn.length() >= 2 && norm.startsWith(wn))
+                    || (norm.length() >= 2 && wn.startsWith(norm))) {
+                return k;
+            }
+        }
+        return -1;
+    }
+
     private int matchSourceWord(final String token, final int ptr) {
         final java.util.List<org.ebookdroid.droids.mupdf.codec.TextWord> src = ttsSourceWords;
         if (src == null || ptr < 0 || ptr >= src.size()) {
@@ -681,7 +781,7 @@ public class TTSEngine {
         if (AppState.get().isEnableAccessibility) {
             return true;
         }
-        return mp != null || ttsEngine != null;
+        return edgeActive || mp != null || ttsEngine != null;
     }
 
     public boolean isPlaying() {
@@ -690,6 +790,17 @@ public class TTSEngine {
         }
         if (isMp3()) {
             return mp != null && mp.isPlaying();
+        }
+        if (edgeActive) {
+            MediaPlayer curEdge = edgeMp;
+            if (edgePreparing) {
+                return true;
+            }
+            try {
+                return curEdge != null && curEdge.isPlaying();
+            } catch (Throwable ignored) {
+                return false;
+            }
         }
 
         synchronized (helpObject) {

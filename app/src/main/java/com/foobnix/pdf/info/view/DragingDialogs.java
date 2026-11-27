@@ -841,7 +841,7 @@ public class DragingDialogs {
             return;
         }
 
-        if (TTSEngine.get().hasNoEngines()) {
+        if (!AppState.get().ttsUseEdgeAi && TTSEngine.get().hasNoEngines()) {
             Urls.openTTS(controller.getActivity());
             return;
         }
@@ -949,6 +949,133 @@ public class DragingDialogs {
                     @Override public void onCheckedChanged(android.widget.CompoundButton buttonView, boolean isChecked) {
                         AppState.get().ttsCleanText = isChecked;
                         AppState.get().save(activity);
+                    }
+                });
+
+                // ---- Gemma 4 + Edge TTS current-page AI reader ----
+                final androidx.appcompat.widget.SwitchCompat ttsUseEdgeAiSwitch = view
+                        .findViewById(R.id.ttsUseEdgeAiSwitch);
+                ttsUseEdgeAiSwitch.setChecked(AppState.get().ttsUseEdgeAi);
+                tintTtsSwitch(ttsUseEdgeAiSwitch);
+                ttsUseEdgeAiSwitch.setOnCheckedChangeListener(new android.widget.CompoundButton.OnCheckedChangeListener() {
+                    @Override public void onCheckedChanged(android.widget.CompoundButton buttonView, boolean isChecked) {
+                        AppState.get().ttsUseEdgeAi = isChecked;
+                        AppState.get().save(activity);
+                        TTSEngine.get().stop();
+                    }
+                });
+
+                final TextView ttsEdgeVoice = view.findViewById(R.id.ttsEdgeVoice);
+                final TextView ttsEdgeVoiceValue = view.findViewById(R.id.ttsEdgeVoiceValue);
+                TxtUtils.underlineTextView(ttsEdgeVoice);
+                final Runnable updateEdgeVoiceLabel = new Runnable() {
+                    @Override public void run() {
+                        String ev = AppState.get().ttsEdgeVoice;
+                        ttsEdgeVoiceValue.setText(TxtUtils.isNotEmpty(ev)
+                                ? ev
+                                : activity.getString(R.string.tts_edge_voice_auto));
+                    }
+                };
+                updateEdgeVoiceLabel.run();
+                ttsEdgeVoice.setOnClickListener(new OnClickListener() {
+                    @Override public void onClick(View v) {
+                        new Thread(new Runnable() {
+                            @Override public void run() {
+                                final java.util.List<com.foobnix.tts.EdgeTtsClient.EdgeVoice> voices =
+                                        com.foobnix.tts.EdgeTtsClient.fetchVoices();
+                                new Handler(Looper.getMainLooper()).post(new Runnable() {
+                                    @Override public void run() {
+                                        if (activity.isFinishing()) return;
+                                        final List<String> labels = new ArrayList<String>();
+                                        labels.add(activity.getString(R.string.tts_edge_voice_auto));
+                                        int checked = 0;
+                                        String cur = AppState.get().ttsEdgeVoice;
+                                        for (int i = 0; i < voices.size(); i++) {
+                                            com.foobnix.tts.EdgeTtsClient.EdgeVoice ev = voices.get(i);
+                                            labels.add(ev.locale + " — " + ev.shortName);
+                                            if (TxtUtils.isNotEmpty(cur) && cur.equals(ev.shortName)) {
+                                                checked = i + 1;
+                                            }
+                                        }
+                                        AlertDialog.Builder b = new AlertDialog.Builder(activity);
+                                        b.setTitle(R.string.tts_edge_voice);
+                                        b.setSingleChoiceItems(
+                                                labels.toArray(new String[labels.size()]),
+                                                checked,
+                                                new DialogInterface.OnClickListener() {
+                                                    @Override public void onClick(DialogInterface dialog, int which) {
+                                                        if (which == 0) {
+                                                            AppState.get().ttsEdgeVoice = "";
+                                                        } else {
+                                                            AppState.get().ttsEdgeVoice = voices.get(which - 1).shortName;
+                                                        }
+                                                        AppState.get().save(activity);
+                                                        updateEdgeVoiceLabel.run();
+                                                        TTSEngine.get().stop();
+                                                        dialog.dismiss();
+                                                    }
+                                                });
+                                        b.setNegativeButton(R.string.cancel, null);
+                                        b.show();
+                                    }
+                                });
+                            }
+                        }, "edge-voices-fetch").start();
+                    }
+                });
+
+                final TextView ttsGeminiKey = view.findViewById(R.id.ttsGeminiKey);
+                final TextView ttsGeminiKeyValue = view.findViewById(R.id.ttsGeminiKeyValue);
+                TxtUtils.underlineTextView(ttsGeminiKey);
+                final Runnable updateGeminiKeyLabel = new Runnable() {
+                    @Override public void run() {
+                        String k = AppState.get().geminiApiKey;
+                        if (TxtUtils.isEmpty(k)) {
+                            ttsGeminiKeyValue.setText(R.string.tts_gemini_key_not_set);
+                        } else if (k.length() > 8) {
+                            ttsGeminiKeyValue.setText(k.substring(0, 4) + "••••" + k.substring(k.length() - 4));
+                        } else {
+                            ttsGeminiKeyValue.setText("••••");
+                        }
+                    }
+                };
+                updateGeminiKeyLabel.run();
+                ttsGeminiKey.setOnClickListener(new OnClickListener() {
+                    @Override public void onClick(View v) {
+                        final EditText input = new EditText(activity);
+                        input.setHint(R.string.tts_gemini_key_hint);
+                        input.setSingleLine(true);
+                        if (TxtUtils.isNotEmpty(AppState.get().geminiApiKey)) {
+                            input.setText(AppState.get().geminiApiKey);
+                        }
+                        int pad = Dips.dpToPx(16);
+                        LinearLayout box = new LinearLayout(activity);
+                        box.setOrientation(LinearLayout.VERTICAL);
+                        box.setPadding(pad, Dips.dpToPx(8), pad, Dips.dpToPx(4));
+                        box.addView(input);
+
+                        AlertDialog.Builder b = new AlertDialog.Builder(activity);
+                        b.setTitle(R.string.tts_gemini_api_key);
+                        b.setView(box);
+                        b.setPositiveButton(R.string.tts_save, new DialogInterface.OnClickListener() {
+                            @Override public void onClick(DialogInterface dialog, int which) {
+                                String val = input.getText() != null ? input.getText().toString().trim() : "";
+                                AppState.get().geminiApiKey = val;
+                                com.foobnix.tts.GemmaPageReader.clearCache();
+                                AppState.get().save(activity);
+                                updateGeminiKeyLabel.run();
+                            }
+                        });
+                        b.setNeutralButton(R.string.tts_clear, new DialogInterface.OnClickListener() {
+                            @Override public void onClick(DialogInterface dialog, int which) {
+                                AppState.get().geminiApiKey = "";
+                                com.foobnix.tts.GemmaPageReader.clearCache();
+                                AppState.get().save(activity);
+                                updateGeminiKeyLabel.run();
+                            }
+                        });
+                        b.setNegativeButton(R.string.cancel, null);
+                        b.show();
                     }
                 });
 
