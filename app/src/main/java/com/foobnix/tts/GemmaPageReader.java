@@ -142,6 +142,7 @@ public final class GemmaPageReader {
             final byte[] pageJpegBytes,
             final String rawText,
             final String configuredVoice,
+            final String customPrompt,
             final EdgeTtsClient.CancelCheck cancel) throws IOException {
 
         if (apiKey == null || apiKey.trim().isEmpty()) {
@@ -153,16 +154,18 @@ public final class GemmaPageReader {
 
         final String trimmedText = rawText == null ? "" : rawText.trim();
         final String safeText = trimmedText.length() > 9000 ? trimmedText.substring(0, 9000) : trimmedText;
+        final String safePrompt = customPrompt == null ? "" : customPrompt.trim();
         final String keyMaterial = (bookPath == null ? "" : bookPath)
                 + "|" + pageNumber
                 + "|" + safeText.hashCode()
+                + "|" + safePrompt.hashCode()
                 + "|" + (pageJpegBytes != null ? pageJpegBytes.length : 0);
 
         if (keyMaterial.equals(lastCacheKey) && lastCacheResult != null) {
             return lastCacheResult;
         }
 
-        final String requestJson = buildRequestJson(pageJpegBytes, safeText, configuredVoice);
+        final String requestJson = buildRequestJson(pageJpegBytes, safeText, configuredVoice, safePrompt);
         final String cleanKey = apiKey.trim();
 
         int attempt = 0;
@@ -267,21 +270,33 @@ public final class GemmaPageReader {
         }
     }
 
-    private static String buildRequestJson(byte[] pageJpegBytes, String rawText, String configuredVoice) {
+    private static String buildRequestJson(byte[] pageJpegBytes, String rawText, String configuredVoice, String customPrompt) {
         try {
+            final boolean hasCustomPrompt = customPrompt != null && !customPrompt.trim().isEmpty();
             StringBuilder prompt = new StringBuilder();
-            prompt.append("You are preparing a SINGLE book/PDF page for natural audiobook narration via Microsoft Edge TTS.\n")
+            prompt.append("You are preparing a SINGLE book/PDF page for natural spoken narration via Microsoft Edge TTS.\n")
                     .append("Inspect both the attached page image (if present) and the extracted OCR/HTML text below.\n\n")
                     .append("Tasks:\n")
-                    .append("1. Detect the primary language of this page (`languageCode`, e.g. \"ru\", \"en\", \"uk\", \"de\", \"fr\", \"es\").\n")
+                    .append("1. Detect the primary language in which this page should be spoken (`languageCode`, e.g. \"ru\", \"en\", \"uk\", \"de\", \"fr\", \"es\"). Match the page's language unless the user's custom instruction below explicitly asks for another language.\n")
                     .append("2. Recommend an Edge Neural voice matching that language (`recommendedVoice`, e.g. \"ru-RU-DmitryNeural\", \"en-US-AndrewMultilingualNeural\").");
             if (configuredVoice != null && !configuredVoice.trim().isEmpty()) {
                 prompt.append(" (User preferred voice: ").append(configuredVoice.trim()).append(").");
             }
             prompt.append("\n")
-                    .append("3. Output ordered `segments` in top-to-bottom natural reading order for THIS PAGE ONLY:\n")
-                    .append("   - For text blocks (`kind`: \"text\"): rewrite/smooth the text so it sounds completely natural when read aloud by TTS (fix line-break hyphens, merge broken lines, ignore standalone page numbers/running headers/watermarks, expand symbols cleanly), while keeping core vocabulary faithful to the printed words so word highlighting aligns well. Include `box`: [ymin, xmin, ymax, xmax] (integers 0..1000) covering that paragraph/block on the page.\n")
-                    .append("   - For meaningful figures, diagrams, charts, tables, equations rendered as graphics, photos, or illustrations (`kind`: \"visual\"): insert them at the exact point in reading order where a narrator should describe them. Set `text` to a clear, concise spoken description in the page's language, and `box` to the exact normalized bounding box [ymin, xmin, ymax, xmax] (0..1000 integers) around that visual element on the page image.\n")
+                    .append("3. Output ordered `segments` in top-to-bottom natural reading order for THIS PAGE ONLY:\n");
+            if (hasCustomPrompt) {
+                prompt.append("   - USER CUSTOM READING INSTRUCTION / PERSONA (HIGHEST PRIORITY FOR STYLE & CONTENT):\n")
+                        .append("     \"\"\"\n")
+                        .append(customPrompt.trim()).append("\n")
+                        .append("     \"\"\"\n")
+                        .append("   - Follow the user's custom reading instruction faithfully! Adapt the narration persona, tone, explanations, real-life examples, analogies, commentary, and natural pauses (`...`, `—`, or splitting into separate segments where reflective pauses belong) exactly as requested, while covering the content of this page.\n")
+                        .append("   - IMPORTANT FOR TTS: Write `text` purely as spoken words ready to be read aloud (no stage directions in brackets like [pause], no markdown `*` or `#`). To make a natural pause/stop in speech, split into a new segment or use punctuation (`...`, `—`). Include `box`: [ymin, xmin, ymax, xmax] (integers 0..1000) pointing to the relevant paragraph/section on the page.\n");
+            } else {
+                prompt.append("   - For text blocks (`kind`: \"text\"): rewrite/smooth the text so it sounds completely natural when read aloud by TTS (fix line-break hyphens, merge broken lines, ignore standalone page numbers/running headers/watermarks, expand symbols cleanly), while keeping core vocabulary faithful to the printed words so word highlighting aligns well. Include `box`: [ymin, xmin, ymax, xmax] (integers 0..1000) covering that paragraph/block on the page.\n");
+            }
+            prompt.append("   - For meaningful figures, diagrams, charts, tables, equations rendered as graphics, photos, or illustrations (`kind`: \"visual\"): insert them at the exact point in reading order where the narrator should describe or explain them")
+                    .append(hasCustomPrompt ? " (in the same requested persona/style)" : "")
+                    .append(". Set `text` to a clear spoken description in the spoken language, and `box` to the exact normalized bounding box [ymin, xmin, ymax, xmax] (0..1000 integers) around that visual element on the page image.\n")
                     .append("   - Skip purely decorative page borders or tiny icons.\n\n")
                     .append("Return STRICT JSON ONLY with this schema:\n")
                     .append("{\"languageCode\":\"...\",\"recommendedVoice\":\"...\",\"segments\":[{\"kind\":\"text\"|\"visual\",\"text\":\"...\",\"box\":[ymin,xmin,ymax,xmax]}]}\n\n");
@@ -310,7 +325,7 @@ public final class GemmaPageReader {
             content.put("parts", parts);
 
             JSONObject genCfg = new JSONObject();
-            genCfg.put("temperature", 0.2);
+            genCfg.put("temperature", hasCustomPrompt ? 0.5 : 0.2);
             genCfg.put("responseMimeType", "application/json");
 
             JSONObject root = new JSONObject();

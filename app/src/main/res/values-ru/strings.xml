@@ -722,4 +722,15 @@
     <string name="tts_engine_system">%s (системный)</string>
     <string name="tts_engine_google_local">Google TTS (локальный)</string>
     <string name="tts_installed">установлен</string>
+    <string name="tts_edge_ai_title">Чтение через Edge TTS (нейроголос)</string>
+    <string name="tts_gemma_page_ai_title">Обработка страницы с помощью Gemma</string>
+    <string name="tts_gemma_prompt_label">Промпт для чтения Gemma:</string>
+    <string name="tts_gemma_prompt_hint">Как именно читать? Напр.: как учитель по физике с примерами из жизни и паузами, или как Эйнштейн…</string>
+    <string name="tts_gemma_preset_default">Обычно</string>
+    <string name="tts_gemma_preset_physics">Учитель физики</string>
+    <string name="tts_gemma_preset_einstein">Как Эйнштейн</string>
+    <string name="tts_gemma_preset_storyteller">Рассказчик</string>
+    <string name="tts_gemma_preset_physics_prompt">Читай страницу как увлечённый учитель по физике: доступно поясняй сложные места яркими примерами из реальной жизни, делай естественные смысловые остановки для размышления и говори живо и понятно.</string>
+    <string name="tts_gemma_preset_einstein_prompt">Читай и объясняй страницу в образе Альберта Эйнштейна: вдумчиво, тепло, с любопытством, мысленными экспериментами, образными аналогиями и паузами.</string>
+    <string name="tts_gemma_preset_storyteller_prompt">Читай как выразительный диктор аудиокниги с живой интонацией, смысловыми паузами и наглядным описанием иллюстраций.</string>
 </resources>

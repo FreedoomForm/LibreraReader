@@ -423,6 +423,8 @@ public class AppState {
     public volatile boolean ttsCleanText = true;
     // Current-page Gemma 4 multimodal preparation + Microsoft Edge TTS reading
     public volatile boolean ttsUseEdgeAi = true;
+    public volatile boolean ttsUseGemma = true;
+    public volatile String ttsGemmaPrompt = "";
     public volatile String ttsEdgeVoice = "";
     public volatile String geminiApiKey = "";
     @IgnoreHashCode public boolean isEnalbeTTSReplacements = true;

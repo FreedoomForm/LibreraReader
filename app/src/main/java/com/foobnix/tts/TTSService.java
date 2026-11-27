@@ -1286,9 +1286,10 @@ import java.util.concurrent.Future;
             }
 
             final boolean wantEdgeAi = AppState.get().ttsUseEdgeAi && !AppState.get().isEnableAccessibility;
-            final String apiKey = GemmaPageReader.getEffectiveApiKey();
+            final boolean wantGemma = wantEdgeAi && AppState.get().ttsUseGemma;
+            final String apiKey = wantGemma ? GemmaPageReader.getEffectiveApiKey() : "";
             final boolean hasGeminiKey = TxtUtils.isNotEmpty(apiKey);
-            byte[] pageJpegBytes = (wantEdgeAi && hasGeminiKey) ? capturePageJpeg(page) : null;
+            byte[] pageJpegBytes = (wantGemma && hasGeminiKey) ? capturePageJpeg(page) : null;
 
             page.recycle();
 
@@ -1306,11 +1307,13 @@ import java.util.concurrent.Future;
 
             LOG.d(TAG, pageHTML);
 
-            if (TxtUtils.isEmpty(pageHTML) && !(wantEdgeAi && hasGeminiKey && pageJpegBytes != null)) {
+            if (TxtUtils.isEmpty(pageHTML) && !(wantGemma && hasGeminiKey && pageJpegBytes != null)) {
                 LOG.d("empty page play next one", emptyPageCount);
                 emptyPageCount++;
                 if (emptyPageCount < 3) {
                     playPage("", AppSP.get().lastBookPage + 1, null);
+                } else {
+                    stopMediaSesstionAndReleaweWakeLock();
                 }
                 return;
             }
@@ -1320,6 +1323,8 @@ import java.util.concurrent.Future;
                 return;
             }
             if (TxtUtils.isEmpty(pageHTML)) {
+                LOG.d("empty page after EdgeAi fallback, play next one");
+                playPage("", AppSP.get().lastBookPage + 1, null);
                 return;
             }
 
@@ -1514,7 +1519,7 @@ import java.util.concurrent.Future;
         String gemmaVoice = "";
         List<GemmaPageReader.Segment> segments = null;
 
-        final String apiKey = GemmaPageReader.getEffectiveApiKey();
+        final String apiKey = AppState.get().ttsUseGemma ? GemmaPageReader.getEffectiveApiKey() : "";
         if (TxtUtils.isNotEmpty(apiKey)) {
             try {
                 GemmaPageReader.PageResult gemmaResult = GemmaPageReader.analyzePage(
@@ -1524,6 +1529,7 @@ import java.util.concurrent.Future;
                         pageJpegBytes,
                         rawPageText,
                         AppState.get().ttsEdgeVoice,
+                        AppState.get().ttsGemmaPrompt,
                         cancel);
                 if (cancel.isCancelled()) {
                     return true;
@@ -1587,86 +1593,130 @@ import java.util.concurrent.Future;
 
         final int[] alignPtr = new int[]{0};
         final ExecutorService lookaheadExec = Executors.newSingleThreadExecutor();
-        boolean anySegmentPlayed = false;
 
         try {
             final List<GemmaPageReader.Segment> finalSegments = segments;
-            Future<EdgeTtsClient.SynthesisResult> currentFuture = lookaheadExec.submit(
-                    new Callable<EdgeTtsClient.SynthesisResult>() {
-                        @Override
-                        public EdgeTtsClient.SynthesisResult call() throws Exception {
-                            File out = new File(cacheDir, "seg_" + sessionToken + "_" + startIdx + ".mp3");
-                            return EdgeTtsClient.synthesize(
-                                    finalSegments.get(startIdx).text,
-                                    voice,
-                                    AppState.get().ttsSpeed,
-                                    AppState.get().ttsPitch,
-                                    out,
-                                    cancel);
-                        }
-                    });
+            Future<EdgeTtsClient.SynthesisResult> currentFuture = null;
+            int firstSynthIdx = startIdx;
+            while (firstSynthIdx < finalSegments.size()
+                    && (finalSegments.get(firstSynthIdx).text == null || finalSegments.get(firstSynthIdx).text.trim().isEmpty())) {
+                firstSynthIdx++;
+            }
+            if (firstSynthIdx < finalSegments.size()) {
+                final int initIdx = firstSynthIdx;
+                currentFuture = lookaheadExec.submit(
+                        new Callable<EdgeTtsClient.SynthesisResult>() {
+                            @Override
+                            public EdgeTtsClient.SynthesisResult call() throws Exception {
+                                File out = new File(cacheDir, "seg_" + sessionToken + "_" + initIdx + ".mp3");
+                                return EdgeTtsClient.synthesize(
+                                        finalSegments.get(initIdx).text,
+                                        voice,
+                                        AppState.get().ttsSpeed,
+                                        AppState.get().ttsPitch,
+                                        out,
+                                        cancel);
+                            }
+                        });
+            }
 
-            for (int i = startIdx; i < finalSegments.size(); i++) {
+            for (int i = firstSynthIdx; i < finalSegments.size(); i++) {
                 if (cancel.isCancelled()) {
                     return true;
+                }
+                final GemmaPageReader.Segment seg = finalSegments.get(i);
+                if (seg.text == null || seg.text.trim().isEmpty()) {
+                    continue;
                 }
                 edgeResumeBookPath = bookPath;
                 edgeResumePage = pageNumber;
                 edgeResumeSegIdx = i;
 
-                TTSEngine.get().setEdgePreparing(sessionToken, true);
-                EventBus.getDefault().post(new TtsStatus());
-                updatePlaybackState();
-
-                EdgeTtsClient.SynthesisResult currentAudio;
-                try {
-                    currentAudio = currentFuture.get();
-                } catch (Throwable synthErr) {
-                    if (cancel.isCancelled()) {
-                        return true;
-                    }
-                    LOG.e(synthErr);
-                    if (!anySegmentPlayed) {
-                        TTSEngine.get().stopEdgePlayback();
-                        return false;
-                    }
-                    break;
+                // Find the next non-empty segment index for lookahead synthesis
+                int nextNonEmpty = i + 1;
+                while (nextNonEmpty < finalSegments.size()
+                        && (finalSegments.get(nextNonEmpty).text == null || finalSegments.get(nextNonEmpty).text.trim().isEmpty())) {
+                    nextNonEmpty++;
                 }
 
-                // Pre-synthesize ONLY the next segment of THIS SAME PAGE while current segment plays
+                // Infinite retry loop for both Edge TTS synthesis and MediaPlayer playback unless cancelled
+                int playAttempt = 0;
                 Future<EdgeTtsClient.SynthesisResult> nextFuture = null;
-                if (i + 1 < finalSegments.size() && !cancel.isCancelled()) {
-                    final int nextIdx = i + 1;
-                    nextFuture = lookaheadExec.submit(new Callable<EdgeTtsClient.SynthesisResult>() {
-                        @Override
-                        public EdgeTtsClient.SynthesisResult call() throws Exception {
-                            File out = new File(cacheDir, "seg_" + sessionToken + "_" + nextIdx + ".mp3");
-                            return EdgeTtsClient.synthesize(
-                                    finalSegments.get(nextIdx).text,
+                while (!cancel.isCancelled()) {
+                    playAttempt++;
+                    TTSEngine.get().setEdgePreparing(sessionToken, true);
+                    EventBus.getDefault().post(new TtsStatus());
+                    updatePlaybackState();
+
+                    EdgeTtsClient.SynthesisResult currentAudio = null;
+                    try {
+                        if (currentFuture != null) {
+                            currentAudio = currentFuture.get();
+                            currentFuture = null;
+                        } else {
+                            File out = new File(cacheDir, "seg_" + sessionToken + "_" + i + "_r" + playAttempt + ".mp3");
+                            currentAudio = EdgeTtsClient.synthesize(
+                                    seg.text,
                                     voice,
                                     AppState.get().ttsSpeed,
                                     AppState.get().ttsPitch,
                                     out,
                                     cancel);
                         }
-                    });
+                    } catch (Throwable synthErr) {
+                        currentFuture = null;
+                        if (cancel.isCancelled()) {
+                            return true;
+                        }
+                        LOG.e(synthErr);
+                        sleepInterruptiblyForRetry(playAttempt, cancel);
+                        continue;
+                    }
+
+                    if (cancel.isCancelled()) {
+                        return true;
+                    }
+
+                    // Pre-synthesize ONLY the next segment of THIS SAME PAGE while current segment plays
+                    if (nextFuture == null && nextNonEmpty < finalSegments.size() && !cancel.isCancelled()) {
+                        final int nextIdx = nextNonEmpty;
+                        nextFuture = lookaheadExec.submit(new Callable<EdgeTtsClient.SynthesisResult>() {
+                            @Override
+                            public EdgeTtsClient.SynthesisResult call() throws Exception {
+                                File out = new File(cacheDir, "seg_" + sessionToken + "_" + nextIdx + ".mp3");
+                                return EdgeTtsClient.synthesize(
+                                        finalSegments.get(nextIdx).text,
+                                        voice,
+                                        AppState.get().ttsSpeed,
+                                        AppState.get().ttsPitch,
+                                        out,
+                                        cancel);
+                            }
+                        });
+                    }
+
+                    boolean playedOk = playEdgeAudioSegment(
+                            sessionToken,
+                            pageNumber,
+                            i,
+                            seg,
+                            currentAudio,
+                            alignPtr,
+                            cancel);
+
+                    if (playedOk || cancel.isCancelled()) {
+                        break;
+                    }
+
+                    // MediaPlayer failed (e.g. corrupted MP3 chunk) -> re-synthesize and retry indefinitely
+                    LOG.d(TAG, "Edge segment playback failed, re-synthesizing segment", i, "attempt", playAttempt);
+                    sleepInterruptiblyForRetry(playAttempt, cancel);
                 }
 
-                boolean playedOk = playEdgeAudioSegment(
-                        sessionToken,
-                        pageNumber,
-                        i,
-                        finalSegments.get(i),
-                        currentAudio,
-                        alignPtr,
-                        cancel);
-
-                if (!playedOk && !anySegmentPlayed && !cancel.isCancelled()) {
+                if (cancel.isCancelled()) {
                     if (nextFuture != null) nextFuture.cancel(true);
-                    TTSEngine.get().stopEdgePlayback();
-                    return false;
+                    return true;
                 }
-                anySegmentPlayed = true;
                 currentFuture = nextFuture;
             }
         } finally {
@@ -1692,6 +1742,22 @@ import java.util.concurrent.Future;
         TTSEngine.get().stopEdgePlayback();
         playPage("", pageNumber + 1, null);
         return true;
+    }
+
+    private void sleepInterruptiblyForRetry(int attempt, EdgeTtsClient.CancelCheck cancel) {
+        long delayMs = Math.min(8_000L, 1_000L * (1L << Math.min(Math.max(0, attempt - 1), 3)));
+        long end = System.currentTimeMillis() + delayMs;
+        while (System.currentTimeMillis() < end) {
+            if (cancel != null && cancel.isCancelled()) {
+                return;
+            }
+            try {
+                Thread.sleep(150);
+            } catch (InterruptedException ie) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+        }
     }
 
     private boolean playEdgeAudioSegment(
@@ -1761,8 +1827,15 @@ import java.util.concurrent.Future;
             int wbIdx = 0;
             boolean firedParagraphBox = false;
             final List<EdgeTtsClient.WordBoundary> boundaries = syn.wordBoundaries;
+            final int durationMs = Math.max(0, mp.getDuration());
+            final long playbackDeadlineMs = System.currentTimeMillis()
+                    + Math.max(30_000L, (long) durationMs * 2L + 15_000L);
 
             while (!cancel.isCancelled() && !completed[0] && !errored[0]) {
+                if (System.currentTimeMillis() > playbackDeadlineMs) {
+                    LOG.d(TAG, "Edge MediaPlayer watchdog triggered after", durationMs, "ms");
+                    break;
+                }
                 if (!seg.isVisual && AppState.get().ttsWordHighlight) {
                     int posMs;
                     try {

@@ -79,6 +79,105 @@
                 android:text="@string/tts_clean_text_title" />
         </LinearLayout>
 
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical">
+
+            <androidx.appcompat.widget.SwitchCompat
+                android:id="@+id/ttsEdgeAiSwitch"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/tts_edge_ai_title" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/ttsGemmaBlock"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical">
+
+            <androidx.appcompat.widget.SwitchCompat
+                android:id="@+id/ttsGemmaSwitch"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/tts_gemma_page_ai_title" />
+
+            <LinearLayout
+                android:id="@+id/ttsGemmaPromptContainer"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:paddingLeft="4dip"
+                android:paddingRight="4dip"
+                android:paddingBottom="4dip">
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="@string/tts_gemma_prompt_label"
+                    android:textSize="13sp"
+                    android:textStyle="bold" />
+
+                <HorizontalScrollView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:scrollbars="none"
+                    android:layout_marginTop="2dip"
+                    android:layout_marginBottom="2dip">
+
+                    <LinearLayout
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:orientation="horizontal"
+                        android:gravity="center_vertical">
+
+                        <TextView
+                            android:id="@+id/ttsGemmaPresetDefault"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="@string/tts_gemma_preset_default"
+                            android:textSize="12sp"
+                            android:layout_marginRight="4dip" />
+
+                        <TextView
+                            android:id="@+id/ttsGemmaPresetPhysics"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="@string/tts_gemma_preset_physics"
+                            android:textSize="12sp"
+                            android:layout_marginRight="4dip" />
+
+                        <TextView
+                            android:id="@+id/ttsGemmaPresetEinstein"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="@string/tts_gemma_preset_einstein"
+                            android:textSize="12sp"
+                            android:layout_marginRight="4dip" />
+
+                        <TextView
+                            android:id="@+id/ttsGemmaPresetStoryteller"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="@string/tts_gemma_preset_storyteller"
+                            android:textSize="12sp" />
+                    </LinearLayout>
+                </HorizontalScrollView>
+
+                <EditText
+                    android:id="@+id/ttsGemmaPromptInput"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:minLines="2"
+                    android:maxLines="4"
+                    android:gravity="top|start"
+                    android:inputType="textMultiLine|textCapSentences"
+                    android:textSize="13sp"
+                    android:hint="@string/tts_gemma_prompt_hint" />
+            </LinearLayout>
+        </LinearLayout>
+
         <com.foobnix.pdf.info.view.CustomSeek
             android:id="@+id/seekBarSpeed"
             android:layout_width="match_parent"

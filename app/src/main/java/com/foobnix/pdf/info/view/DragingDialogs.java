@@ -843,7 +843,7 @@ public class DragingDialogs {
 
 
 
-        DragingPopup dialog = new DragingPopup(R.string.text_to_speech, anchor, 300, 480) {
+        DragingPopup dialog = new DragingPopup(R.string.text_to_speech, anchor, 310, 560) {
             @Override @SuppressLint("NewApi") public View getContentView(LayoutInflater inflater) {
 
                 final Activity activity = controller.getActivity();
@@ -913,6 +913,119 @@ public class DragingDialogs {
                         AppState.get().save(activity);
                     }
                 });
+
+                // ---- Edge TTS + Gemma page preparation + custom Gemma reading prompt ----
+                final androidx.appcompat.widget.SwitchCompat ttsEdgeAiSwitch = view
+                        .findViewById(R.id.ttsEdgeAiSwitch);
+                final View ttsGemmaBlock = view.findViewById(R.id.ttsGemmaBlock);
+                final androidx.appcompat.widget.SwitchCompat ttsGemmaSwitch = view
+                        .findViewById(R.id.ttsGemmaSwitch);
+                final View ttsGemmaPromptContainer = view.findViewById(R.id.ttsGemmaPromptContainer);
+                final EditText ttsGemmaPromptInput = view.findViewById(R.id.ttsGemmaPromptInput);
+
+                final Runnable updateEdgeGemmaVisibility = new Runnable() {
+                    @Override public void run() {
+                        boolean edgeOn = AppState.get().ttsUseEdgeAi;
+                        boolean gemmaOn = AppState.get().ttsUseGemma;
+                        ttsGemmaBlock.setVisibility(edgeOn ? View.VISIBLE : View.GONE);
+                        ttsGemmaPromptContainer.setVisibility((edgeOn && gemmaOn) ? View.VISIBLE : View.GONE);
+                    }
+                };
+
+                ttsEdgeAiSwitch.setChecked(AppState.get().ttsUseEdgeAi);
+                tintTtsSwitch(ttsEdgeAiSwitch);
+                ttsGemmaSwitch.setChecked(AppState.get().ttsUseGemma);
+                tintTtsSwitch(ttsGemmaSwitch);
+                updateEdgeGemmaVisibility.run();
+
+                ttsEdgeAiSwitch.setOnCheckedChangeListener(new android.widget.CompoundButton.OnCheckedChangeListener() {
+                    @Override public void onCheckedChanged(android.widget.CompoundButton buttonView, boolean isChecked) {
+                        AppState.get().ttsUseEdgeAi = isChecked;
+                        AppState.get().save(activity);
+                        updateEdgeGemmaVisibility.run();
+                        TTSEngine.get().stop();
+                    }
+                });
+
+                ttsGemmaSwitch.setOnCheckedChangeListener(new android.widget.CompoundButton.OnCheckedChangeListener() {
+                    @Override public void onCheckedChanged(android.widget.CompoundButton buttonView, boolean isChecked) {
+                        AppState.get().ttsUseGemma = isChecked;
+                        AppState.get().save(activity);
+                        com.foobnix.tts.GemmaPageReader.clearCache();
+                        updateEdgeGemmaVisibility.run();
+                        if (!isChecked) {
+                            Keyboards.close(ttsGemmaPromptInput);
+                        }
+                        TTSEngine.get().stop();
+                    }
+                });
+
+                ttsGemmaPromptInput.setText(AppState.get().ttsGemmaPrompt == null ? "" : AppState.get().ttsGemmaPrompt);
+                ttsGemmaPromptInput.addTextChangedListener(new SmallTextWatcher() {
+                    @Override public void onTextChanged(String text) {
+                        AppState.get().ttsGemmaPrompt = text == null ? "" : text;
+                        com.foobnix.tts.GemmaPageReader.clearCache();
+                    }
+                });
+
+                final int chipColor = TintUtil.isLightSurface(activity, android.R.attr.colorBackground)
+                        ? TintUtil.color : MagicHelper.getTextOrIconColor();
+                final TextView presetDefault = view.findViewById(R.id.ttsGemmaPresetDefault);
+                final TextView presetPhysics = view.findViewById(R.id.ttsGemmaPresetPhysics);
+                final TextView presetEinstein = view.findViewById(R.id.ttsGemmaPresetEinstein);
+                final TextView presetStory = view.findViewById(R.id.ttsGemmaPresetStoryteller);
+                for (TextView chip : new TextView[]{presetDefault, presetPhysics, presetEinstein, presetStory}) {
+                    if (chip != null) {
+                        chip.setTextColor(chipColor);
+                        TintUtil.asLinkButton(chip, 0);
+                    }
+                }
+                if (presetDefault != null) {
+                    presetDefault.setOnClickListener(new OnClickListener() {
+                        @Override public void onClick(View v) {
+                            ttsGemmaPromptInput.setText("");
+                            AppState.get().ttsGemmaPrompt = "";
+                            AppState.get().save(activity);
+                            com.foobnix.tts.GemmaPageReader.clearCache();
+                        }
+                    });
+                }
+                if (presetPhysics != null) {
+                    presetPhysics.setOnClickListener(new OnClickListener() {
+                        @Override public void onClick(View v) {
+                            String p = controller.getString(R.string.tts_gemma_preset_physics_prompt);
+                            ttsGemmaPromptInput.setText(p);
+                            ttsGemmaPromptInput.setSelection(p.length());
+                            AppState.get().ttsGemmaPrompt = p;
+                            AppState.get().save(activity);
+                            com.foobnix.tts.GemmaPageReader.clearCache();
+                        }
+                    });
+                }
+                if (presetEinstein != null) {
+                    presetEinstein.setOnClickListener(new OnClickListener() {
+                        @Override public void onClick(View v) {
+                            String p = controller.getString(R.string.tts_gemma_preset_einstein_prompt);
+                            ttsGemmaPromptInput.setText(p);
+                            ttsGemmaPromptInput.setSelection(p.length());
+                            AppState.get().ttsGemmaPrompt = p;
+                            AppState.get().save(activity);
+                            com.foobnix.tts.GemmaPageReader.clearCache();
+                        }
+                    });
+                }
+                if (presetStory != null) {
+                    presetStory.setOnClickListener(new OnClickListener() {
+                        @Override public void onClick(View v) {
+                            String p = controller.getString(R.string.tts_gemma_preset_storyteller_prompt);
+                            ttsGemmaPromptInput.setText(p);
+                            ttsGemmaPromptInput.setSelection(p.length());
+                            AppState.get().ttsGemmaPrompt = p;
+                            AppState.get().save(activity);
+                            com.foobnix.tts.GemmaPageReader.clearCache();
+                        }
+                    });
+                }
 
                 final TextView timerTime = view.findViewById(R.id.timerTime);
 
@@ -1105,6 +1218,15 @@ public class DragingDialogs {
 
                                                                   AppState.get().ttsPitch = (float) 1.0;
                                                                   AppState.get().ttsSpeed = (float) 1.0;
+                                                                  AppState.get().ttsUseEdgeAi = true;
+                                                                  AppState.get().ttsUseGemma = true;
+                                                                  AppState.get().ttsGemmaPrompt = "";
+                                                                  ttsEdgeAiSwitch.setChecked(true);
+                                                                  ttsGemmaSwitch.setChecked(true);
+                                                                  ttsGemmaPromptInput.setText("");
+                                                                  updateEdgeGemmaVisibility.run();
+                                                                  com.foobnix.tts.GemmaPageReader.clearCache();
+                                                                  AppState.get().save(activity);
 
                                                                   TTSEngine.get().shutdown();
                                                                   TTSEngine.get().getTTS();
@@ -1447,6 +1569,7 @@ public class DragingDialogs {
         };
         dialog.setOnCloseListener(new Runnable() {
             @Override public void run() {
+                AppState.get().save(controller.getActivity());
                 controller.stopTimer();
             }
         });
