@@ -60,9 +60,17 @@ public final class GemmaPageReader {
             };
             for (java.io.File f : candidates) {
                 if (f.exists() && f.canRead()) {
-                    String content = com.foobnix.android.utils.IO.readFull(new java.io.FileInputStream(f));
-                    if (com.foobnix.android.utils.TxtUtils.isNotEmpty(content)) {
-                        return content.trim();
+                    try (java.io.BufferedReader br = new java.io.BufferedReader(
+                            new java.io.InputStreamReader(new java.io.FileInputStream(f), java.nio.charset.StandardCharsets.UTF_8))) {
+                        StringBuilder sb = new StringBuilder();
+                        String line;
+                        while ((line = br.readLine()) != null) {
+                            sb.append(line);
+                        }
+                        String content = sb.toString().trim();
+                        if (com.foobnix.android.utils.TxtUtils.isNotEmpty(content)) {
+                            return content;
+                        }
                     }
                 }
             }

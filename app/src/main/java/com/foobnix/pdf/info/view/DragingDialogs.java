@@ -932,8 +932,6 @@ public class DragingDialogs {
 
                 TextView ttsSkeakToFile = view.findViewById(R.id.ttsSkeakToFile);
 
-                final TextView ttsLang = view.findViewById(R.id.ttsLang);
-                // TxtUtils.underlineTextView(ttsLang);
 
                 final TextView ttsPauseDuration = view.findViewById(R.id.ttsPauseDuration);
                 if (AppState.get().ttsPauseDuration > 1000) {
@@ -979,7 +977,6 @@ public class DragingDialogs {
                     }
                 });
 
-                ttsLang.setVisibility(TxtUtils.visibleIf(Build.VERSION.SDK_INT >= 21));
 
                 timerTime.setText(
                         AppState.get().ttsTimer + " " + controller.getString(R.string.minutes).toLowerCase(Locale.US));
