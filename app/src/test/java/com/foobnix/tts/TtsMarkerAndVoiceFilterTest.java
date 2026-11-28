@@ -499,13 +499,20 @@ public class TtsMarkerAndVoiceFilterTest {
         assertEquals(3, aligned[3]); // "метров" matches printed "м"
         assertEquals(4, aligned[4]); // "ровно"
 
-        // Verify Edge SSML xml:lang follows the spoken text language for Multilingual voices
-        // so numbers like "5" are synthesized in Russian ("пять") on Russian books and English ("five") on English books!
+        // Verify Edge SSML xml:lang honors Gemma's detected book languageCode (even for Multilingual voices like
+        // de-DE-FlorianMultilingualNeural on Russian/English/French books!) so numbers like "5" are always read
+        // in the book's language ("пять" / "five" / "cinq", never "fünf")!
         assertEquals("ru-RU", EdgeTtsClient.resolveSsmlXmlLang(
-                "de-DE-FlorianMultilingualNeural", "Длина стержня 5 метров ровно."));
+                "de-DE-FlorianMultilingualNeural", "ru", "Длина стержня 5 метров ровно."));
         assertEquals("en-US", EdgeTtsClient.resolveSsmlXmlLang(
-                "de-DE-FlorianMultilingualNeural", "The rod length is 5 meters."));
+                "de-DE-FlorianMultilingualNeural", "en", "The rod length is 5 meters."));
+        assertEquals("fr-FR", EdgeTtsClient.resolveSsmlXmlLang(
+                "de-DE-FlorianMultilingualNeural", "fr", "La longueur est de 5 mètres."));
         assertEquals("ru-RU", EdgeTtsClient.resolveSsmlXmlLang(
-                "ru-RU-DmitryNeural", "5 метров"));
+                "de-DE-FlorianMultilingualNeural", "", "Длина стержня 5 метров ровно."));
+        assertEquals("en-US", EdgeTtsClient.resolveSsmlXmlLang(
+                "de-DE-FlorianMultilingualNeural", "", "The rod length is 5 meters."));
+        assertEquals("ru-RU", EdgeTtsClient.resolveSsmlXmlLang(
+                "ru-RU-DmitryNeural", "", "5 метров"));
     }
 }

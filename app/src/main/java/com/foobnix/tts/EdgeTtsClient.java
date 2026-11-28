@@ -200,13 +200,27 @@ public final class EdgeTtsClient {
             final File outFile,
             final boolean bypassDiskCache,
             final CancelCheck cancel) throws IOException {
+        return synthesize(text, voiceName, "", speed, pitch, outFile, bypassDiskCache, cancel);
+    }
+
+    public static SynthesisResult synthesize(
+            final String text,
+            final String voiceName,
+            final String languageCode,
+            final float speed,
+            final float pitch,
+            final File outFile,
+            final boolean bypassDiskCache,
+            final CancelCheck cancel) throws IOException {
         if (text == null || text.trim().isEmpty()) {
             throw new IOException("Empty text for Edge TTS");
         }
         if (cancel != null && cancel.isCancelled()) {
             throw new IOException("Cancelled");
         }
-        final String primaryCacheKey = TtsPageDiskCache.buildEdgeAudioKey(text, voiceName, speed, pitch);
+        final String resolvedLang = resolveSsmlXmlLang(voiceName, languageCode, text);
+        final String primaryCacheKey = TtsPageDiskCache.buildEdgeAudioKey(
+                text + "|lang=" + resolvedLang, voiceName, speed, pitch);
         if (!bypassDiskCache) {
             SynthesisResult cached = TtsPageDiskCache.getEdgeAudio(primaryCacheKey, outFile);
             if (cached != null) {
@@ -227,11 +241,14 @@ public final class EdgeTtsClient {
             // If a customized/recommended voice keeps failing repeatedly, fall back to a reliable default voice
             String attemptVoice = voiceName;
             if (attempt >= 4 && (attempt % 3 == 1)) {
-                String fallbackLang = detectLanguageFromText(text);
+                String fallbackLang = (languageCode != null && !languageCode.trim().isEmpty())
+                        ? languageCode : detectLanguageFromText(text);
                 attemptVoice = resolveVoice("", fallbackLang, "", text);
             }
             try {
-                return synthesizeOnce(text, attemptVoice, speed, pitch, outFile, useFallbackEndpoint, primaryCacheKey, cancel);
+                return synthesizeOnce(
+                        text, attemptVoice, resolvedLang, speed, pitch, outFile,
+                        useFallbackEndpoint, primaryCacheKey, cancel);
             } catch (HandshakeRetryException retryEx) {
                 if (cancel != null && cancel.isCancelled()) {
                     throw new IOException("Cancelled");
@@ -282,6 +299,7 @@ public final class EdgeTtsClient {
     private static SynthesisResult synthesizeOnce(
             final String text,
             final String voiceName,
+            final String ssmlXmlLangOverride,
             final float speed,
             final float pitch,
             final File outFile,
@@ -331,12 +349,19 @@ public final class EdgeTtsClient {
                 + "{\"context\":{\"synthesis\":{\"audio\":{\"metadataoptions\":{\"sentenceBoundaryEnabled\":true,\"wordBoundaryEnabled\":true},\"outputFormat\":\""
                 + OUTPUT_FORMAT + "\"}}}}";
 
-        final String ssmlXmlLang = resolveSsmlXmlLang(safeVoice, text);
+        final String ssmlXmlLang = (ssmlXmlLangOverride != null && !ssmlXmlLangOverride.isEmpty())
+                ? ssmlXmlLangOverride
+                : resolveSsmlXmlLang(safeVoice, "", text);
+        final boolean needInnerLangWrap = safeVoice.contains("Multilingual")
+                && !safeVoice.toLowerCase(Locale.US).startsWith(ssmlXmlLang.toLowerCase(Locale.US).substring(0, 2) + "-");
+        final String innerBody = needInnerLangWrap
+                ? ("<lang xml:lang=\"" + escapeXml(ssmlXmlLang) + "\">" + escapeXml(text) + "</lang>")
+                : escapeXml(text);
         final String ssml = "<speak version=\"1.0\" xmlns=\"http://www.w3.org/2001/10/synthesis\" "
                 + "xmlns:mstts=\"https://www.w3.org/2001/mstts\" xml:lang=\"" + escapeXml(ssmlXmlLang) + "\">"
                 + "<voice name=\"" + escapeXml(safeVoice) + "\">"
                 + "<prosody pitch=\"" + pitchAttr + "\" rate=\"" + rateAttr + "\" volume=\"+0%\">"
-                + escapeXml(text)
+                + innerBody
                 + "</prosody></voice></speak>";
 
         final String ssmlMsg = "X-RequestId:" + requestId
@@ -637,8 +662,32 @@ public final class EdgeTtsClient {
         return l;
     }
 
-    static String resolveSsmlXmlLang(String voiceName, String text) {
-        // For non-Multilingual voices (e.g. "ru-RU-DmitryNeural", "de-DE-ConradNeural"), use the voice's own locale.
+    static String resolveSsmlXmlLang(String voiceName, String languageCode, String text) {
+        // 1. If Gemma explicitly detected the speaking languageCode (e.g. "en" on an English book while using
+        //    "de-DE-FlorianMultilingualNeural" for Einstein!), honor that exact language so numbers like "5"
+        //    are spoken in English ("five") and NOT German ("fünf")!
+        String normLang = normalizeLang(languageCode);
+        if (!normLang.isEmpty()) {
+            switch (normLang) {
+                case "ru": return "ru-RU";
+                case "en": return "en-US";
+                case "uk": return "uk-UA";
+                case "de": return "de-DE";
+                case "fr": return "fr-FR";
+                case "es": return "es-ES";
+                case "it": return "it-IT";
+                case "pt": return "pt-BR";
+                case "pl": return "pl-PL";
+                case "tr": return "tr-TR";
+                case "ar": return "ar-EG";
+                case "he": return "he-IL";
+                case "hi": return "hi-IN";
+                case "zh": return "zh-CN";
+                case "ja": return "ja-JP";
+                case "ko": return "ko-KR";
+            }
+        }
+        // 2. For non-Multilingual voices (e.g. "ru-RU-DmitryNeural", "de-DE-ConradNeural"), use the voice's own locale.
         if (voiceName != null && !voiceName.contains("Multilingual")) {
             String v = voiceName.trim();
             int firstDash = v.indexOf('-');
@@ -649,8 +698,7 @@ public final class EdgeTtsClient {
                 }
             }
         }
-        // For *MultilingualNeural voices (or unknown voice), derive xml:lang from the spoken text script
-        // so numbers & symbols (e.g. "5") are read in the book's language ("ru-RU" -> "пять", not "five")!
+        // 3. For *MultilingualNeural voices without explicit languageCode, derive xml:lang from text script
         String detected = detectLanguageFromText(text);
         switch (detected) {
             case "ru": return "ru-RU";
@@ -660,18 +708,7 @@ public final class EdgeTtsClient {
             case "zh": return "zh-CN";
             case "ar": return "ar-EG";
             case "he": return "he-IL";
-            default:
-                if (voiceName != null) {
-                    String v = voiceName.trim();
-                    int firstDash = v.indexOf('-');
-                    if (firstDash > 0) {
-                        int secondDash = v.indexOf('-', firstDash + 1);
-                        if (secondDash > firstDash + 1) {
-                            return v.substring(0, secondDash);
-                        }
-                    }
-                }
-                return "en-US";
+            default: return "en-US";
         }
     }
 

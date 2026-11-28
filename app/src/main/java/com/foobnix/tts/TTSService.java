@@ -1275,6 +1275,7 @@ import java.util.concurrent.Future;
                         EdgeTtsClient.synthesize(
                                 firstSeg.text,
                                 nextVoice,
+                                detectedLang,
                                 effSpeed,
                                 effPitch,
                                 prefetchTmp,
@@ -2017,6 +2018,7 @@ import java.util.concurrent.Future;
         }
 
         final int[] alignPtr = new int[]{initialAlignPtr};
+        final String synthLang = detectedLang;
         final ExecutorService lookaheadExec = Executors.newSingleThreadExecutor();
 
         try {
@@ -2037,9 +2039,11 @@ import java.util.concurrent.Future;
                                 return EdgeTtsClient.synthesize(
                                         finalSegments.get(initIdx).text,
                                         voice,
+                                        synthLang,
                                         effectiveEdgeSpeed,
                                         effectiveEdgePitch,
                                         out,
+                                        false,
                                         cancel);
                             }
                         });
@@ -2093,6 +2097,7 @@ import java.util.concurrent.Future;
                             currentAudio = EdgeTtsClient.synthesize(
                                     seg.text,
                                     voice,
+                                    synthLang,
                                     effectiveEdgeSpeed,
                                     effectiveEdgePitch,
                                     out,
@@ -2123,9 +2128,11 @@ import java.util.concurrent.Future;
                                 return EdgeTtsClient.synthesize(
                                         finalSegments.get(nextIdx).text,
                                         voice,
+                                        synthLang,
                                         effectiveEdgeSpeed,
                                         effectiveEdgePitch,
                                         out,
+                                        false,
                                         cancel);
                             }
                         });
