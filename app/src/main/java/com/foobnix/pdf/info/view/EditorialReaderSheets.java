@@ -1271,7 +1271,7 @@ public final class EditorialReaderSheets {
                     track.setColor(ROSE);
                 } else {
                     track.setColor(Color.parseColor("#ECE6E8"));
-                    track.setStroke(Dips.dpToPx(1.5f), Color.parseColor("#6E6A6B"));
+                    track.setStroke(Dips.dpToPx(2), Color.parseColor("#6E6A6B"));
                 }
                 pill.setBackground(track);
 
@@ -1360,7 +1360,7 @@ public final class EditorialReaderSheets {
         if (pagesBtn != null) {
             pagesBtn.setOnClickListener(new View.OnClickListener() {
                 @Override public void onClick(View v) {
-                    showPagesModal(activity, dc, null);
+                    showPagesModal(activity, dc);
                 }
             });
         }
