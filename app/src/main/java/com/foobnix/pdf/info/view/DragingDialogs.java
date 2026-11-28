@@ -1241,6 +1241,15 @@ public class DragingDialogs {
                                                           });
                                 return false;
                             });
+                titlePopupMenu.getMenu()
+                              .add(controller.getString(R.string.tts_clear_page_cache))
+                              .setOnMenuItemClickListener(item -> {
+                                  TTSEngine.get().stop();
+                                  com.foobnix.tts.GemmaPageReader.clearCache();
+                                  com.foobnix.tts.TtsPageDiskCache.clearAll();
+                                  Toast.makeText(activity, R.string.tts_page_cache_cleared, Toast.LENGTH_SHORT).show();
+                                  return false;
+                              });
                 //
 
                 CheckBox stopReadingOnCall = view.findViewById(R.id.stopReadingOnCall);

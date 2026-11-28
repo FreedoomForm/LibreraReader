@@ -1285,14 +1285,6 @@ import java.util.concurrent.Future;
                 TTSEngine.get().setTTSSourceWords(null, 0);
             }
 
-            final boolean wantEdgeAi = AppState.get().ttsUseEdgeAi && !AppState.get().isEnableAccessibility;
-            final boolean wantGemma = wantEdgeAi && AppState.get().ttsUseGemma;
-            final String apiKey = wantGemma ? GemmaPageReader.getEffectiveApiKey() : "";
-            final boolean hasGeminiKey = TxtUtils.isNotEmpty(apiKey);
-            byte[] pageJpegBytes = (wantGemma && hasGeminiKey) ? capturePageJpeg(page) : null;
-
-            page.recycle();
-
             if (TxtUtils.isNotEmpty(anchor)) {
                 int indexOf = pageHTML.indexOf(anchor);
                 if (indexOf > 0) {
@@ -1305,9 +1297,19 @@ import java.util.concurrent.Future;
                 }
             }
 
+            final boolean wantEdgeAi = AppState.get().ttsUseEdgeAi && !AppState.get().isEnableAccessibility;
+            final boolean wantGemma = wantEdgeAi && AppState.get().ttsUseGemma;
+            final String apiKey = wantGemma ? GemmaPageReader.getEffectiveApiKey() : "";
+            final boolean hasGeminiKey = TxtUtils.isNotEmpty(apiKey);
+            final boolean gemmaCachedOnDisk = wantGemma && GemmaPageReader.isPageCachedOnDisk(
+                    AppSP.get().lastBookPath, pageNumber, rawPageText, AppState.get().ttsGemmaPrompt);
+            byte[] pageJpegBytes = (wantGemma && hasGeminiKey && !gemmaCachedOnDisk) ? capturePageJpeg(page) : null;
+
+            page.recycle();
+
             LOG.d(TAG, pageHTML);
 
-            if (TxtUtils.isEmpty(pageHTML) && !(wantGemma && hasGeminiKey && pageJpegBytes != null)) {
+            if (TxtUtils.isEmpty(pageHTML) && !(wantGemma && (gemmaCachedOnDisk || (hasGeminiKey && pageJpegBytes != null)))) {
                 LOG.d("empty page play next one", emptyPageCount);
                 emptyPageCount++;
                 if (emptyPageCount < 3) {
@@ -1519,8 +1521,10 @@ import java.util.concurrent.Future;
         String gemmaVoice = "";
         List<GemmaPageReader.Segment> segments = null;
 
-        final String apiKey = AppState.get().ttsUseGemma ? GemmaPageReader.getEffectiveApiKey() : "";
-        if (TxtUtils.isNotEmpty(apiKey)) {
+        final boolean useGemma = AppState.get().ttsUseGemma;
+        final String apiKey = useGemma ? GemmaPageReader.getEffectiveApiKey() : "";
+        if (useGemma && (TxtUtils.isNotEmpty(apiKey)
+                || GemmaPageReader.isPageCachedOnDisk(bookPath, pageNumber, rawPageText, AppState.get().ttsGemmaPrompt))) {
             try {
                 GemmaPageReader.PageResult gemmaResult = GemmaPageReader.analyzePage(
                         apiKey,
@@ -1661,6 +1665,7 @@ import java.util.concurrent.Future;
                                     AppState.get().ttsSpeed,
                                     AppState.get().ttsPitch,
                                     out,
+                                    playAttempt > 1,
                                     cancel);
                         }
                     } catch (Throwable synthErr) {

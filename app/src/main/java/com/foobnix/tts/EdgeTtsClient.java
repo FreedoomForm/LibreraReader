@@ -189,9 +189,34 @@ public final class EdgeTtsClient {
             final float pitch,
             final File outFile,
             final CancelCheck cancel) throws IOException {
+        return synthesize(text, voiceName, speed, pitch, outFile, false, cancel);
+    }
+
+    public static SynthesisResult synthesize(
+            final String text,
+            final String voiceName,
+            final float speed,
+            final float pitch,
+            final File outFile,
+            final boolean bypassDiskCache,
+            final CancelCheck cancel) throws IOException {
         if (text == null || text.trim().isEmpty()) {
             throw new IOException("Empty text for Edge TTS");
         }
+        if (cancel != null && cancel.isCancelled()) {
+            throw new IOException("Cancelled");
+        }
+        final String primaryCacheKey = TtsPageDiskCache.buildEdgeAudioKey(text, voiceName, speed, pitch);
+        if (!bypassDiskCache) {
+            SynthesisResult cached = TtsPageDiskCache.getEdgeAudio(primaryCacheKey, outFile);
+            if (cached != null) {
+                LOG.d("EdgeTtsClient disk cache HIT", primaryCacheKey);
+                return cached;
+            }
+        } else {
+            TtsPageDiskCache.invalidateAudioEntry(primaryCacheKey);
+        }
+
         int attempt = 0;
         while (true) {
             if (cancel != null && cancel.isCancelled()) {
@@ -206,7 +231,7 @@ public final class EdgeTtsClient {
                 attemptVoice = resolveVoice("", fallbackLang, "", text);
             }
             try {
-                return synthesizeOnce(text, attemptVoice, speed, pitch, outFile, useFallbackEndpoint, cancel);
+                return synthesizeOnce(text, attemptVoice, speed, pitch, outFile, useFallbackEndpoint, primaryCacheKey, cancel);
             } catch (HandshakeRetryException retryEx) {
                 if (cancel != null && cancel.isCancelled()) {
                     throw new IOException("Cancelled");
@@ -261,6 +286,7 @@ public final class EdgeTtsClient {
             final float pitch,
             final File outFile,
             final boolean useFallbackEndpoint,
+            final String diskCacheKey,
             final CancelCheck cancel) throws IOException {
 
         final String requestId = randomHex32Lower();
@@ -473,6 +499,9 @@ public final class EdgeTtsClient {
                 return Long.compare(a.offsetMs, b.offsetMs);
             }
         });
+        if (diskCacheKey != null && !diskCacheKey.isEmpty()) {
+            TtsPageDiskCache.putEdgeAudio(diskCacheKey, mp3, sorted);
+        }
         return new SynthesisResult(outFile, sorted);
     }
 

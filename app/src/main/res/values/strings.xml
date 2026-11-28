@@ -741,4 +741,6 @@
     <string name="tts_edge_voice_auto">Auto (match page language)</string>
     <string name="tts_save">Save</string>
     <string name="tts_clear">Clear</string>
+    <string name="tts_clear_page_cache">Clear AI &amp; TTS page cache</string>
+    <string name="tts_page_cache_cleared">Cached AI &amp; TTS pages cleared</string>
 </resources>

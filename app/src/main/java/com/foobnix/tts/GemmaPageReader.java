@@ -135,6 +135,18 @@ public final class GemmaPageReader {
         lastCacheResult = null;
     }
 
+    public static boolean isPageCachedOnDisk(
+            final String bookPath,
+            final int pageNumber,
+            final String rawText,
+            final String customPrompt) {
+        String diskKey = TtsPageDiskCache.buildGemmaKey(bookPath, pageNumber, rawText, customPrompt);
+        if (diskKey.equals(lastCacheKey) && lastCacheResult != null) {
+            return true;
+        }
+        return TtsPageDiskCache.hasGemmaPage(diskKey);
+    }
+
     public static PageResult analyzePage(
             final String apiKey,
             final String bookPath,
@@ -145,9 +157,6 @@ public final class GemmaPageReader {
             final String customPrompt,
             final EdgeTtsClient.CancelCheck cancel) throws IOException {
 
-        if (apiKey == null || apiKey.trim().isEmpty()) {
-            throw new AuthException("Gemini API key is empty");
-        }
         if (cancel != null && cancel.isCancelled()) {
             throw new CancelledException();
         }
@@ -155,14 +164,22 @@ public final class GemmaPageReader {
         final String trimmedText = rawText == null ? "" : rawText.trim();
         final String safeText = trimmedText.length() > 9000 ? trimmedText.substring(0, 9000) : trimmedText;
         final String safePrompt = customPrompt == null ? "" : customPrompt.trim();
-        final String keyMaterial = (bookPath == null ? "" : bookPath)
-                + "|" + pageNumber
-                + "|" + safeText.hashCode()
-                + "|" + safePrompt.hashCode()
-                + "|" + (pageJpegBytes != null ? pageJpegBytes.length : 0);
+        final String diskKey = TtsPageDiskCache.buildGemmaKey(bookPath, pageNumber, safeText, safePrompt);
 
-        if (keyMaterial.equals(lastCacheKey) && lastCacheResult != null) {
+        if (diskKey.equals(lastCacheKey) && lastCacheResult != null) {
             return lastCacheResult;
+        }
+
+        PageResult diskCached = TtsPageDiskCache.getGemmaPage(diskKey);
+        if (diskCached != null && !diskCached.segments.isEmpty()) {
+            LOG.d("GemmaPageReader disk cache HIT for page", pageNumber);
+            lastCacheKey = diskKey;
+            lastCacheResult = diskCached;
+            return diskCached;
+        }
+
+        if (apiKey == null || apiKey.trim().isEmpty()) {
+            throw new AuthException("Gemini API key is empty");
         }
 
         final String requestJson = buildRequestJson(pageJpegBytes, safeText, configuredVoice, safePrompt);
@@ -228,8 +245,9 @@ public final class GemmaPageReader {
                 if (statusCode >= 200 && statusCode < 300) {
                     PageResult parsed = parseGeminiResponse(respBody);
                     if (parsed != null && !parsed.segments.isEmpty()) {
-                        lastCacheKey = keyMaterial;
+                        lastCacheKey = diskKey;
                         lastCacheResult = parsed;
+                        TtsPageDiskCache.putGemmaPage(diskKey, parsed);
                         return parsed;
                     }
                     // Empty/malformed output on 200 - retry cleanly once or twice, otherwise fail over
