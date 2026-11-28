@@ -579,7 +579,7 @@ public final class EditorialReaderSheets {
         clearCacheBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 GemmaPageReader.clearCache();
-                TtsPageDiskCache.clearAll(activity);
+                TtsPageDiskCache.clearAll();
                 Toast.makeText(activity, R.string.tts_page_cache_cleared, Toast.LENGTH_SHORT).show();
             }
         });
