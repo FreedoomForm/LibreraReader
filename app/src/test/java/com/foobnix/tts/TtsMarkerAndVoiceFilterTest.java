@@ -340,4 +340,132 @@ public class TtsMarkerAndVoiceFilterTest {
         assertTrue(GemmaVoicePersona.getCustomPersonas().isEmpty());
         assertEquals(GemmaVoicePersona.ID_CLASSIC_BOOK, GemmaVoicePersona.resolveActivePersona(null).id);
     }
+
+    @Test
+    public void preAlignSegmentBoundaries_neverJumpsAcrossParagraphsOnExpandedNumbersOrShortPrefixes() {
+        List<TextWord> pageWords = new ArrayList<TextWord>();
+        // Paragraph 1 (indices 0..11): "В 1905 году в Берне молодой физик опубликовал статью о природе света."
+        String[] p1 = new String[]{
+                "В", "1905", "году", "в", "Берне", "молодой",
+                "физик", "опубликовал", "статью", "о", "природе", "света."
+        };
+        for (int i = 0; i < p1.length; i++) {
+            pageWords.add(word(p1[i], 0.10f + (i % 6) * 0.12f, 0.12f + (i / 6) * 0.05f,
+                    0.20f + (i % 6) * 0.12f, 0.16f + (i / 6) * 0.05f));
+        }
+
+        // Paragraph 2 (indices 12..25) containing trap words ("тысяча", "девятьсот", "на", "в", "по")
+        // that previously caused matchWordFrom(window=25) + 2-char prefix matching + seg.box re-anchor
+        // to jump into Paragraph 2 while Paragraph 1 was still being spoken!
+        int para2Start = pageWords.size();
+        String[] p2 = new String[]{
+                "Однако", "в", "следующем", "десятилетии", "тысяча", "исследователей",
+                "проверили", "на", "опыте", "каждый", "вывод", "этой", "теории."
+        };
+        for (int i = 0; i < p2.length; i++) {
+            pageWords.add(word(p2[i], 0.10f + (i % 6) * 0.12f, 0.40f + (i / 6) * 0.05f,
+                    0.20f + (i % 6) * 0.12f, 0.44f + (i / 6) * 0.05f));
+        }
+
+        // Edge TTS speaks "1905" expanded into three Russian words ("тысяча", "девятьсот", "пятом"):
+        // Notice "тысяча" literally exists at index 16 in Paragraph 2!
+        List<EdgeTtsClient.WordBoundary> seg1Boundaries = Arrays.asList(
+                new EdgeTtsClient.WordBoundary(0L, 80L, "В"),
+                new EdgeTtsClient.WordBoundary(90L, 220L, "тысяча"),
+                new EdgeTtsClient.WordBoundary(320L, 260L, "девятьсот"),
+                new EdgeTtsClient.WordBoundary(590L, 210L, "пятом"),
+                new EdgeTtsClient.WordBoundary(810L, 190L, "году"),
+                new EdgeTtsClient.WordBoundary(1010L, 70L, "в"),
+                new EdgeTtsClient.WordBoundary(1090L, 230L, "Берне"),
+                new EdgeTtsClient.WordBoundary(1330L, 240L, "молодой"),
+                new EdgeTtsClient.WordBoundary(1580L, 210L, "физик"),
+                new EdgeTtsClient.WordBoundary(1800L, 320L, "опубликовал"),
+                new EdgeTtsClient.WordBoundary(2130L, 240L, "статью"),
+                new EdgeTtsClient.WordBoundary(2380L, 70L, "о"),
+                new EdgeTtsClient.WordBoundary(2460L, 250L, "природе"),
+                new EdgeTtsClient.WordBoundary(2720L, 260L, "света"));
+
+        int[] nextPtr = new int[]{0};
+        int[] aligned1 = TTSEngine.preAlignSegmentBoundaries(pageWords, seg1Boundaries, 0, false, nextPtr);
+
+        // Verify:
+        // 1. Every matched index in Paragraph 1 stays strictly inside Paragraph 1 (< para2Start)!
+        // 2. Expanded number words ("тысяча", "девятьсот", "пятом") are cleanly -1 (never leaping to "тысяча" in Para 2!).
+        // 3. Matched indices are strictly monotonic and lock right back onto "году" (idx 2), "в" (idx 3), ..., "света." (idx 11)!
+        assertEquals(0, aligned1[0]);   // "В"
+        assertEquals(-1, aligned1[1]);  // "тысяча" -> must NOT jump to Para 2 index 16!
+        assertEquals(-1, aligned1[2]);  // "девятьсот"
+        assertEquals(-1, aligned1[3]);  // "пятом"
+        assertEquals(2, aligned1[4]);   // "году" -> smoothly resumes right after "1905"!
+        assertEquals(3, aligned1[5]);   // "в"
+        assertEquals(4, aligned1[6]);   // "Берне"
+        assertEquals(11, aligned1[13]); // "света"
+
+        int prevIdx = -1;
+        for (int idx : aligned1) {
+            if (idx >= 0) {
+                assertTrue("Highlight index must increase monotonically", idx > prevIdx);
+                assertTrue("Paragraph 1 segment must NEVER highlight a word in Paragraph 2", idx < para2Start);
+                prevIdx = idx;
+            }
+        }
+        assertEquals(para2Start, nextPtr[0]);
+
+        // Now align Paragraph 2 starting from nextPtr[0]: must glide smoothly across Paragraph 2 (12..24)
+        List<EdgeTtsClient.WordBoundary> seg2Boundaries = new ArrayList<EdgeTtsClient.WordBoundary>();
+        for (int i = 0; i < p2.length; i++) {
+            seg2Boundaries.add(new EdgeTtsClient.WordBoundary(i * 200L, 180L, p2[i]));
+        }
+        int[] aligned2 = TTSEngine.preAlignSegmentBoundaries(pageWords, seg2Boundaries, nextPtr[0], false, nextPtr);
+        for (int i = 0; i < p2.length; i++) {
+            assertEquals(para2Start + i, aligned2[i]);
+        }
+    }
+
+    @Test
+    public void preAlignSegmentBoundaries_stepsOverSkippedFigureCaptionAfterVisualOnlyOnVerifiedPhrase() {
+        List<TextWord> pageWords = new ArrayList<TextWord>();
+        // Paragraph 1 above figure (indices 0..3)
+        pageWords.add(word("Consider", 0.10f, 0.10f, 0.22f, 0.14f));
+        pageWords.add(word("the", 0.23f, 0.10f, 0.28f, 0.14f));
+        pageWords.add(word("apparatus", 0.29f, 0.10f, 0.42f, 0.14f));
+        pageWords.add(word("below.", 0.43f, 0.10f, 0.52f, 0.14f));
+
+        // 28-word figure caption under photo (indices 4..31) — intentionally skipped after `visual` segment!
+        // Include a decoy word "Meanwhile" inside the caption followed by non-matching caption words to prove
+        // lookahead only locks onto the real Paragraph 2 phrase!
+        pageWords.add(word("Figure", 0.10f, 0.50f, 0.18f, 0.54f));
+        pageWords.add(word("2.1:", 0.19f, 0.50f, 0.24f, 0.54f));
+        pageWords.add(word("Meanwhile", 0.25f, 0.50f, 0.38f, 0.54f)); // decoy single word inside caption!
+        pageWords.add(word("schematic", 0.39f, 0.50f, 0.52f, 0.54f));
+        for (int i = 0; i < 24; i++) {
+            pageWords.add(word("caption" + i, 0.10f, 0.55f, 0.20f, 0.59f));
+        }
+
+        // Paragraph 2 below figure (indices 32..36)
+        int para2Start = pageWords.size();
+        pageWords.add(word("Meanwhile,", 0.10f, 0.70f, 0.24f, 0.74f));
+        pageWords.add(word("Einstein", 0.25f, 0.70f, 0.38f, 0.74f));
+        pageWords.add(word("derived", 0.39f, 0.70f, 0.50f, 0.74f));
+        pageWords.add(word("the", 0.51f, 0.70f, 0.56f, 0.74f));
+        pageWords.add(word("field.", 0.57f, 0.70f, 0.65f, 0.74f));
+
+        List<EdgeTtsClient.WordBoundary> para2Spoken = Arrays.asList(
+                new EdgeTtsClient.WordBoundary(0L, 200L, "Meanwhile"),
+                new EdgeTtsClient.WordBoundary(210L, 220L, "Einstein"),
+                new EdgeTtsClient.WordBoundary(440L, 200L, "derived"),
+                new EdgeTtsClient.WordBoundary(650L, 90L, "the"),
+                new EdgeTtsClient.WordBoundary(750L, 190L, "field"));
+
+        int[] nextPtr = new int[]{4};
+        int[] aligned = TTSEngine.preAlignSegmentBoundaries(pageWords, para2Spoken, 4, true, nextPtr);
+
+        // Must skip the decoy "Meanwhile" at index 6 (because "schematic" != "Einstein") and lock cleanly
+        // onto Paragraph 2 at index 32..36 without needing any imprecise Gemma bounding box!
+        assertEquals(para2Start, aligned[0]);
+        assertEquals(para2Start + 1, aligned[1]);
+        assertEquals(para2Start + 2, aligned[2]);
+        assertEquals(para2Start + 3, aligned[3]);
+        assertEquals(para2Start + 4, aligned[4]);
+    }
 }

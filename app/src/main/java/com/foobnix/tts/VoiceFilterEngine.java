@@ -383,6 +383,10 @@ public final class VoiceFilterEngine {
             this.erTap3 = new float[Math.max(32, (int) (this.sampleRate * 0.0247f))];
         }
 
+        public int getLookaheadFrames() {
+            return psola != null ? psola.getLookaheadSamples() : 0;
+        }
+
         /**
          * Processes 16-bit signed PCM samples in place. Zero heap allocations in the inner loop.
          */
@@ -1012,7 +1016,9 @@ public final class VoiceFilterEngine {
                                 totalFramesWritten += (w / Math.max(1, channels));
 
                                 if (positionCallback != null) {
-                                    long playedFrames = getPlayedFramesSafe(audioTrack, totalFramesWritten);
+                                    long playedFrames = Math.max(0L,
+                                            getPlayedFramesSafe(audioTrack, totalFramesWritten)
+                                                    - dsp.getLookaheadFrames());
                                     long sourcePosMs = (basePtsUs / 1000L)
                                             + (playedFrames * 1000L / Math.max(1, sampleRate));
                                     positionCallback.onPositionMs(sourcePosMs);
@@ -1029,16 +1035,24 @@ public final class VoiceFilterEngine {
             }
 
             if (started && audioTrack != null && (cancel == null || !cancel.isCancelled())) {
-                long drainDeadline = System.currentTimeMillis() + 3000L;
+                long totalPlaySeconds = (totalFramesWritten / Math.max(1L, (long) sampleRate)) + 5L;
+                long drainDeadline = System.currentTimeMillis() + Math.max(4000L, totalPlaySeconds * 1000L);
                 while ((cancel == null || !cancel.isCancelled())
                         && System.currentTimeMillis() < drainDeadline) {
-                    long played = getPlayedFramesSafe(audioTrack, totalFramesWritten);
+                    long rawPlayed = getPlayedFramesSafe(audioTrack, totalFramesWritten);
                     if (positionCallback != null) {
+                        long effectivePlayed = Math.max(0L, rawPlayed - dsp.getLookaheadFrames());
                         long sourcePosMs = (basePtsUs / 1000L)
-                                + (played * 1000L / Math.max(1, sampleRate));
+                                + (effectivePlayed * 1000L / Math.max(1, sampleRate));
                         positionCallback.onPositionMs(sourcePosMs);
                     }
-                    if (played >= totalFramesWritten - (sampleRate / 40)) {
+                    if (rawPlayed >= totalFramesWritten - (sampleRate / 40)) {
+                        // Fire final segment end position so the very last word boundary is never missed
+                        if (positionCallback != null) {
+                            long finalPosMs = (basePtsUs / 1000L)
+                                    + (totalFramesWritten * 1000L / Math.max(1, sampleRate));
+                            positionCallback.onPositionMs(finalPosMs);
+                        }
                         break;
                     }
                     try {

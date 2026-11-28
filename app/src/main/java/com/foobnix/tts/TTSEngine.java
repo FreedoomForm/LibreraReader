@@ -695,13 +695,181 @@ public class TTSEngine {
             if (tw == null) continue;
             String wn = normalizeWord(tw.getWord());
             if (wn.isEmpty()) continue;
-            if (wn.equals(normToken)
-                    || (wn.length() >= 2 && normToken.startsWith(wn))
-                    || (normToken.length() >= 2 && wn.startsWith(normToken))) {
+            if (tokensMatchAtOffset(normToken, wn, k - ptr)) {
                 return k;
             }
         }
         return -1;
+    }
+
+    /**
+     * Safe token comparison that prevents short words ("и", "в", "на", "по", "не", "of", "in", "to")
+     * or expanded numbers/abbreviations from prefix-matching unrelated longer words further down the page!
+     * Prefix matching is allowed strictly on adjacent/hyphen-split words (offset <= 2) or >=4-char stems.
+     */
+    static boolean tokensMatchAtOffset(final String spokenNorm, final String sourceNorm, final int offset) {
+        if (spokenNorm == null || sourceNorm == null || spokenNorm.isEmpty() || sourceNorm.isEmpty()) {
+            return false;
+        }
+        if (spokenNorm.equals(sourceNorm)) {
+            return true;
+        }
+        final int minLen = Math.min(spokenNorm.length(), sourceNorm.length());
+        if (offset <= 2) {
+            // Immediate neighbor: allow >=3-char prefix (or 2-char hyphen fragment when the other half isn't huge)
+            if (minLen >= 3 && (spokenNorm.startsWith(sourceNorm) || sourceNorm.startsWith(spokenNorm))) {
+                return true;
+            }
+            if (minLen == 2 && Math.max(spokenNorm.length(), sourceNorm.length()) <= 7
+                    && (spokenNorm.startsWith(sourceNorm) || sourceNorm.startsWith(spokenNorm))) {
+                return true;
+            }
+            return false;
+        }
+        // Beyond immediate neighbor (offset > 2): require substantial >=4-char shared stem to avoid jumping!
+        return minLen >= 4 && (spokenNorm.startsWith(sourceNorm) || sourceNorm.startsWith(spokenNorm));
+    }
+
+    /**
+     * Pre-aligns an ordered list of Edge TTS {@link EdgeTtsClient.WordBoundary} tokens for a single
+     * spoken {@code text} segment against the page's {@code TextWord} boxes starting at {@code startPtr}.
+     *
+     * <p>Why pre-alignment fixes paragraph jumping:
+     * <ul>
+     *   <li>Unmatched spoken tokens (numbers expanded into multiple words like "1905" -> "тысяча девятьсот пятом",
+     *       abbreviations, symbols) return {@code -1} (hold previous word pill) instead of scanning 25-35 words
+     *       into the next paragraph or flashing an imprecise paragraph {@code seg.box}.</li>
+     *   <li>Any candidate jump of {@code >= 4} source words (e.g. skipping an unread figure caption between
+     *       paragraphs) is accepted ONLY when corroborated by lookahead: at least one of the next two spoken
+     *       boundaries must match within the next 4 source words after the jump target! A stray short word
+     *       ("в", "на", "и", "the") in the next paragraph can never pull the highlight across paragraphs.</li>
+     *   <li>Guaranteed strictly monotonic non-decreasing page word indices across the entire segment and page.</li>
+     * </ul>
+     *
+     * @param src           page word boxes in reading order
+     * @param boundaries    Edge TTS word boundaries for the segment
+     * @param startPtr      current page word pointer (from end of previous text segment or marker)
+     * @param afterVisual   true if a {@code visual} illustration segment was spoken right before this segment
+     *                      (meaning a figure caption of up to ~40 words may have been intentionally skipped)
+     * @param nextPtrOut    optional 1-element array receiving the updated {@code alignPtr} after this segment
+     * @return array of length {@code boundaries.size()} mapping each boundary index to a {@code src} index or {@code -1}
+     */
+    public static int[] preAlignSegmentBoundaries(
+            final java.util.List<org.ebookdroid.droids.mupdf.codec.TextWord> src,
+            final java.util.List<EdgeTtsClient.WordBoundary> boundaries,
+            final int startPtr,
+            final boolean afterVisual,
+            final int[] nextPtrOut) {
+        final int n = boundaries == null ? 0 : boundaries.size();
+        final int[] mapped = new int[n];
+        java.util.Arrays.fill(mapped, -1);
+        int ptr = Math.max(0, startPtr);
+        if (nextPtrOut != null && nextPtrOut.length > 0) {
+            nextPtrOut[0] = ptr;
+        }
+        if (n == 0 || src == null || src.isEmpty() || ptr >= src.size()) {
+            return mapped;
+        }
+
+        final String[] norms = new String[n];
+        for (int i = 0; i < n; i++) {
+            EdgeTtsClient.WordBoundary wb = boundaries.get(i);
+            norms[i] = wb != null ? normalizeWord(wb.text) : "";
+        }
+
+        boolean allowCaptionSkip = afterVisual;
+        for (int i = 0; i < n && ptr < src.size(); i++) {
+            final String norm = norms[i];
+            if (norm.isEmpty()) {
+                continue;
+            }
+
+            // 1. Tight local window [ptr, ptr + 4): normal word-by-word sequential progression
+            //    (handles joined hyphenations, punctuation tokens, and 1-2 word OCR splits).
+            int localMatch = matchWordInList(src, norm, ptr, 4);
+            if (localMatch >= 0) {
+                // Guard against a short common word ("и", "в", "the") at offset 2..3 stealing a match
+                // when the NEXT spoken token actually matches right at ptr or ptr + 1 (e.g. "1905" skipped)!
+                if (localMatch > ptr + 1 && norm.length() <= 3 && i + 1 < n && !norms[i + 1].isEmpty()) {
+                    int nextImmediate = matchWordInList(src, norms[i + 1], ptr, localMatch - ptr);
+                    if (nextImmediate >= 0) {
+                        continue;
+                    }
+                }
+                mapped[i] = localMatch;
+                ptr = localMatch + 1;
+                allowCaptionSkip = false;
+                continue;
+            }
+
+            // 2. Medium/wide resync window ONLY when corroborated by phrase lookahead!
+            //    - Normal text: up to 14 words ahead (handles multi-token citations/formulas or dropped junk).
+            //    - Right after a `visual` illustration segment: up to 48 words ahead so an intentionally
+            //      skipped figure caption ("Рис. 1.2: ...") is cleanly stepped over ONLY when the next
+            //      paragraph's opening phrase genuinely matches!
+            final int maxWindow = allowCaptionSkip ? 48 : 14;
+            final int searchEnd = Math.min(src.size(), ptr + maxWindow);
+            int verifiedMatch = -1;
+            for (int cand = ptr + 4; cand < searchEnd; cand++) {
+                org.ebookdroid.droids.mupdf.codec.TextWord tw = src.get(cand);
+                if (tw == null) continue;
+                String wn = normalizeWord(tw.getWord());
+                if (wn.isEmpty()) continue;
+                if (!tokensMatchAtOffset(norm, wn, cand - ptr)) {
+                    continue;
+                }
+                if (isCorroboratedByLookahead(src, norms, i, cand)) {
+                    verifiedMatch = cand;
+                    break;
+                }
+            }
+            if (verifiedMatch >= 0) {
+                mapped[i] = verifiedMatch;
+                ptr = verifiedMatch + 1;
+                allowCaptionSkip = false;
+            }
+            // Otherwise: leave mapped[i] = -1! The spoken token is an expanded number ("тысяча", "девятьсот"),
+            // symbol, or minor TTS normalization; the highlight stays calmly on the current word until the
+            // next real printed word at `ptr` is spoken.
+        }
+
+        if (nextPtrOut != null && nextPtrOut.length > 0) {
+            nextPtrOut[0] = ptr;
+        }
+        return mapped;
+    }
+
+    private static boolean isCorroboratedByLookahead(
+            final java.util.List<org.ebookdroid.droids.mupdf.codec.TextWord> src,
+            final String[] norms,
+            final int curIdx,
+            final int candSrcIdx) {
+        // Collect the next up to 2 non-empty spoken tokens
+        int next1 = -1;
+        int next2 = -1;
+        for (int j = curIdx + 1; j < norms.length; j++) {
+            if (!norms[j].isEmpty()) {
+                if (next1 < 0) {
+                    next1 = j;
+                } else {
+                    next2 = j;
+                    break;
+                }
+            }
+        }
+        if (next1 < 0) {
+            // Last token of the segment: only allow a jump if the word itself is long & distinctive (>=7 chars)
+            return norms[curIdx].length() >= 7;
+        }
+        int m1 = matchWordInList(src, norms[next1], candSrcIdx + 1, 3);
+        if (m1 < 0) {
+            return false;
+        }
+        // If both matched words are very short (<=2 chars), require a 3rd word match too
+        if (norms[curIdx].length() <= 2 && norms[next1].length() <= 2 && next2 >= 0) {
+            return matchWordInList(src, norms[next2], m1 + 1, 3) >= 0;
+        }
+        return true;
     }
 
     public static String normalizeWordToken(String w) {
@@ -756,49 +924,11 @@ public class TTSEngine {
      * joined by MuPdf on one side only). Returns -1 when nothing matches.
      */
     public int matchWordFrom(final String token, final int ptr, final int window) {
-        final java.util.List<org.ebookdroid.droids.mupdf.codec.TextWord> src = ttsSourceWords;
-        if (src == null || ptr < 0 || ptr >= src.size()) {
-            return -1;
-        }
-        final String norm = normalizeWord(token);
-        if (norm.isEmpty()) {
-            return -1;
-        }
-        final int limit = Math.min(src.size(), ptr + Math.max(1, window));
-        for (int k = ptr; k < limit; k++) {
-            String wn = normalizeWord(src.get(k).getWord());
-            if (wn.isEmpty()) {
-                continue;
-            }
-            if (wn.equals(norm) || (wn.length() >= 2 && norm.startsWith(wn))
-                    || (norm.length() >= 2 && wn.startsWith(norm))) {
-                return k;
-            }
-        }
-        return -1;
+        return matchWordInList(ttsSourceWords, normalizeWord(token), ptr, window);
     }
 
     private int matchSourceWord(final String token, final int ptr) {
-        final java.util.List<org.ebookdroid.droids.mupdf.codec.TextWord> src = ttsSourceWords;
-        if (src == null || ptr < 0 || ptr >= src.size()) {
-            return -1;
-        }
-        final String norm = normalizeWord(token);
-        if (norm.isEmpty()) {
-            return -1;
-        }
-        final int limit = Math.min(src.size(), ptr + 4);
-        for (int k = ptr; k < limit; k++) {
-            String wn = normalizeWord(src.get(k).getWord());
-            if (wn.isEmpty()) {
-                continue;
-            }
-            if (wn.equals(norm) || (wn.length() >= 2 && norm.startsWith(wn))
-                    || (norm.length() >= 2 && wn.startsWith(norm))) {
-                return k;
-            }
-        }
-        return -1;
+        return matchWordInList(ttsSourceWords, normalizeWord(token), ptr, 4);
     }
 
     private static String normalizeWord(String w) {

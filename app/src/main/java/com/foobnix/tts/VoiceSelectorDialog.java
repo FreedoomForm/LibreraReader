@@ -981,6 +981,7 @@ public final class VoiceSelectorDialog {
                     GemmaVoicePersona.applyPersona(activity, chosen);
                 }
                 GemmaPageReader.clearCache();
+                TTSService.clearEdgeResumeStateStatic();
                 if (TTSEngine.get().isPlaying() && dc != null) {
                     TTSEngine.get().stop();
                     TTSService.playPause(activity, dc);

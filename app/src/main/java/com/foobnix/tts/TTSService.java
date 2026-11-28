@@ -1301,6 +1301,13 @@ import java.util.concurrent.Future;
         edgeResumeBoundaryIdx = 0;
     }
 
+    public static void clearEdgeResumeStateStatic() {
+        final TTSService svc = serviceRef;
+        if (svc != null) {
+            svc.resetEdgeResumeState();
+        }
+    }
+
     /**
      * Called when the user explicitly taps on page text to place a new reading marker.
      * Clears any previous mid-segment Edge resume pointer and records the exact word marker.
@@ -1910,47 +1917,48 @@ import java.util.concurrent.Future;
                             + " boundary=" + tmpStartBoundaryIdx + " wordIdx=" + initialAlignPtr);
         } else if (resumeWordIdx > 0) {
             // User tapped a word marker on the page (or resumed without mid-segment state):
-            // walk segment tokens against the page's flat word boxes to locate exact segment + word offset!
+            // walk segment tokens using lookahead-verified sequence alignment (never jumping blindly via seg.box!)
+            final List<TextWord> srcWords = TTSEngine.get().getTTSSourceWords();
             int walkPtr = 0;
             boolean located = false;
+            boolean prevWasVisual = false;
             for (int sIdx = 0; sIdx < segments.size(); sIdx++) {
                 GemmaPageReader.Segment cand = segments.get(sIdx);
-                if (cand == null || cand.isVisual || TxtUtils.isEmpty(cand.text)) {
+                if (cand == null || TxtUtils.isEmpty(cand.text)) {
                     continue;
                 }
-                String[] toks = cand.text.split("\\s+");
-                int wordOrd = 0;
-                boolean segReanchored = false;
-                for (String tok : toks) {
+                if (cand.isVisual) {
+                    prevWasVisual = true;
+                    continue;
+                }
+                List<EdgeTtsClient.WordBoundary> pseudoWbs = new ArrayList<EdgeTtsClient.WordBoundary>();
+                for (String tok : cand.text.split("\\s+")) {
                     if (TxtUtils.isEmpty(tok) || TTSEngine.normalizeWordToken(tok).isEmpty()) {
                         continue;
                     }
-                    int m = TTSEngine.get().matchWordFrom(tok, walkPtr, 25);
-                    if (m < 0 && !segReanchored && cand.box != null) {
-                        segReanchored = true;
-                        int boxAnchor = TTSEngine.get().findFirstWordInBox(cand.box, walkPtr);
-                        if (boxAnchor >= 0) {
-                            m = TTSEngine.get().matchWordFrom(tok, boxAnchor, 35);
-                        }
-                    }
-                    if (m >= 0) {
-                        if (m >= resumeWordIdx) {
-                            tmpStartIdx = sIdx;
-                            tmpStartBoundaryIdx = wordOrd;
-                            initialAlignPtr = m;
-                            located = true;
-                            break;
-                        }
-                        walkPtr = m + 1;
-                    }
-                    wordOrd++;
+                    pseudoWbs.add(new EdgeTtsClient.WordBoundary(0L, 0L, tok));
                 }
+                int[] nextWalkPtr = new int[]{walkPtr};
+                int[] segMap = TTSEngine.preAlignSegmentBoundaries(
+                        srcWords, pseudoWbs, walkPtr, prevWasVisual, nextWalkPtr);
+                prevWasVisual = false;
+                for (int wordOrd = 0; wordOrd < segMap.length; wordOrd++) {
+                    int m = segMap[wordOrd];
+                    if (m >= resumeWordIdx) {
+                        tmpStartIdx = sIdx;
+                        tmpStartBoundaryIdx = wordOrd;
+                        initialAlignPtr = m;
+                        located = true;
+                        break;
+                    }
+                }
+                walkPtr = nextWalkPtr[0];
                 if (located) {
                     break;
                 }
             }
             if (!located && segments.size() > 1) {
-                // Fallback for heavily paraphrased persona segments: match by normalized segment bounding box Y
+                // Fallback when page has no extracted TextWord layer: match by normalized segment bounding box Y
                 RectF markerRect = TTSEngine.get().getReadingMarkerWordRect();
                 if (markerRect != null) {
                     float cy = markerRect.centerY();
@@ -2037,6 +2045,14 @@ import java.util.concurrent.Future;
                         });
             }
 
+            boolean prevSegWasVisual = false;
+            for (int ps = 0; ps < firstSynthIdx && ps < finalSegments.size(); ps++) {
+                GemmaPageReader.Segment prior = finalSegments.get(ps);
+                if (prior != null && prior.text != null && !prior.text.trim().isEmpty()) {
+                    prevSegWasVisual = prior.isVisual;
+                }
+            }
+
             for (int i = firstSynthIdx; i < finalSegments.size(); i++) {
                 if (cancel.isCancelled()) {
                     return true;
@@ -2120,6 +2136,7 @@ import java.util.concurrent.Future;
                             pageNumber,
                             i,
                             seg,
+                            prevSegWasVisual,
                             currentAudio,
                             segStartBoundary,
                             activeVoiceFilter,
@@ -2139,6 +2156,7 @@ import java.util.concurrent.Future;
                     if (nextFuture != null) nextFuture.cancel(true);
                     return true;
                 }
+                prevSegWasVisual = seg.isVisual;
                 currentFuture = nextFuture;
             }
         } finally {
@@ -2188,6 +2206,7 @@ import java.util.concurrent.Future;
             final int pageNumber,
             final int segIdx,
             final GemmaPageReader.Segment seg,
+            final boolean prevSegWasVisual,
             final EdgeTtsClient.SynthesisResult syn,
             final int startBoundaryIdx,
             final VoiceFilterEngine.Params voiceFilter,
@@ -2209,8 +2228,33 @@ import java.util.concurrent.Future;
         final VoiceFilterEngine.Params effectiveFilter = voiceFilter != null
                 ? voiceFilter : VoiceFilterEngine.Params.NEUTRAL;
 
+        final List<TextWord> pageWords = TTSEngine.get().getTTSSourceWords();
+        final boolean hasPageWords = pageWords != null && !pageWords.isEmpty();
+
+        // Pre-align the entire spoken segment's word boundaries monotonically against the page's
+        // word boxes (starting from clampedStartWb so mid-segment resume aligns from alignPtr[0]).
+        // Unmatched tokens (numbers spoken as multiple words, abbreviations, symbols) stay -1 so the
+        // highlight holds smoothly on the current word and NEVER jumps to another paragraph or flashes seg.box!
+        final int[] wbMappedIndices;
+        if (!seg.isVisual && hasPageWords && boundaries != null && !boundaries.isEmpty()) {
+            List<EdgeTtsClient.WordBoundary> slice = clampedStartWb > 0
+                    ? boundaries.subList(clampedStartWb, boundaries.size())
+                    : boundaries;
+            int[] alignedSlice = TTSEngine.preAlignSegmentBoundaries(
+                    pageWords, slice, alignPtr[0], prevSegWasVisual, null);
+            if (clampedStartWb == 0) {
+                wbMappedIndices = alignedSlice;
+            } else {
+                wbMappedIndices = new int[boundaries.size()];
+                java.util.Arrays.fill(wbMappedIndices, -1);
+                System.arraycopy(alignedSlice, 0, wbMappedIndices, clampedStartWb, alignedSlice.length);
+            }
+        } else {
+            wbMappedIndices = null;
+        }
+
         final int[] wbIdxHolder = new int[]{clampedStartWb};
-        final boolean[] firedParagraphBox = new boolean[]{false};
+        final boolean[] firedScannedBoxFallback = new boolean[]{false};
 
         final Runnable onPlaybackStarted = new Runnable() {
             @Override
@@ -2221,11 +2265,13 @@ import java.util.concurrent.Future;
                 TTSNotification.showLast();
                 if (AppState.get().ttsWordHighlight && seg.isVisual && seg.box != null) {
                     fireDirectBoxHighlight(pageNumber, 100000 + segIdx, seg.box);
+                } else if (AppState.get().ttsWordHighlight && !seg.isVisual && !hasPageWords && seg.box != null) {
+                    // Purely scanned image-only PDF page with zero extracted TextWords: highlight paragraph box
+                    fireDirectBoxHighlight(pageNumber, 100000 + segIdx, seg.box);
+                    firedScannedBoxFallback[0] = true;
                 }
             }
         };
-
-        final boolean[] reanchoredToSegBox = new boolean[]{false};
 
         final VoiceFilterEngine.PositionCallback onPosition = new VoiceFilterEngine.PositionCallback() {
             @Override
@@ -2237,18 +2283,9 @@ import java.util.concurrent.Future;
                         && boundaries.get(wbIdxHolder[0]).offsetMs <= posMs) {
                     int curWbIdx = wbIdxHolder[0]++;
                     edgeResumeBoundaryIdx = curWbIdx;
-                    EdgeTtsClient.WordBoundary wb = boundaries.get(curWbIdx);
-                    int match = TTSEngine.get().matchWordFrom(wb.text, alignPtr[0], 25);
-                    if (match < 0 && !reanchoredToSegBox[0] && seg.box != null) {
-                        // If a figure caption (>25 words) was intentionally skipped right before this text
-                        // segment, advance the search anchor to the first word inside this segment's box
-                        // so exact word-by-word highlighting re-locks onto the book text immediately!
-                        reanchoredToSegBox[0] = true;
-                        int boxAnchor = TTSEngine.get().findFirstWordInBox(seg.box, alignPtr[0]);
-                        if (boxAnchor >= 0) {
-                            match = TTSEngine.get().matchWordFrom(wb.text, boxAnchor, 35);
-                        }
-                    }
+                    int match = (wbMappedIndices != null && curWbIdx < wbMappedIndices.length)
+                            ? wbMappedIndices[curWbIdx]
+                            : -1;
                     if (match >= 0) {
                         alignPtr[0] = match + 1;
                         if (AppState.get().ttsWordHighlight) {
@@ -2261,9 +2298,10 @@ import java.util.concurrent.Future;
                                     TTSEngine.get().getTTSWordRect(match),
                                     TTSEngine.get().getTTSSentenceLineRects(match));
                         }
-                    } else if (AppState.get().ttsWordHighlight && !firedParagraphBox[0] && seg.box != null) {
+                    } else if (!hasPageWords && AppState.get().ttsWordHighlight
+                            && !firedScannedBoxFallback[0] && seg.box != null) {
                         fireDirectBoxHighlight(pageNumber, Math.max(0, alignPtr[0]), seg.box);
-                        firedParagraphBox[0] = true;
+                        firedScannedBoxFallback[0] = true;
                     }
                 }
             }
@@ -2363,6 +2401,9 @@ import java.util.concurrent.Future;
                     Thread.currentThread().interrupt();
                     break;
                 }
+            }
+            if (completed[0] && !errored[0] && !cancel.isCancelled()) {
+                onPosition.onPositionMs(Long.MAX_VALUE / 2);
             }
             return !errored[0];
         } catch (Throwable t) {

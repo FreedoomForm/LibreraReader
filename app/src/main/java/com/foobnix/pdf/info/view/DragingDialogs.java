@@ -984,6 +984,7 @@ public class DragingDialogs {
                     @Override public void onCheckedChanged(android.widget.CompoundButton buttonView, boolean isChecked) {
                         AppState.get().ttsUseEdgeAi = isChecked;
                         AppState.get().save(activity);
+                        com.foobnix.tts.TTSService.clearEdgeResumeStateStatic();
                         updateEdgeGemmaVisibility.run();
                         TTSEngine.get().stop();
                     }
@@ -994,6 +995,7 @@ public class DragingDialogs {
                         AppState.get().ttsUseGemma = isChecked;
                         AppState.get().save(activity);
                         com.foobnix.tts.GemmaPageReader.clearCache();
+                        com.foobnix.tts.TTSService.clearEdgeResumeStateStatic();
                         updateEdgeGemmaVisibility.run();
                         if (!isChecked) {
                             Keyboards.close(ttsGemmaPromptInput);
@@ -1007,6 +1009,7 @@ public class DragingDialogs {
                     @Override public void onTextChanged(String text) {
                         AppState.get().ttsGemmaPrompt = text == null ? "" : text;
                         com.foobnix.tts.GemmaPageReader.clearCache();
+                        com.foobnix.tts.TTSService.clearEdgeResumeStateStatic();
                     }
                 });
 
