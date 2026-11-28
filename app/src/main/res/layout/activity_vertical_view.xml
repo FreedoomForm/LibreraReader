@@ -138,13 +138,13 @@
             android:visibility="gone" />
 
         <include
-
             android:id="@+id/menuLayout"
             layout="@layout/document_title_buttons"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_below="@+id/document_title_bar"
-            android:layout_centerHorizontal="true" />
+            android:layout_centerHorizontal="true"
+            android:visibility="gone" />
 
         <TextView
             android:id="@+id/floatingBookmark"
@@ -184,12 +184,15 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_alignParentBottom="true"
-            android:background="#0000ff">
+            android:background="@color/editorial_bg_surface"
+            android:tag="no_tint"
+            android:visibility="gone">
 
             <FrameLayout
                 android:id="@+id/bottomBar"
                 android:layout_width="match_parent"
-                android:layout_height="wrap_content">
+                android:layout_height="wrap_content"
+                android:visibility="gone">
 
                 <include layout="@layout/document_footer" />
             </FrameLayout>
@@ -202,9 +205,9 @@
             android:layout_height="wrap_content"
             android:layout_alignParentBottom="true"
             android:layout_centerHorizontal="true"
-            android:layout_marginLeft="8dip"
-            android:layout_marginRight="8dip"
-            android:layout_marginBottom="8dip"
+            android:layout_marginLeft="0dip"
+            android:layout_marginRight="0dip"
+            android:layout_marginBottom="0dip"
             android:elevation="12dp"
             android:tag="no_tint" />
 

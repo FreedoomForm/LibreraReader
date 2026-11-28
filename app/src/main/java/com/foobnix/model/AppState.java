@@ -146,7 +146,7 @@ public class AppState {
                     "'#bla':'bla disabled' , " +//
                     "'*(L|l)ibre.':'$1ibréra'}";//
     public static final String TTS_PUNCUATIONS = ".;:!?";
-    public final static String DEFAULTS_TABS_ORDER = "0#1,1#1,2#1,3#1,4#1,5#0,6#0,7#0";
+    public final static String DEFAULTS_TABS_ORDER = "0#1,6#1,1#0,2#0,3#0,4#0,5#0,7#0";
     final public static List<Integer> WIDGET_SIZE = Arrays.asList(0, 70, 100, 150, 200, 250);
     public final static int MAX_SPEED = 149;
     public final static int MODE_GRID = 1;
@@ -339,6 +339,16 @@ public class AppState {
     public int flippingInterval = 10;
     public int ttsTimer = 240;
     public int ttsPauseDuration = 50;
+    public boolean ttsUnderlineOnly = false;
+    public boolean ttsLockProgressBar = false;
+    public boolean ttsAutoFullscreen = false;
+    public boolean ttsSkipPdfHeaders = true;
+    public int editorialGridCols = 3;
+    public int editorialPagesPerRow = 3;
+    public String ttsVoiceFavorites = "";
+    public String ttsVoiceRecents = "";
+    public String ttsActiveProfileName = "Default";
+    public String ttsCustomProfiles = "Default";
     public int transparencyUI = 250;
     @IgnoreHashCode public int pageNumberFormat = PAGE_NUMBER_FORMAT_NUMBER;
     @IgnoreHashCode public int chapterFormat = CHAPTER_FORMAT_3;
@@ -713,15 +723,15 @@ public class AppState {
         }
 
         //if(!Android6.canWrite(a)){
-        //Nice BG
-            colorDayText = AppState.COLOR_BLACK;
-            isUseBGImageDay = true;
+        //Clean clean white / dark reading defaults matching reference 09-12-03
+            colorDayText = Color.parseColor("#2A2728");
+            isUseBGImageDay = false;
             colorDayBg = AppState.COLOR_WHITE;
             colorDayForeground = AppState.COLOR_DAY_FG;
 
-            isUseBGImageNight = true;
-            colorNigthText = AppState.COLOR_WHITE;
-            colorNigthBg = AppState.COLOR_BLACK;
+            isUseBGImageNight = false;
+            colorNigthText = Color.parseColor("#EAE6E7");
+            colorNigthBg = Color.parseColor("#18181A");
             colorNigthForeground = AppState.COLOR_NIGHT_FG;
        // }
     }

@@ -1,0 +1,1503 @@
+package com.foobnix.pdf.info.view;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.app.Dialog;
+import android.content.Context;
+import android.content.DialogInterface;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.GradientDrawable;
+import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
+import android.text.Editable;
+import android.text.TextWatcher;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.Window;
+import android.view.WindowManager;
+import android.view.inputmethod.EditorInfo;
+import android.widget.AdapterView;
+import android.widget.BaseAdapter;
+import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.GridView;
+import android.widget.HorizontalScrollView;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.ListView;
+import android.widget.ScrollView;
+import android.widget.SeekBar;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import com.foobnix.android.utils.Dips;
+import com.foobnix.android.utils.Keyboards;
+import com.foobnix.android.utils.ResultResponse;
+import com.foobnix.android.utils.TxtUtils;
+import com.foobnix.model.AppBookmark;
+import com.foobnix.model.AppSP;
+import com.foobnix.model.AppState;
+import com.foobnix.pdf.info.BookmarksData;
+import com.foobnix.pdf.info.ExtUtils;
+import com.foobnix.pdf.info.IMG;
+import com.foobnix.pdf.info.PageUrl;
+import com.foobnix.pdf.info.R;
+import com.foobnix.pdf.info.TintUtil;
+import com.foobnix.pdf.info.model.BookCSS;
+import com.foobnix.pdf.info.presentation.PageThumbnailAdapter;
+import com.foobnix.pdf.info.wrapper.DocumentController;
+import com.foobnix.pdf.info.wrapper.MagicHelper;
+import com.foobnix.sys.TempHolder;
+import com.foobnix.tts.GemmaPageReader;
+import com.foobnix.tts.TTSEngine;
+import com.foobnix.tts.TTSService;
+import com.foobnix.tts.TtsPageDiskCache;
+import com.foobnix.tts.VoiceSelectorDialog;
+
+import java.io.File;
+import java.text.DateFormat;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Date;
+import java.util.List;
+import java.util.Locale;
+
+/**
+ * Pixel-faithful Warm Editorial Rose Reader Sheets & Modals:
+ * 1. showReaderSettingsSheet (09-12-08 Display, 09-12-12 Audio, 09-12-16 Controls)
+ * 2. showSearchBookModal (09-12-30)
+ * 3. showPagesModal (09-12-33)
+ * 4. showBookmarksModal (09-12-39)
+ */
+public final class EditorialReaderSheets {
+
+    private static final int ROSE = Color.parseColor("#B46973");
+    private static final int CREAM = Color.parseColor("#FAF7F7");
+    private static final int INK = Color.parseColor("#2A2728");
+    private static final int INK_SUB = Color.parseColor("#6E6A6B");
+    private static final int DIVIDER = Color.parseColor("#E6DFE1");
+
+    /** All 20 reading themes from Reference 09-12-08: {Label, BgHex, TextHex, isDay("1"/"0")} */
+    public static final String[][] READING_THEMES = new String[][]{
+            {"LIGHT", "#FFFFFF", "#2A2728", "1"},
+            {"PAPER", "#FBF7F0", "#2F2A26", "1"},
+            {"SEPIA", "#F4ECD8", "#433422", "1"},
+            {"DARK", "#18181A", "#E6E1E2", "0"},
+            {"AMOLED", "#000000", "#EAEAEA", "0"},
+            {"SAGE", "#E6EFE9", "#24352B", "1"},
+            {"OCEAN", "#E4EEF5", "#1F3342", "1"},
+            {"ROSE", "#F7E9EC", "#3D2429", "1"},
+            {"LAVENDER", "#EFEBF7", "#2F2640", "1"},
+            {"MINT", "#E4F5EE", "#1F3B30", "1"},
+            {"PEACH", "#FAEDE4", "#422C1F", "1"},
+            {"SKY", "#E6F2FA", "#1E3445", "1"},
+            {"BLUSH", "#F9EAEF", "#42252F", "1"},
+            {"HONEY", "#F9F2DF", "#42371E", "1"},
+            {"CLOUD", "#F1F3F6", "#2B3038", "1"},
+            {"MIDNIGHT", "#141B29", "#DCE4F2", "0"},
+            {"FOREST", "#16241C", "#D8E8DF", "0"},
+            {"ESPRESSO", "#211A17", "#EAE0DB", "0"},
+            {"PLUM", "#221724", "#EADCEB", "0"},
+            {"SLATES", "#1D2228", "#DFE4EA", "0"}
+    };
+
+    private EditorialReaderSheets() {
+    }
+
+    public static void showReaderSettingsSheet(final Activity activity,
+                                               final DocumentController dc,
+                                               final int initialTab,
+                                               final Runnable onRefreshDoc) {
+        if (activity == null || activity.isFinishing()) {
+            return;
+        }
+
+        final Dialog sheet = new Dialog(activity);
+        sheet.requestWindowFeature(Window.FEATURE_NO_TITLE);
+
+        LinearLayout root = new LinearLayout(activity);
+        root.setOrientation(LinearLayout.VERTICAL);
+        GradientDrawable sheetBg = new GradientDrawable();
+        sheetBg.setColor(CREAM);
+        float r = Dips.dpToPx(26);
+        sheetBg.setCornerRadii(new float[]{r, r, r, r, 0, 0, 0, 0});
+        root.setBackground(sheetBg);
+        root.setPadding(0, Dips.dpToPx(12), 0, Dips.dpToPx(16));
+
+        // Drag pill
+        View handle = new View(activity);
+        GradientDrawable hBg = new GradientDrawable();
+        hBg.setColor(Color.parseColor("#D6CFD1"));
+        hBg.setCornerRadius(Dips.dpToPx(3));
+        handle.setBackground(hBg);
+        LinearLayout.LayoutParams hLp = new LinearLayout.LayoutParams(Dips.dpToPx(40), Dips.dpToPx(4));
+        hLp.gravity = Gravity.CENTER_HORIZONTAL;
+        hLp.bottomMargin = Dips.dpToPx(12);
+        root.addView(handle, hLp);
+
+        // Title "Reader Settings"
+        TextView title = new TextView(activity);
+        title.setText(R.string.editorial_reader_settings);
+        title.setTypeface(Typeface.SERIF, Typeface.NORMAL);
+        title.setTextSize(20);
+        title.setTextColor(INK);
+        title.setPadding(Dips.dpToPx(22), 0, Dips.dpToPx(22), Dips.dpToPx(12));
+        root.addView(title);
+
+        // 3 Tabs: Display | Audio | Controls with rose underline
+        LinearLayout tabStrip = new LinearLayout(activity);
+        tabStrip.setOrientation(LinearLayout.HORIZONTAL);
+        tabStrip.setPadding(Dips.dpToPx(14), 0, Dips.dpToPx(14), 0);
+
+        String[] tabNames = new String[]{
+                activity.getString(R.string.editorial_tab_display),
+                activity.getString(R.string.editorial_tab_audio),
+                activity.getString(R.string.editorial_tab_controls)
+        };
+        final TextView[] tabLabels = new TextView[3];
+        final View[] tabIndicators = new View[3];
+
+        for (int i = 0; i < 3; i++) {
+            LinearLayout tabCol = new LinearLayout(activity);
+            tabCol.setOrientation(LinearLayout.VERTICAL);
+            tabCol.setGravity(Gravity.CENTER);
+
+            TextView tv = new TextView(activity);
+            tv.setText(tabNames[i]);
+            tv.setTypeface(Typeface.SERIF, Typeface.NORMAL);
+            tv.setTextSize(15.5f);
+            tv.setGravity(Gravity.CENTER);
+            tv.setPadding(0, Dips.dpToPx(8), 0, Dips.dpToPx(10));
+            tabLabels[i] = tv;
+            tabCol.addView(tv);
+
+            View ind = new View(activity);
+            tabIndicators[i] = ind;
+            tabCol.addView(ind, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, Dips.dpToPx(2.5f)));
+
+            tabStrip.addView(tabCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        }
+        root.addView(tabStrip);
+
+        View tabDivider = new View(activity);
+        tabDivider.setBackgroundColor(DIVIDER);
+        root.addView(tabDivider, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Dips.DP_1));
+
+        // Tab content deck
+        final ScrollView contentScroll = new ScrollView(activity);
+        contentScroll.setVerticalScrollBarEnabled(false);
+        final FrameLayout deck = new FrameLayout(activity);
+
+        final View displayPane = buildDisplayTab(activity, dc, sheet, onRefreshDoc);
+        final View audioPane = buildAudioTab(activity, dc, sheet);
+        final View controlsPane = buildControlsTab(activity, dc, onRefreshDoc);
+
+        deck.addView(displayPane);
+        deck.addView(audioPane);
+        deck.addView(controlsPane);
+        contentScroll.addView(deck);
+        root.addView(contentScroll, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, (int) (Dips.screenHeight() * 0.62f)));
+
+        final int[] currentTab = new int[]{Math.max(0, Math.min(2, initialTab))};
+        final Runnable updateTabs = new Runnable() {
+            @Override public void run() {
+                for (int i = 0; i < 3; i++) {
+                    boolean active = (i == currentTab[0]);
+                    tabLabels[i].setTextColor(active ? ROSE : INK_SUB);
+                    tabLabels[i].setTypeface(Typeface.SERIF, active ? Typeface.BOLD : Typeface.NORMAL);
+                    tabIndicators[i].setBackgroundColor(active ? ROSE : Color.TRANSPARENT);
+                }
+                displayPane.setVisibility(currentTab[0] == 0 ? View.VISIBLE : View.GONE);
+                audioPane.setVisibility(currentTab[0] == 1 ? View.VISIBLE : View.GONE);
+                controlsPane.setVisibility(currentTab[0] == 2 ? View.VISIBLE : View.GONE);
+                contentScroll.scrollTo(0, 0);
+            }
+        };
+        for (int i = 0; i < 3; i++) {
+            final int idx = i;
+            ((View) tabLabels[i].getParent()).setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    currentTab[0] = idx;
+                    updateTabs.run();
+                }
+            });
+        }
+        updateTabs.run();
+
+        sheet.setContentView(root);
+        styleBottomSheetWindow(sheet, 0.78f);
+        sheet.show();
+    }
+
+    // =============================================================================================
+    // TAB 1: DISPLAY (Screenshot 09-12-08) — 3-col grid of all 20 reading themes + Typography
+    // =============================================================================================
+    private static View buildDisplayTab(final Activity activity,
+                                        final DocumentController dc,
+                                        final Dialog sheet,
+                                        final Runnable onRefreshDoc) {
+        LinearLayout col = new LinearLayout(activity);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.setPadding(Dips.dpToPx(20), Dips.dpToPx(16), Dips.dpToPx(20), Dips.dpToPx(24));
+
+        addSectionHeader(activity, col, "READING THEME");
+
+        final List<LinearLayout> cards = new ArrayList<LinearLayout>();
+        final int currentBg = AppState.get().isDayNotInvert ? AppState.get().colorDayBg : AppState.get().colorNigthBg;
+
+        LinearLayout currentRow = null;
+        for (int i = 0; i < READING_THEMES.length; i++) {
+            if (i % 3 == 0) {
+                currentRow = new LinearLayout(activity);
+                currentRow.setOrientation(LinearLayout.HORIZONTAL);
+                LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                rlp.bottomMargin = Dips.dpToPx(10);
+                col.addView(currentRow, rlp);
+            }
+            final String[] th = READING_THEMES[i];
+            final int bgCol = Color.parseColor(th[1]);
+            final int fgCol = Color.parseColor(th[2]);
+            final boolean isDay = "1".equals(th[3]);
+            boolean selected = (bgCol == currentBg);
+
+            final LinearLayout card = new LinearLayout(activity);
+            card.setOrientation(LinearLayout.VERTICAL);
+            card.setGravity(Gravity.CENTER);
+            card.setPadding(Dips.dpToPx(6), Dips.dpToPx(12), Dips.dpToPx(6), Dips.dpToPx(12));
+            styleThemeCard(card, bgCol, selected);
+            cards.add(card);
+
+            TextView aa = new TextView(activity);
+            aa.setText("Aa");
+            aa.setTypeface(Typeface.SERIF, Typeface.NORMAL);
+            aa.setTextSize(19);
+            aa.setTextColor(fgCol);
+            aa.setGravity(Gravity.CENTER);
+            card.addView(aa);
+
+            TextView name = new TextView(activity);
+            name.setText(th[0]);
+            name.setTypeface(Typeface.SERIF, Typeface.NORMAL);
+            name.setTextSize(10.5f);
+            name.setLetterSpacing(0.05f);
+            name.setTextColor(fgCol);
+            name.setAlpha(0.82f);
+            name.setPadding(0, Dips.dpToPx(4), 0, 0);
+            card.addView(name);
+
+            final int cardIdx = i;
+            card.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    AppState.get().isDayNotInvert = isDay;
+                    if (isDay) {
+                        AppState.get().isUseBGImageDay = false;
+                        AppState.get().colorDayBg = bgCol;
+                        AppState.get().colorDayText = fgCol;
+                    } else {
+                        AppState.get().isUseBGImageNight = false;
+                        AppState.get().colorNigthBg = bgCol;
+                        AppState.get().colorNigthText = fgCol;
+                    }
+                    AppState.get().save(activity);
+                    IMG.clearMemoryCache();
+                    IMG.clearDiscCache();
+                    for (int k = 0; k < cards.size(); k++) {
+                        styleThemeCard(cards.get(k), Color.parseColor(READING_THEMES[k][1]), k == cardIdx);
+                    }
+                    if (onRefreshDoc != null) {
+                        onRefreshDoc.run();
+                    } else if (dc != null) {
+                        dc.restartActivity();
+                    }
+                }
+            });
+
+            LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(0, Dips.dpToPx(74), 1f);
+            if (i % 3 != 2) clp.rightMargin = Dips.dpToPx(10);
+            currentRow.addView(card, clp);
+        }
+        // Pad final row if 20 % 3 != 0 (20 = 6*3 + 2 -> add 1 invisible spacer)
+        if (currentRow != null && READING_THEMES.length % 3 != 0) {
+            int rem = 3 - (READING_THEMES.length % 3);
+            for (int s = 0; s < rem; s++) {
+                View sp = new View(activity);
+                currentRow.addView(sp, new LinearLayout.LayoutParams(0, Dips.dpToPx(74), 1f));
+            }
+        }
+
+        // Typography controls: Font Size & Page Margins
+        addSectionHeader(activity, col, "TYPOGRAPHY & LAYOUT");
+
+        LinearLayout fontRow = new LinearLayout(activity);
+        fontRow.setOrientation(LinearLayout.HORIZONTAL);
+        fontRow.setGravity(Gravity.CENTER_VERTICAL);
+        fontRow.setPadding(0, Dips.dpToPx(6), 0, Dips.dpToPx(10));
+
+        TextView fontLbl = new TextView(activity);
+        fontLbl.setText(R.string.font_size);
+        fontLbl.setTypeface(Typeface.SERIF, Typeface.NORMAL);
+        fontLbl.setTextSize(15.5f);
+        fontLbl.setTextColor(INK);
+        fontRow.addView(fontLbl, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView minusBtn = createOutlinePillButton(activity, "A−");
+        final TextView fontVal = new TextView(activity);
+        fontVal.setText(BookCSS.get().fontSizeSp + " pt");
+        fontVal.setTypeface(Typeface.SERIF, Typeface.BOLD);
+        fontVal.setTextSize(14.5f);
+        fontVal.setTextColor(INK);
+        fontVal.setPadding(Dips.dpToPx(14), 0, Dips.dpToPx(14), 0);
+        TextView plusBtn = createOutlinePillButton(activity, "A+");
+
+        minusBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                BookCSS.get().fontSizeSp = Math.max(10, BookCSS.get().fontSizeSp - 2);
+                fontVal.setText(BookCSS.get().fontSizeSp + " pt");
+                if (onRefreshDoc != null) onRefreshDoc.run();
+            }
+        });
+        plusBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                BookCSS.get().fontSizeSp = Math.min(60, BookCSS.get().fontSizeSp + 2);
+                fontVal.setText(BookCSS.get().fontSizeSp + " pt");
+                if (onRefreshDoc != null) onRefreshDoc.run();
+            }
+        });
+        fontRow.addView(minusBtn);
+        fontRow.addView(fontVal);
+        fontRow.addView(plusBtn);
+        col.addView(fontRow);
+
+        return col;
+    }
+
+    private static void styleThemeCard(LinearLayout card, int bgCol, boolean selected) {
+        GradientDrawable gd = new GradientDrawable();
+        gd.setColor(bgCol);
+        gd.setCornerRadius(Dips.dpToPx(14));
+        gd.setStroke(Dips.dpToPx(selected ? 2.5f : 1f), selected ? ROSE : Color.parseColor("#DED7D9"));
+        card.setBackground(gd);
+    }
+
+    // =============================================================================================
+    // TAB 2: AUDIO (Screenshot 09-12-12) — Profiles, Speed, Pitch, Engine, Language, Voice
+    // =============================================================================================
+    private static View buildAudioTab(final Activity activity,
+                                      final DocumentController dc,
+                                      final Dialog parentSheet) {
+        LinearLayout col = new LinearLayout(activity);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.setPadding(Dips.dpToPx(20), Dips.dpToPx(16), Dips.dpToPx(20), Dips.dpToPx(24));
+
+        addSectionHeader(activity, col, activity.getString(R.string.editorial_voice_settings_book));
+
+        // Profile chips: [✓ Default] [+ New]
+        HorizontalScrollView profScroll = new HorizontalScrollView(activity);
+        profScroll.setHorizontalScrollBarEnabled(false);
+        final LinearLayout profRow = new LinearLayout(activity);
+        profRow.setOrientation(LinearLayout.HORIZONTAL);
+        profRow.setPadding(0, Dips.dpToPx(4), 0, Dips.dpToPx(14));
+
+        final Runnable[] renderProfiles = new Runnable[1];
+        renderProfiles[0] = new Runnable() {
+            @Override public void run() {
+                profRow.removeAllViews();
+                String raw = TxtUtils.isEmpty(AppState.get().ttsCustomProfiles) ? "Default" : AppState.get().ttsCustomProfiles;
+                for (final String pName : raw.split(",")) {
+                    final String trimmed = pName.trim();
+                    if (trimmed.isEmpty()) continue;
+                    boolean active = trimmed.equals(AppState.get().ttsActiveProfileName);
+                    TextView chip = new TextView(activity);
+                    chip.setText((active ? "✓  " : "") + trimmed);
+                    chip.setTypeface(Typeface.SERIF, active ? Typeface.BOLD : Typeface.NORMAL);
+                    chip.setTextSize(13.5f);
+                    chip.setTextColor(active ? Color.WHITE : INK);
+                    chip.setPadding(Dips.dpToPx(16), Dips.dpToPx(8), Dips.dpToPx(16), Dips.dpToPx(8));
+                    GradientDrawable bg = new GradientDrawable();
+                    bg.setColor(active ? ROSE : Color.WHITE);
+                    bg.setCornerRadius(Dips.dpToPx(20));
+                    if (!active) bg.setStroke(Dips.dpToPx(1), DIVIDER);
+                    chip.setBackground(bg);
+                    chip.setOnClickListener(new View.OnClickListener() {
+                        @Override public void onClick(View v) {
+                            AppState.get().ttsActiveProfileName = trimmed;
+                            AppState.get().save(activity);
+                            renderProfiles[0].run();
+                        }
+                    });
+                    LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                    lp.rightMargin = Dips.dpToPx(10);
+                    profRow.addView(chip, lp);
+                }
+
+                TextView newChip = new TextView(activity);
+                newChip.setText("+  New");
+                newChip.setTypeface(Typeface.SERIF, Typeface.NORMAL);
+                newChip.setTextSize(13.5f);
+                newChip.setTextColor(INK);
+                newChip.setPadding(Dips.dpToPx(16), Dips.dpToPx(8), Dips.dpToPx(16), Dips.dpToPx(8));
+                GradientDrawable nBg = new GradientDrawable();
+                nBg.setColor(Color.TRANSPARENT);
+                nBg.setCornerRadius(Dips.dpToPx(20));
+                nBg.setStroke(Dips.dpToPx(1), Color.parseColor("#CFC7C9"));
+                newChip.setBackground(nBg);
+                newChip.setOnClickListener(new View.OnClickListener() {
+                    @Override public void onClick(View v) {
+                        final EditText input = new EditText(activity);
+                        input.setHint("Profile name");
+                        new AlertDialog.Builder(activity)
+                                .setTitle("New Voice Profile")
+                                .setView(input)
+                                .setPositiveButton(R.string.add, new DialogInterface.OnClickListener() {
+                                    @Override public void onClick(DialogInterface d, int w) {
+                                        String n = input.getText().toString().trim().replace(",", "");
+                                        if (!n.isEmpty()) {
+                                            AppState.get().ttsCustomProfiles += "," + n;
+                                            AppState.get().ttsActiveProfileName = n;
+                                            AppState.get().save(activity);
+                                            renderProfiles[0].run();
+                                        }
+                                    }
+                                })
+                                .setNegativeButton(R.string.cancel, null)
+                                .show();
+                    }
+                });
+                profRow.addView(newChip);
+            }
+        };
+        renderProfiles[0].run();
+        profScroll.addView(profRow);
+        col.addView(profScroll);
+
+        // Speed slider (0.5x .. 2.5x)
+        final TextView speedVal = new TextView(activity);
+        speedVal.setText(String.format(Locale.US, "%.1fx", AppState.get().ttsSpeed));
+        addRoseSliderRow(activity, col, "Speed", speedVal, 5, 25, Math.round(AppState.get().ttsSpeed * 10f),
+                new SeekBar.OnSeekBarChangeListener() {
+                    @Override public void onProgressChanged(SeekBar sb, int p, boolean fromUser) {
+                        float sp = Math.max(5, p) / 10f;
+                        speedVal.setText(String.format(Locale.US, "%.1fx", sp));
+                        if (fromUser) {
+                            AppState.get().ttsSpeed = sp;
+                            if (TTSEngine.get().getTTS() != null) {
+                                TTSEngine.get().getTTS().setSpeechRate(sp);
+                            }
+                        }
+                    }
+                    @Override public void onStartTrackingTouch(SeekBar sb) {}
+                    @Override public void onStopTrackingTouch(SeekBar sb) {
+                        AppState.get().save(activity);
+                    }
+                });
+
+        // Pitch slider (0.5x .. 2.0x)
+        final TextView pitchVal = new TextView(activity);
+        pitchVal.setText(String.format(Locale.US, "%.1fx", AppState.get().ttsPitch));
+        addRoseSliderRow(activity, col, "Pitch", pitchVal, 5, 20, Math.round(AppState.get().ttsPitch * 10f),
+                new SeekBar.OnSeekBarChangeListener() {
+                    @Override public void onProgressChanged(SeekBar sb, int p, boolean fromUser) {
+                        float pt = Math.max(5, p) / 10f;
+                        pitchVal.setText(String.format(Locale.US, "%.1fx", pt));
+                        if (fromUser) {
+                            AppState.get().ttsPitch = pt;
+                            TTSEngine.get().applyVoiceSettings();
+                        }
+                    }
+                    @Override public void onStartTrackingTouch(SeekBar sb) {}
+                    @Override public void onStopTrackingTouch(SeekBar sb) {
+                        AppState.get().save(activity);
+                    }
+                });
+
+        // Engine row
+        final TextView engineSub = new TextView(activity);
+        final TextView voiceSub = new TextView(activity);
+        final Runnable refreshVoiceLabels = new Runnable() {
+            @Override public void run() {
+                engineSub.setText(AppState.get().ttsUseEdgeAi
+                        ? "Edge Neural AI Speech (Online)"
+                        : "Speech Recognition and Synthesis from Google");
+                voiceSub.setText(VoiceSelectorDialog.getActivePersonaLabel(activity));
+            }
+        };
+        refreshVoiceLabels.run();
+
+        addSelectorRow(activity, col, "Engine", engineSub, new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                String[] items = new String[]{
+                        "Edge Neural AI Speech (Online)",
+                        "Speech Recognition and Synthesis from Google (Local)"
+                };
+                new AlertDialog.Builder(activity)
+                        .setTitle("TTS Engine")
+                        .setSingleChoiceItems(items, AppState.get().ttsUseEdgeAi ? 0 : 1,
+                                new DialogInterface.OnClickListener() {
+                                    @Override public void onClick(DialogInterface d, int which) {
+                                        AppState.get().ttsUseEdgeAi = (which == 0);
+                                        AppState.get().save(activity);
+                                        refreshVoiceLabels.run();
+                                        d.dismiss();
+                                    }
+                                })
+                        .show();
+            }
+        });
+
+        // Language row
+        final TextView langSub = new TextView(activity);
+        String vCode = AppState.get().ttsEdgeVoice;
+        langSub.setText(TxtUtils.isEmpty(vCode) ? "English (United States)" : vCode.split("-")[0].toUpperCase(Locale.ROOT));
+        addSelectorRow(activity, col, "Language", langSub, new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                VoiceSelectorDialog.show(activity, dc, refreshVoiceLabels);
+            }
+        });
+
+        // Voice & AI Persona row -> opens full ElevenLabs VoiceSelectorDialog
+        addSelectorRow(activity, col, "Voice", voiceSub, new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                VoiceSelectorDialog.show(activity, dc, refreshVoiceLabels);
+            }
+        });
+
+        // Clear AI & TTS disk cache action
+        TextView clearCacheBtn = new TextView(activity);
+        clearCacheBtn.setText(R.string.tts_clear_page_cache);
+        clearCacheBtn.setTypeface(Typeface.SERIF, Typeface.NORMAL);
+        clearCacheBtn.setTextColor(ROSE);
+        clearCacheBtn.setTextSize(14f);
+        clearCacheBtn.setPadding(0, Dips.dpToPx(18), 0, Dips.dpToPx(6));
+        clearCacheBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                GemmaPageReader.clearCache();
+                TtsPageDiskCache.clearAll(activity);
+                Toast.makeText(activity, R.string.tts_page_cache_cleared, Toast.LENGTH_SHORT).show();
+            }
+        });
+        col.addView(clearCacheBtn);
+
+        return col;
+    }
+
+    // =============================================================================================
+    // TAB 3: CONTROLS (Screenshot 09-12-16) — Custom Editorial Pill Switches
+    // =============================================================================================
+    private static View buildControlsTab(final Activity activity,
+                                         final DocumentController dc,
+                                         final Runnable onRefreshDoc) {
+        LinearLayout col = new LinearLayout(activity);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.setPadding(Dips.dpToPx(20), Dips.dpToPx(16), Dips.dpToPx(20), Dips.dpToPx(24));
+
+        // Sleep Timer row
+        final TextView sleepSub = new TextView(activity);
+        sleepSub.setText(AppState.get().ttsTimer >= 240 ? "Off" : (AppState.get().ttsTimer + " min"));
+        addSelectorRow(activity, col, "Sleep Timer", sleepSub, new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                final int[] mins = new int[]{240, 15, 30, 45, 60};
+                final String[] names = new String[]{"Off", "15 minutes", "30 minutes", "45 minutes", "60 minutes"};
+                new AlertDialog.Builder(activity)
+                        .setTitle("Sleep Timer")
+                        .setItems(names, new DialogInterface.OnClickListener() {
+                            @Override public void onClick(DialogInterface d, int w) {
+                                AppState.get().ttsTimer = mins[w];
+                                AppState.get().save(activity);
+                                sleepSub.setText(mins[w] >= 240 ? "Off" : (mins[w] + " min"));
+                            }
+                        })
+                        .show();
+            }
+        });
+
+        addSectionDivider(activity, col);
+
+        // Toggle 1: Highlight vs Underline
+        addEditorialToggleRow(activity, col,
+                "Highlight vs Underline",
+                "Highlight spoken sentence and word instead of underlining",
+                !AppState.get().ttsUnderlineOnly,
+                new ResultResponse<Boolean>() {
+                    @Override public boolean onResultRecive(Boolean checked) {
+                        AppState.get().ttsUnderlineOnly = !checked;
+                        AppState.get().save(activity);
+                        return false;
+                    }
+                });
+
+        // Toggle 2: Lock progress bar
+        addEditorialToggleRow(activity, col,
+                "Lock progress bar",
+                "Prevent accidental scrubbing on the bottom progress slider",
+                AppState.get().ttsLockProgressBar,
+                new ResultResponse<Boolean>() {
+                    @Override public boolean onResultRecive(Boolean checked) {
+                        AppState.get().ttsLockProgressBar = checked;
+                        AppState.get().save(activity);
+                        return false;
+                    }
+                });
+
+        // Toggle 3: Auto-fullscreen
+        addEditorialToggleRow(activity, col,
+                "Auto-fullscreen",
+                "Hide reader chrome automatically when playback starts",
+                AppState.get().ttsAutoFullscreen,
+                new ResultResponse<Boolean>() {
+                    @Override public boolean onResultRecive(Boolean checked) {
+                        AppState.get().ttsAutoFullscreen = checked;
+                        AppState.get().fullScreenMode = checked ? AppState.FULL_SCREEN_FULLSCREEN : AppState.FULL_SCREEN_NORMAL;
+                        DocumentController.chooseFullScreen(activity, AppState.get().fullScreenMode);
+                        AppState.get().save(activity);
+                        return false;
+                    }
+                });
+
+        // Toggle 4: Skip PDF headers/footers
+        addEditorialToggleRow(activity, col,
+                "Skip PDF headers/footers",
+                "Omit running headers, footers, and page numbers during TTS",
+                AppState.get().ttsSkipPdfHeaders,
+                new ResultResponse<Boolean>() {
+                    @Override public boolean onResultRecive(Boolean checked) {
+                        AppState.get().ttsSkipPdfHeaders = checked;
+                        AppState.get().save(activity);
+                        return false;
+                    }
+                });
+
+        return col;
+    }
+
+    // =============================================================================================
+    // MODAL 2: SEARCH BOOK (Screenshot 09-12-30) — Dusty-Rose Header + Cream Body
+    // =============================================================================================
+    public static void showSearchBookModal(final Activity activity, final DocumentController dc) {
+        if (activity == null || dc == null || activity.isFinishing()) return;
+
+        final Dialog dlg = new Dialog(activity);
+        dlg.requestWindowFeature(Window.FEATURE_NO_TITLE);
+
+        LinearLayout card = createRoseModalShell(activity, activity.getString(R.string.editorial_search_book_title), dlg);
+
+        // Search input row inside body
+        LinearLayout searchBox = new LinearLayout(activity);
+        searchBox.setOrientation(LinearLayout.HORIZONTAL);
+        searchBox.setGravity(Gravity.CENTER_VERTICAL);
+        GradientDrawable sBg = new GradientDrawable();
+        sBg.setColor(Color.WHITE);
+        sBg.setCornerRadius(Dips.dpToPx(14));
+        sBg.setStroke(Dips.dpToPx(1), DIVIDER);
+        searchBox.setBackground(sBg);
+        searchBox.setPadding(Dips.dpToPx(14), Dips.dpToPx(6), Dips.dpToPx(10), Dips.dpToPx(6));
+
+        ImageView sIcon = new ImageView(activity);
+        sIcon.setImageResource(R.drawable.glyphicons_28_search);
+        TintUtil.setTintImageNoAlpha(sIcon, INK_SUB);
+        searchBox.addView(sIcon, new LinearLayout.LayoutParams(Dips.dpToPx(18), Dips.dpToPx(18)));
+
+        final EditText input = new EditText(activity);
+        input.setHint(R.string.editorial_search_book_hint);
+        input.setHintTextColor(Color.parseColor("#9A9294"));
+        input.setTextColor(INK);
+        input.setTypeface(Typeface.SERIF, Typeface.NORMAL);
+        input.setTextSize(15.5f);
+        input.setSingleLine(true);
+        input.setBackgroundColor(Color.TRANSPARENT);
+        input.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
+        input.setPadding(Dips.dpToPx(10), Dips.dpToPx(6), Dips.dpToPx(6), Dips.dpToPx(6));
+        searchBox.addView(input, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView goBtn = new TextView(activity);
+        goBtn.setText(R.string.search);
+        goBtn.setTypeface(Typeface.SERIF, Typeface.BOLD);
+        goBtn.setTextSize(13.5f);
+        goBtn.setTextColor(ROSE);
+        goBtn.setPadding(Dips.dpToPx(10), Dips.dpToPx(6), Dips.dpToPx(8), Dips.dpToPx(6));
+        searchBox.addView(goBtn);
+
+        LinearLayout.LayoutParams sbLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        sbLp.setMargins(Dips.dpToPx(18), Dips.dpToPx(16), Dips.dpToPx(18), Dips.dpToPx(10));
+        card.addView(searchBox, sbLp);
+
+        final TextView statusTv = new TextView(activity);
+        statusTv.setTypeface(Typeface.SERIF, Typeface.NORMAL);
+        statusTv.setTextColor(INK_SUB);
+        statusTv.setTextSize(14f);
+        statusTv.setGravity(Gravity.CENTER);
+        statusTv.setText("Enter a word or phrase to search across all pages.");
+        statusTv.setPadding(Dips.dpToPx(20), Dips.dpToPx(18), Dips.dpToPx(20), Dips.dpToPx(10));
+        card.addView(statusTv);
+
+        final List<Integer> hitPages = new ArrayList<Integer>();
+        GridView hitsGrid = new GridView(activity);
+        hitsGrid.setNumColumns(4);
+        hitsGrid.setHorizontalSpacing(Dips.dpToPx(8));
+        hitsGrid.setVerticalSpacing(Dips.dpToPx(8));
+        hitsGrid.setPadding(Dips.dpToPx(18), Dips.dpToPx(6), Dips.dpToPx(18), Dips.dpToPx(18));
+
+        final BaseAdapter hitsAdapter = new BaseAdapter() {
+            @Override public int getCount() { return hitPages.size(); }
+            @Override public Object getItem(int p) { return hitPages.get(p); }
+            @Override public long getItemId(int p) { return p; }
+            @Override public View getView(int p, View cv, ViewGroup parent) {
+                final int page1 = hitPages.get(p) + 1;
+                TextView pill = new TextView(activity);
+                pill.setText("p. " + page1);
+                pill.setTypeface(Typeface.SERIF, Typeface.BOLD);
+                pill.setTextSize(13.5f);
+                pill.setTextColor(INK);
+                pill.setGravity(Gravity.CENTER);
+                pill.setPadding(0, Dips.dpToPx(10), 0, Dips.dpToPx(10));
+                GradientDrawable pBg = new GradientDrawable();
+                pBg.setColor(Color.WHITE);
+                pBg.setCornerRadius(Dips.dpToPx(10));
+                pBg.setStroke(Dips.dpToPx(1), DIVIDER);
+                pill.setBackground(pBg);
+                pill.setOnClickListener(new View.OnClickListener() {
+                    @Override public void onClick(View v) {
+                        dc.onGoToPage(page1);
+                        dlg.dismiss();
+                    }
+                });
+                return pill;
+            }
+        };
+        hitsGrid.setAdapter(hitsAdapter);
+        card.addView(hitsGrid, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, Dips.dpToPx(250)));
+
+        final Handler ui = new Handler(Looper.getMainLooper());
+        final Runnable runSearch = new Runnable() {
+            @Override public void run() {
+                String q = input.getText().toString().trim();
+                if (q.isEmpty()) return;
+                Keyboards.close(input);
+                hitPages.clear();
+                hitsAdapter.notifyDataSetChanged();
+                statusTv.setVisibility(View.VISIBLE);
+                statusTv.setText(R.string.searching_please_wait_);
+                TempHolder.isSeaching = true;
+                dc.doSearch(q, new ResultResponse<Integer>() {
+                    @Override public boolean onResultRecive(final Integer pageNumber) {
+                        ui.post(new Runnable() {
+                            @Override public void run() {
+                                if (pageNumber >= 0) {
+                                    hitPages.add(PageUrl.realToFake(pageNumber));
+                                    statusTv.setText(hitPages.size() + " matches found");
+                                    hitsAdapter.notifyDataSetChanged();
+                                } else if (pageNumber == -1 && hitPages.isEmpty()) {
+                                    statusTv.setText(R.string.msg_no_text_found);
+                                }
+                            }
+                        });
+                        return false;
+                    }
+                }, 1, dc.getPageCount());
+            }
+        };
+        goBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { runSearch.run(); }
+        });
+        EditTextHelper.enableKeyboardSearch(input, runSearch);
+
+        showCenteredModal(dlg, card);
+    }
+
+    // =============================================================================================
+    // MODAL 3: PAGES THUMBNAIL GRID (Screenshot 09-12-33) — "Per row 1 | 2 | 3"
+    // =============================================================================================
+    public static void showPagesModal(final Activity activity, final DocumentController dc) {
+        if (activity == null || dc == null || activity.isFinishing()) return;
+
+        final Dialog dlg = new Dialog(activity);
+        dlg.requestWindowFeature(Window.FEATURE_NO_TITLE);
+
+        LinearLayout card = createRoseModalShell(activity, activity.getString(R.string.editorial_pages_title), dlg);
+
+        // Top row: "Per row" + segmented [ 1 | 2 | 3 ]
+        LinearLayout bar = new LinearLayout(activity);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        bar.setPadding(Dips.dpToPx(18), Dips.dpToPx(12), Dips.dpToPx(18), Dips.dpToPx(10));
+
+        TextView perRowLbl = new TextView(activity);
+        perRowLbl.setText(R.string.editorial_per_row);
+        perRowLbl.setTypeface(Typeface.SERIF, Typeface.NORMAL);
+        perRowLbl.setTextSize(14.5f);
+        perRowLbl.setTextColor(INK_SUB);
+        bar.addView(perRowLbl, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        LinearLayout segGroup = new LinearLayout(activity);
+        segGroup.setOrientation(LinearLayout.HORIZONTAL);
+        GradientDrawable segBg = new GradientDrawable();
+        segBg.setColor(Color.parseColor("#EFE9EB"));
+        segBg.setCornerRadius(Dips.dpToPx(10));
+        segGroup.setBackground(segBg);
+        segGroup.setPadding(Dips.dpToPx(3), Dips.dpToPx(3), Dips.dpToPx(3), Dips.dpToPx(3));
+
+        final GridView grid = new GridView(activity);
+        grid.setHorizontalSpacing(Dips.dpToPx(10));
+        grid.setVerticalSpacing(Dips.dpToPx(10));
+        grid.setPadding(Dips.dpToPx(16), Dips.dpToPx(6), Dips.dpToPx(16), Dips.dpToPx(16));
+
+        final TextView[] colBtns = new TextView[3];
+        final Runnable updateCols = new Runnable() {
+            @Override public void run() {
+                int cols = Math.max(1, Math.min(3, AppState.get().editorialPagesPerRow));
+                grid.setNumColumns(cols);
+                for (int i = 0; i < 3; i++) {
+                    boolean active = ((i + 1) == cols);
+                    GradientDrawable bBg = new GradientDrawable();
+                    bBg.setColor(active ? ROSE : Color.TRANSPARENT);
+                    bBg.setCornerRadius(Dips.dpToPx(8));
+                    colBtns[i].setBackground(bBg);
+                    colBtns[i].setTextColor(active ? Color.WHITE : INK);
+                }
+            }
+        };
+        for (int i = 0; i < 3; i++) {
+            final int cVal = i + 1;
+            TextView b = new TextView(activity);
+            b.setText(String.valueOf(cVal));
+            b.setTypeface(Typeface.SERIF, Typeface.BOLD);
+            b.setTextSize(13.5f);
+            b.setGravity(Gravity.CENTER);
+            b.setPadding(Dips.dpToPx(14), Dips.dpToPx(5), Dips.dpToPx(14), Dips.dpToPx(5));
+            b.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    AppState.get().editorialPagesPerRow = cVal;
+                    updateCols.run();
+                }
+            });
+            colBtns[i] = b;
+            segGroup.addView(b);
+        }
+        bar.addView(segGroup);
+        card.addView(bar);
+
+        final File currentBook = dc.getCurrentBook();
+        if (ExtUtils.isValidFile(currentBook)) {
+            PageThumbnailAdapter adapter = new PageThumbnailAdapter(
+                    activity, dc.getPageCount(), Math.max(0, dc.getCurentPageFirst1() - 1)) {
+                @Override public PageUrl getPageUrl(int page) {
+                    return PageUrl.buildSmall(currentBook.getPath(), page);
+                }
+            };
+            grid.setAdapter(adapter);
+            grid.setSelection(Math.max(0, dc.getCurentPageFirst1() - 1));
+        }
+        grid.setOnItemClickListener(new AdapterView.OnItemClickListener() {
+            @Override public void onItemClick(AdapterView<?> p, View v, int pos, long id) {
+                dc.onGoToPage(pos + 1);
+                dlg.dismiss();
+            }
+        });
+        updateCols.run();
+
+        card.addView(grid, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, (int) (Dips.screenHeight() * 0.56f)));
+
+        showCenteredModal(dlg, card);
+    }
+
+    // =============================================================================================
+    // MODAL 4: BOOKMARKS (Screenshot 09-12-39) — Dusty-Rose Header + Bookmark Cards
+    // =============================================================================================
+    public static void showBookmarksModal(final Activity activity,
+                                          final DocumentController dc,
+                                          final Runnable onRefreshUI) {
+        if (activity == null || dc == null || activity.isFinishing()) return;
+
+        final Dialog dlg = new Dialog(activity);
+        dlg.requestWindowFeature(Window.FEATURE_NO_TITLE);
+
+        LinearLayout card = createRoseModalShell(activity, activity.getString(R.string.bookmarks), dlg);
+
+        final List<AppBookmark> bookmarks = new ArrayList<AppBookmark>();
+        if (dc.getCurrentBook() != null) {
+            bookmarks.addAll(BookmarksData.get().getBookmarksByBook(dc.getCurrentBook()));
+        }
+
+        // Top "+ Add Bookmark" action bar
+        LinearLayout topAction = new LinearLayout(activity);
+        topAction.setOrientation(LinearLayout.HORIZONTAL);
+        topAction.setGravity(Gravity.CENTER_VERTICAL);
+        topAction.setPadding(Dips.dpToPx(18), Dips.dpToPx(12), Dips.dpToPx(18), Dips.dpToPx(6));
+
+        final TextView countTv = new TextView(activity);
+        countTv.setText(bookmarks.size() + " saved");
+        countTv.setTypeface(Typeface.SERIF, Typeface.NORMAL);
+        countTv.setTextSize(13.5f);
+        countTv.setTextColor(INK_SUB);
+        topAction.addView(countTv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView addBtn = new TextView(activity);
+        addBtn.setText("+ Bookmark current page");
+        addBtn.setTypeface(Typeface.SERIF, Typeface.BOLD);
+        addBtn.setTextSize(13.5f);
+        addBtn.setTextColor(ROSE);
+        topAction.addView(addBtn);
+        card.addView(topAction);
+
+        ListView listView = new ListView(activity);
+        listView.setDivider(new ColorDrawable(Color.TRANSPARENT));
+        listView.setDividerHeight(Dips.dpToPx(8));
+        listView.setPadding(Dips.dpToPx(16), Dips.dpToPx(8), Dips.dpToPx(16), Dips.dpToPx(16));
+
+        final BaseAdapter bAdapter = new BaseAdapter() {
+            @Override public int getCount() { return bookmarks.size(); }
+            @Override public Object getItem(int p) { return bookmarks.get(p); }
+            @Override public long getItemId(int p) { return p; }
+            @Override public View getView(int p, View cv, ViewGroup parent) {
+                final AppBookmark bm = bookmarks.get(p);
+                final int pageNum = dc.getBookmarkPage(bm);
+
+                LinearLayout row = new LinearLayout(activity);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                row.setGravity(Gravity.CENTER_VERTICAL);
+                row.setPadding(Dips.dpToPx(14), Dips.dpToPx(12), Dips.dpToPx(12), Dips.dpToPx(12));
+                GradientDrawable rBg = new GradientDrawable();
+                rBg.setColor(Color.WHITE);
+                rBg.setCornerRadius(Dips.dpToPx(14));
+                rBg.setStroke(Dips.dpToPx(1), DIVIDER);
+                row.setBackground(rBg);
+
+                ImageView bIcon = new ImageView(activity);
+                bIcon.setImageResource(R.drawable.glyphicons_73_bookmark);
+                TintUtil.setTintImageNoAlpha(bIcon, ROSE);
+                LinearLayout.LayoutParams iLp = new LinearLayout.LayoutParams(Dips.dpToPx(20), Dips.dpToPx(20));
+                iLp.rightMargin = Dips.dpToPx(12);
+                row.addView(bIcon, iLp);
+
+                LinearLayout col = new LinearLayout(activity);
+                col.setOrientation(LinearLayout.VERTICAL);
+                TextView pTitle = new TextView(activity);
+                pTitle.setText("Page " + pageNum);
+                pTitle.setTypeface(Typeface.SERIF, Typeface.BOLD);
+                pTitle.setTextSize(15f);
+                pTitle.setTextColor(INK);
+
+                TextView sub = new TextView(activity);
+                String snippet = TxtUtils.isEmpty(bm.getText()) ? DateFormat.getDateInstance().format(new Date(bm.getTime())) : bm.getText();
+                sub.setText(snippet);
+                sub.setTypeface(Typeface.SERIF, Typeface.NORMAL);
+                sub.setTextSize(13f);
+                sub.setTextColor(INK_SUB);
+                sub.setMaxLines(2);
+
+                col.addView(pTitle);
+                col.addView(sub);
+                row.addView(col, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+                ImageView del = new ImageView(activity);
+                del.setImageResource(R.drawable.ic_editorial_trash);
+                TintUtil.setTintImageNoAlpha(del, INK_SUB);
+                int pad = Dips.dpToPx(6);
+                del.setPadding(pad, pad, pad, pad);
+                del.setOnClickListener(new View.OnClickListener() {
+                    @Override public void onClick(View v) {
+                        BookmarksData.get().remove(bm);
+                        bookmarks.remove(bm);
+                        countTv.setText(bookmarks.size() + " saved");
+                        notifyDataSetChanged();
+                        if (onRefreshUI != null) onRefreshUI.run();
+                    }
+                });
+                row.addView(del, new LinearLayout.LayoutParams(Dips.dpToPx(32), Dips.dpToPx(32)));
+
+                row.setOnClickListener(new View.OnClickListener() {
+                    @Override public void onClick(View v) {
+                        dc.onGoToPage(pageNum);
+                        dlg.dismiss();
+                    }
+                });
+                return row;
+            }
+        };
+        listView.setAdapter(bAdapter);
+
+        addBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                TTSEngine.fastTTSBookmakr(dc);
+                bookmarks.clear();
+                if (dc.getCurrentBook() != null) {
+                    bookmarks.addAll(BookmarksData.get().getBookmarksByBook(dc.getCurrentBook()));
+                }
+                countTv.setText(bookmarks.size() + " saved");
+                bAdapter.notifyDataSetChanged();
+                if (onRefreshUI != null) onRefreshUI.run();
+            }
+        });
+
+        card.addView(listView, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, Dips.dpToPx(300)));
+
+        showCenteredModal(dlg, card);
+    }
+
+    // =============================================================================================
+    // SHARED EDITORIAL UI BUILDERS
+    // =============================================================================================
+    private static LinearLayout createRoseModalShell(Context c, String titleText, final Dialog dlg) {
+        LinearLayout card = new LinearLayout(c);
+        card.setOrientation(LinearLayout.VERTICAL);
+        GradientDrawable cardBg = new GradientDrawable();
+        cardBg.setColor(CREAM);
+        cardBg.setCornerRadius(Dips.dpToPx(22));
+        card.setBackground(cardBg);
+        card.setClipToOutline(true);
+
+        // Dusty-rose top header bar (#B46973) with white serif title + X
+        LinearLayout header = new LinearLayout(c);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        GradientDrawable hBg = new GradientDrawable();
+        hBg.setColor(ROSE);
+        float r = Dips.dpToPx(22);
+        hBg.setCornerRadii(new float[]{r, r, r, r, 0, 0, 0, 0});
+        header.setBackground(hBg);
+        header.setPadding(Dips.dpToPx(20), Dips.dpToPx(14), Dips.dpToPx(14), Dips.dpToPx(14));
+
+        TextView tv = new TextView(c);
+        tv.setText(titleText);
+        tv.setTypeface(Typeface.SERIF, Typeface.NORMAL);
+        tv.setTextSize(19);
+        tv.setTextColor(Color.WHITE);
+        header.addView(tv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        ImageView x = new ImageView(c);
+        x.setImageResource(R.drawable.ic_editorial_close);
+        TintUtil.setTintImageNoAlpha(x, Color.WHITE);
+        int p = Dips.dpToPx(6);
+        x.setPadding(p, p, p, p);
+        x.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { dlg.dismiss(); }
+        });
+        header.addView(x, new LinearLayout.LayoutParams(Dips.dpToPx(34), Dips.dpToPx(34)));
+
+        card.addView(header);
+        return card;
+    }
+
+    private static void showCenteredModal(Dialog dlg, View card) {
+        dlg.setContentView(card);
+        Window w = dlg.getWindow();
+        if (w != null) {
+            w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            w.setLayout((int) (Dips.screenWidth() * 0.92f), WindowManager.LayoutParams.WRAP_CONTENT);
+            w.setGravity(Gravity.CENTER);
+            w.setDimAmount(0.42f);
+        }
+        dlg.show();
+    }
+
+    private static void styleBottomSheetWindow(Dialog sheet, float maxHeightRatio) {
+        Window w = sheet.getWindow();
+        if (w != null) {
+            w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            WindowManager.LayoutParams lp = w.getAttributes();
+            lp.gravity = Gravity.BOTTOM;
+            lp.width = WindowManager.LayoutParams.MATCH_PARENT;
+            lp.height = WindowManager.LayoutParams.WRAP_CONTENT;
+            w.setAttributes(lp);
+            w.setDimAmount(0.38f);
+        }
+    }
+
+    private static void addSectionHeader(Context c, LinearLayout parent, String text) {
+        TextView tv = new TextView(c);
+        tv.setText(text);
+        tv.setTypeface(Typeface.SERIF, Typeface.NORMAL);
+        tv.setTextSize(11.5f);
+        tv.setLetterSpacing(0.07f);
+        tv.setTextColor(INK_SUB);
+        tv.setPadding(0, Dips.dpToPx(6), 0, Dips.dpToPx(10));
+        parent.addView(tv);
+    }
+
+    private static void addSectionDivider(Context c, LinearLayout parent) {
+        View d = new View(c);
+        d.setBackgroundColor(DIVIDER);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, Dips.DP_1);
+        lp.topMargin = Dips.dpToPx(8);
+        lp.bottomMargin = Dips.dpToPx(8);
+        parent.addView(d, lp);
+    }
+
+    private static TextView createOutlinePillButton(Context c, String text) {
+        TextView tv = new TextView(c);
+        tv.setText(text);
+        tv.setTypeface(Typeface.SERIF, Typeface.BOLD);
+        tv.setTextSize(14f);
+        tv.setTextColor(INK);
+        tv.setGravity(Gravity.CENTER);
+        tv.setPadding(Dips.dpToPx(16), Dips.dpToPx(7), Dips.dpToPx(16), Dips.dpToPx(7));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(Color.WHITE);
+        bg.setCornerRadius(Dips.dpToPx(18));
+        bg.setStroke(Dips.dpToPx(1), DIVIDER);
+        tv.setBackground(bg);
+        return tv;
+    }
+
+    private static void addRoseSliderRow(Context c,
+                                         LinearLayout parent,
+                                         String label,
+                                         TextView valView,
+                                         final int min,
+                                         int max,
+                                         int current,
+                                         final SeekBar.OnSeekBarChangeListener listener) {
+        LinearLayout head = new LinearLayout(c);
+        head.setOrientation(LinearLayout.HORIZONTAL);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        head.setPadding(0, Dips.dpToPx(6), 0, Dips.dpToPx(2));
+
+        TextView lbl = new TextView(c);
+        lbl.setText(label);
+        lbl.setTypeface(Typeface.SERIF, Typeface.NORMAL);
+        lbl.setTextSize(15.5f);
+        lbl.setTextColor(INK);
+        head.addView(lbl, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        valView.setTypeface(Typeface.SERIF, Typeface.NORMAL);
+        valView.setTextSize(14.5f);
+        valView.setTextColor(INK_SUB);
+        head.addView(valView);
+        parent.addView(head);
+
+        SeekBar sb = new SeekBar(c);
+        sb.setMax(max);
+        sb.setProgress(Math.max(min, Math.min(max, current)));
+        sb.setProgressTintList(android.content.res.ColorStateList.valueOf(ROSE));
+        sb.setThumbTintList(android.content.res.ColorStateList.valueOf(ROSE));
+        sb.setOnSeekBarChangeListener(listener);
+        LinearLayout.LayoutParams sLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        sLp.bottomMargin = Dips.dpToPx(10);
+        parent.addView(sb, sLp);
+    }
+
+    private static void addSelectorRow(Context c,
+                                       LinearLayout parent,
+                                       String title,
+                                       TextView subtitleView,
+                                       View.OnClickListener onClick) {
+        LinearLayout row = new LinearLayout(c);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(0, Dips.dpToPx(12), 0, Dips.dpToPx(12));
+        row.setOnClickListener(onClick);
+
+        LinearLayout textCol = new LinearLayout(c);
+        textCol.setOrientation(LinearLayout.VERTICAL);
+
+        TextView t = new TextView(c);
+        t.setText(title);
+        t.setTypeface(Typeface.SERIF, Typeface.NORMAL);
+        t.setTextSize(15.5f);
+        t.setTextColor(INK);
+        textCol.addView(t);
+
+        subtitleView.setTypeface(Typeface.SERIF, Typeface.NORMAL);
+        subtitleView.setTextSize(13f);
+        subtitleView.setTextColor(INK_SUB);
+        subtitleView.setPadding(0, Dips.dpToPx(2), 0, 0);
+        textCol.addView(subtitleView);
+
+        row.addView(textCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        ImageView chev = new ImageView(c);
+        chev.setImageResource(R.drawable.ic_editorial_chevron_right);
+        TintUtil.setTintImageNoAlpha(chev, INK_SUB);
+        row.addView(chev, new LinearLayout.LayoutParams(Dips.dpToPx(20), Dips.dpToPx(20)));
+
+        parent.addView(row);
+    }
+
+    /** Custom Warm Editorial Pill Switch matching Screenshot 09-12-16 */
+    private static void addEditorialToggleRow(final Context c,
+                                              LinearLayout parent,
+                                              String title,
+                                              String subtitle,
+                                              boolean initialChecked,
+                                              final ResultResponse<Boolean> onToggle) {
+        final boolean[] state = new boolean[]{initialChecked};
+
+        LinearLayout row = new LinearLayout(c);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(0, Dips.dpToPx(12), 0, Dips.dpToPx(12));
+
+        LinearLayout textCol = new LinearLayout(c);
+        textCol.setOrientation(LinearLayout.VERTICAL);
+
+        TextView t = new TextView(c);
+        t.setText(title);
+        t.setTypeface(Typeface.SERIF, Typeface.NORMAL);
+        t.setTextSize(15.5f);
+        t.setTextColor(INK);
+        textCol.addView(t);
+
+        TextView sub = new TextView(c);
+        sub.setText(subtitle);
+        sub.setTypeface(Typeface.SERIF, Typeface.NORMAL);
+        sub.setTextSize(12.5f);
+        sub.setTextColor(INK_SUB);
+        sub.setPadding(0, Dips.dpToPx(2), Dips.dpToPx(12), 0);
+        textCol.addView(sub);
+
+        row.addView(textCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        // Custom 50x28dp pill switch
+        final FrameLayout pill = new FrameLayout(c);
+        final View thumb = new View(c);
+        final Runnable paintSwitch = new Runnable() {
+            @Override public void run() {
+                GradientDrawable track = new GradientDrawable();
+                track.setCornerRadius(Dips.dpToPx(15));
+                if (state[0]) {
+                    track.setColor(ROSE);
+                } else {
+                    track.setColor(Color.parseColor("#ECE6E8"));
+                    track.setStroke(Dips.dpToPx(1.5f), Color.parseColor("#6E6A6B"));
+                }
+                pill.setBackground(track);
+
+                GradientDrawable knob = new GradientDrawable();
+                knob.setShape(GradientDrawable.OVAL);
+                knob.setColor(state[0] ? Color.WHITE : Color.parseColor("#5C5658"));
+                thumb.setBackground(knob);
+
+                int sz = state[0] ? Dips.dpToPx(22) : Dips.dpToPx(16);
+                FrameLayout.LayoutParams klp = new FrameLayout.LayoutParams(sz, sz);
+                klp.gravity = Gravity.CENTER_VERTICAL | (state[0] ? Gravity.END : Gravity.START);
+                klp.leftMargin = Dips.dpToPx(5);
+                klp.rightMargin = Dips.dpToPx(4);
+                thumb.setLayoutParams(klp);
+            }
+        };
+        pill.addView(thumb);
+        paintSwitch.run();
+
+        row.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                state[0] = !state[0];
+                paintSwitch.run();
+                if (onToggle != null) onToggle.onResultRecive(state[0]);
+            }
+        });
+
+        row.addView(pill, new LinearLayout.LayoutParams(Dips.dpToPx(50), Dips.dpToPx(28)));
+        parent.addView(row);
+    }
+
+    /**
+     * Wires the shared Warm Editorial Rose reader header (`editorial_reader_header.xml`)
+     * in both HorizontalViewActivity and DocumentWrapperUI (VerticalViewActivity).
+     */
+    public static void bindEditorialReaderHeader(
+            final Activity activity,
+            final DocumentController dc,
+            final FrameLayout anchor,
+            final Runnable onCloseAction,
+            final Runnable onRefreshDoc) {
+        if (activity == null) return;
+        final View headerRoot = activity.findViewById(R.id.editorialReaderHeader);
+        if (headerRoot == null) return;
+
+        applyEditorialHeaderTheme(activity);
+
+        View backBtn = headerRoot.findViewById(R.id.editorialBackBtn);
+        if (backBtn != null) {
+            backBtn.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    if (onCloseAction != null) {
+                        onCloseAction.run();
+                    } else if (dc != null) {
+                        dc.saveCurrentPageAsync();
+                        dc.closeActivity();
+                    } else {
+                        activity.finish();
+                    }
+                }
+            });
+        }
+
+        final TextView titleTv = headerRoot.findViewById(R.id.editorialBookTitle);
+        if (titleTv != null) {
+            updateEditorialHeaderTitle(activity, dc);
+            titleTv.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    if (dc != null && anchor != null) {
+                        DragingDialogs.dialogShowContent(anchor, dc);
+                    }
+                }
+            });
+        }
+
+        View searchBtn = headerRoot.findViewById(R.id.editorialSearchBtn);
+        if (searchBtn != null) {
+            searchBtn.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    showSearchBookModal(activity, dc);
+                }
+            });
+        }
+
+        View pagesBtn = headerRoot.findViewById(R.id.editorialPagesBtn);
+        if (pagesBtn != null) {
+            pagesBtn.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    showPagesModal(activity, dc, null);
+                }
+            });
+        }
+
+        View displayBtn = headerRoot.findViewById(R.id.editorialDisplayBtn);
+        if (displayBtn != null) {
+            displayBtn.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    showReaderSettingsSheet(activity, dc, 0, onRefreshDoc);
+                }
+            });
+        }
+
+        View settingsBtn = headerRoot.findViewById(R.id.editorialSettingsBtn);
+        if (settingsBtn != null) {
+            settingsBtn.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    showReaderSettingsSheet(activity, dc, 2, onRefreshDoc);
+                }
+            });
+        }
+
+        View overflowBtn = headerRoot.findViewById(R.id.editorialOverflowBtn);
+        if (overflowBtn != null) {
+            overflowBtn.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    showEditorialOverflowPopup(activity, v, dc, anchor, onRefreshDoc);
+                }
+            });
+        }
+    }
+
+    public static void updateEditorialHeaderTitle(Activity activity, DocumentController dc) {
+        if (activity == null) return;
+        TextView titleTv = activity.findViewById(R.id.editorialBookTitle);
+        if (titleTv == null || dc == null) return;
+        String title = "";
+        try {
+            if (dc.getCurrentBook() != null) {
+                com.foobnix.dao2.FileMeta fm = com.foobnix.ui2.AppDB.get().getOrCreate(dc.getCurrentBook().getPath());
+                if (fm != null && TxtUtils.isNotEmpty(fm.getTitle())) {
+                    title = fm.getTitle();
+                } else {
+                    title = com.foobnix.pdf.info.ExtUtils.getFileNameWithoutExt(dc.getCurrentBook().getName());
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        if (TxtUtils.isNotEmpty(title)) {
+            titleTv.setText(title);
+        }
+    }
+
+    public static void applyEditorialHeaderTheme(Activity activity) {
+        if (activity == null) return;
+        View headerRoot = activity.findViewById(R.id.editorialReaderHeader);
+        if (headerRoot == null) return;
+        boolean dark = !AppState.get().isDayNotInvert;
+        int bg = dark ? Color.parseColor("#1D1A1C") : SURFACE;
+        int ink = dark ? Color.parseColor("#F5F0F1") : INK;
+        int iconColor = dark ? Color.parseColor("#CFC7C9") : Color.parseColor("#555052");
+        int div = dark ? Color.parseColor("#322C2F") : DIVIDER;
+
+        headerRoot.setBackgroundColor(bg);
+        TextView titleTv = headerRoot.findViewById(R.id.editorialBookTitle);
+        if (titleTv != null) titleTv.setTextColor(ink);
+        View divider = headerRoot.findViewById(R.id.editorialHeaderDivider);
+        if (divider != null) divider.setBackgroundColor(div);
+
+        int[] iconIds = {
+                R.id.editorialBackBtn,
+                R.id.editorialSearchBtn,
+                R.id.editorialPagesBtn,
+                R.id.editorialDisplayBtn,
+                R.id.editorialSettingsBtn,
+                R.id.editorialOverflowBtn
+        };
+        for (int id : iconIds) {
+            ImageView iv = headerRoot.findViewById(id);
+            if (iv != null) TintUtil.setTintImageNoAlpha(iv, iconColor);
+        }
+    }
+
+    private static void showEditorialOverflowPopup(
+            final Activity activity,
+            View anchorView,
+            final DocumentController dc,
+            final FrameLayout dialogAnchor,
+            final Runnable onRefreshDoc) {
+        LinearLayout card = new LinearLayout(activity);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setPadding(0, Dips.dpToPx(6), 0, Dips.dpToPx(6));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(Color.WHITE);
+        bg.setCornerRadius(Dips.dpToPx(14));
+        bg.setStroke(Dips.dpToPx(1), DIVIDER);
+        card.setBackground(bg);
+        if (Build.VERSION.SDK_INT >= 21) card.setElevation(Dips.dpToPx(10));
+
+        final android.widget.PopupWindow popup = new android.widget.PopupWindow(
+                card, Dips.dpToPx(225), ViewGroup.LayoutParams.WRAP_CONTENT, true);
+        popup.setOutsideTouchable(true);
+        popup.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+
+        String[] labels = {
+                activity.getString(R.string.text_to_speech),
+                activity.getString(R.string.ai_select_voice_title),
+                activity.getString(R.string.bookmarks),
+                activity.getString(R.string.content_of_book),
+                activity.getString(R.string.editorial_tab_audio)
+        };
+        for (int i = 0; i < labels.length; i++) {
+            final int idx = i;
+            TextView row = new TextView(activity);
+            row.setText(labels[i]);
+            row.setTypeface(Typeface.SERIF, Typeface.NORMAL);
+            row.setTextSize(14.5f);
+            row.setTextColor(INK);
+            row.setPadding(Dips.dpToPx(18), Dips.dpToPx(12), Dips.dpToPx(18), Dips.dpToPx(12));
+            row.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    popup.dismiss();
+                    if (idx == 0 && dc != null) {
+                        com.foobnix.tts.TTSService.playPause(activity, dc);
+                    } else if (idx == 1) {
+                        VoiceSelectorDialog.show(activity, dc, null);
+                    } else if (idx == 2) {
+                        showBookmarksModal(activity, dc, null);
+                    } else if (idx == 3 && dc != null && dialogAnchor != null) {
+                        DragingDialogs.dialogShowContent(dialogAnchor, dc);
+                    } else if (idx == 4) {
+                        showReaderSettingsSheet(activity, dc, 1, onRefreshDoc);
+                    }
+                }
+            });
+            card.addView(row);
+        }
+        popup.showAsDropDown(anchorView, -Dips.dpToPx(180), Dips.dpToPx(4));
+    }
+}

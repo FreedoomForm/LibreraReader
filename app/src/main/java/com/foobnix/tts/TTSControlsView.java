@@ -69,6 +69,9 @@ public class TTSControlsView extends FrameLayout {
     private ImageView ttsStop;
     private ImageView ttsPrev;
     private ImageView ttsNext;
+    private ImageView ttsPrevPageBtn;
+    private ImageView ttsNextPageBtn;
+    private ImageView ttsFullscreenBtn;
     private TextView ttsSpeedPill;
     private View ttsPersonaPill;
     private TextView ttsPersonaAvatar;
@@ -161,6 +164,9 @@ public class TTSControlsView extends FrameLayout {
         ttsPlayPause = (ImageView) view.findViewById(R.id.ttsPlay);
         ttsNext = (ImageView) view.findViewById(R.id.ttsNext);
         ttsPrev = (ImageView) view.findViewById(R.id.ttsPrev);
+        ttsPrevPageBtn = (ImageView) view.findViewById(R.id.ttsPrevPageBtn);
+        ttsNextPageBtn = (ImageView) view.findViewById(R.id.ttsNextPageBtn);
+        ttsFullscreenBtn = (ImageView) view.findViewById(R.id.ttsFullscreenBtn);
         ttsSleepButton = (ImageView) view.findViewById(R.id.ttsSleepButton);
         ttsSpeedPill = (TextView) view.findViewById(R.id.ttsSpeedPill);
         ttsDialog = (ImageView) view.findViewById(R.id.ttsDialog);
@@ -276,6 +282,10 @@ public class TTSControlsView extends FrameLayout {
 
                 @Override
                 public void onStopTrackingTouch(SeekBar seekBar) {
+                    if (AppState.get().ttsLockProgressBar) {
+                        refreshBookProgress();
+                        return;
+                    }
                     if (controller != null) {
                         int targetPage0 = seekBar.getProgress();
                         controller.onGoToPage(targetPage0 + 1);
@@ -377,38 +387,68 @@ public class TTSControlsView extends FrameLayout {
             });
         }
 
-        // Left AI/Audio Settings Sparkle Icon -> Opens full TTS & Audio settings sheet
-        if (ttsDialog != null) {
-            ttsDialog.setOnClickListener(new OnClickListener() {
-                @Override
-                public void onClick(View v) {
-                    if (dialogRunnable != null) {
-                        dialogRunnable.run();
-                    } else if (controller != null && controller.getActivity() != null) {
-                        FrameLayout anchor = controller.getActivity().findViewById(R.id.anchor);
-                        if (anchor != null) {
-                            DragingDialogs.dialogTextToSpeech(anchor, controller);
-                        }
+        if (ttsPrevPageBtn != null) {
+            ttsPrevPageBtn.setOnClickListener(new OnClickListener() {
+                @Override public void onClick(View v) {
+                    if (controller != null) {
+                        int p = Math.max(1, controller.getCurentPageFirst1() - 1);
+                        controller.onGoToPage(p);
+                        refreshBookProgress();
+                    }
+                }
+            });
+        }
+        if (ttsNextPageBtn != null) {
+            ttsNextPageBtn.setOnClickListener(new OnClickListener() {
+                @Override public void onClick(View v) {
+                    if (controller != null) {
+                        int p = Math.min(Math.max(1, controller.getPageCount()), controller.getCurentPageFirst1() + 1);
+                        controller.onGoToPage(p);
+                        refreshBookProgress();
+                    }
+                }
+            });
+        }
+        if (ttsFullscreenBtn != null) {
+            ttsFullscreenBtn.setOnClickListener(new OnClickListener() {
+                @Override public void onClick(View v) {
+                    Activity act = controller != null ? controller.getActivity()
+                            : (context instanceof Activity ? (Activity) context : null);
+                    if (act != null) {
+                        int mode = DocumentController.nextFullScreenMode(AppState.get().fullScreenMode);
+                        AppState.get().fullScreenMode = mode;
+                        DocumentController.chooseFullScreen(act, mode);
                     }
                 }
             });
         }
 
-        // Quick Bookmark button
+        // Headphones icon -> Opens Reader Settings on Audio tab (09-12-12)
+        if (ttsDialog != null) {
+            ttsDialog.setOnClickListener(new OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    Activity act = controller != null ? controller.getActivity()
+                            : (context instanceof Activity ? (Activity) context : null);
+                    if (act != null) {
+                        com.foobnix.pdf.info.view.EditorialReaderSheets.showReaderSettingsSheet(act, controller, 1, null);
+                    } else if (dialogRunnable != null) {
+                        dialogRunnable.run();
+                    }
+                }
+            });
+        }
+
+        // Quick Bookmark button -> Opens Editorial Bookmarks modal on long click, saves on tap
         if (ttsQuickBookmark != null) {
             ttsQuickBookmark.setOnClickListener(new OnClickListener() {
                 @Override
                 public void onClick(View v) {
-                    if (controller == null || controller.getCurrentBook() == null) {
-                        return;
+                    Activity act = controller != null ? controller.getActivity()
+                            : (context instanceof Activity ? (Activity) context : null);
+                    if (act != null && controller != null) {
+                        com.foobnix.pdf.info.view.EditorialReaderSheets.showBookmarksModal(act, controller, null);
                     }
-                    String fastText = context.getString(R.string.fast_bookmark) + " (Page " + controller.getCurentPageFirst1() + ")";
-                    AppBookmark bookmark = new AppBookmark(
-                            controller.getCurrentBook().getPath(),
-                            fastText,
-                            controller.getPercentage());
-                    BookmarksData.get().add(bookmark);
-                    Toast.makeText(context, R.string.fast_bookmark, Toast.LENGTH_SHORT).show();
                 }
             });
         }
@@ -497,21 +537,23 @@ public class TTSControlsView extends FrameLayout {
         if (ttsPlayPause != null) {
             GradientDrawable playCircle = new GradientDrawable();
             playCircle.setShape(GradientDrawable.OVAL);
-            playCircle.setColor(isDark ? roseAccent : Color.parseColor("#231F20"));
+            playCircle.setColor(isDark ? roseAccent : Color.parseColor("#302C2D"));
             ttsPlayPause.setBackground(playCircle);
             TintUtil.setTintImageNoAlpha(ttsPlayPause, Color.WHITE);
         }
 
-        for (ImageView iv : new ImageView[]{ttsPrev, ttsNext, ttsQuickBookmark}) {
+        for (ImageView iv : new ImageView[]{ttsPrev, ttsNext, ttsPrevPageBtn, ttsNextPageBtn, ttsQuickBookmark}) {
             if (iv != null) {
                 TintUtil.setTintImageNoAlpha(iv, inkPrimary);
             }
         }
+        for (ImageView iv : new ImageView[]{ttsDialog, ttsFullscreenBtn}) {
+            if (iv != null) {
+                TintUtil.setTintImageNoAlpha(iv, inkSecondary);
+            }
+        }
         if (ttsStop != null) {
             TintUtil.setTintImageNoAlpha(ttsStop, inkSecondary);
-        }
-        if (ttsDialog != null) {
-            TintUtil.setTintImageNoAlpha(ttsDialog, roseAccent);
         }
         if (ttsSpeedPill != null) {
             ttsSpeedPill.setTextColor(inkPrimary);

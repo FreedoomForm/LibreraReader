@@ -88,14 +88,16 @@ public enum UITab {
         List<UITab> ordered = getOrdered();
         int count = -1;
         for (int i = 0; i < ordered.size(); i++) {
-            if (ordered.get(i).isVisible) {
+            if (ordered.get(i).isVisible()) {
                 count++;
-            }
-            if (ordered.get(i) == tab) {
-                return count;
+                if (ordered.get(i) == tab) {
+                    return count;
+                }
+            } else if (ordered.get(i) == tab) {
+                return -1;
             }
         }
-        return 0;
+        return -1;
 
     }
 

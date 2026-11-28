@@ -233,9 +233,9 @@ public class SlidingTabLayout extends HorizontalScrollView {
         }
     }
 
-    /** A square bar is not lifted off the page: it runs to the screen's edges and foot. */
+    /** A square or editorial-light bar runs flush to the screen's edges and foot. */
     public static boolean isFlush() {
-        return isFloating() && AppState.get().coverRadius <= 0;
+        return isFloating() && (AppState.get().coverRadius <= 0 || AppState.get().appTheme == AppState.THEME_LIGHT);
     }
 
     /** What the page behind the bar is painted with, for the themes that must hide it. */
@@ -666,13 +666,14 @@ public class SlidingTabLayout extends HorizontalScrollView {
 
     public void updateIcons(int position) {
         boolean editorialLight = isEditorialLightBar();
-        int inactiveEditorial = Color.parseColor("#8A8183");
+        int inactiveEditorial = Color.parseColor("#6E6A6B");
         for (int i = 0; i < getmTabStrip().getChildCount(); i++) {
             TextView childAt = (TextView) getmTabStrip().getChildAt(i);
             int myColor;
             if (editorialLight) {
                 myColor = i == position ? TintUtil.color : inactiveEditorial;
-                childAt.setTypeface(Typeface.SERIF, i == position ? Typeface.BOLD : Typeface.NORMAL);
+                childAt.setTypeface(Typeface.SERIF, Typeface.NORMAL);
+                childAt.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
             } else {
                 myColor = i == position ? Color.WHITE : TintUtil.colorSecondTab;
             }

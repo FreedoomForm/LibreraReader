@@ -73,6 +73,79 @@ adb shell uiautomator dump /sdcard/ui.xml || true
 adb pull /sdcard/ui.xml ui.xml || true
 if [ -f ui.xml ]; then grep -o 'text="[^"]\{1,40\}"' ui.xml | head -15; fi
 
+# ---------- 1a. Visual UI Proof Screenshots (Library + Sort + Tag Sheet + More Tab) ----------
+mkdir -p ui-proof
+tap_id() {
+  local rid="$1"
+  adb shell uiautomator dump /sdcard/uidump.xml >/dev/null 2>&1 || true
+  adb pull /sdcard/uidump.xml uidump.xml >/dev/null 2>&1 || true
+  python3 - "$rid" <<'PY'
+import re, subprocess, sys
+rid = sys.argv[1]
+xml = open('uidump.xml', errors='ignore').read() if __import__('os').path.exists('uidump.xml') else ''
+m = re.search(r'resource-id="[^"]*:' + re.escape(rid) + r'"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', xml)
+if not m:
+    m = re.search(r'bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"[^>]*resource-id="[^"]*:' + re.escape(rid) + r'"', xml)
+if m:
+    x = (int(m.group(1)) + int(m.group(3))) // 2
+    y = (int(m.group(2)) + int(m.group(4))) // 2
+    print(f'Tapping {rid} at ({x}, {y})')
+    subprocess.run(['adb', 'shell', 'input', 'tap', str(x), str(y)])
+else:
+    print(f'ID not found: {rid}')
+PY
+}
+
+tap_text() {
+  local txt="$1"
+  adb shell uiautomator dump /sdcard/uidump.xml >/dev/null 2>&1 || true
+  adb pull /sdcard/uidump.xml uidump.xml >/dev/null 2>&1 || true
+  python3 - "$txt" <<'PY'
+import re, subprocess, sys
+txt = sys.argv[1]
+xml = open('uidump.xml', errors='ignore').read() if __import__('os').path.exists('uidump.xml') else ''
+for node in re.findall(r'<node [^>]+>', xml):
+    if f'text="{txt}"' in node:
+        m = re.search(r'bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', node)
+        if m:
+            x = (int(m.group(1)) + int(m.group(3))) // 2
+            y = (int(m.group(2)) + int(m.group(4))) // 2
+            print(f'Tapping text "{txt}" at ({x}, {y})')
+            subprocess.run(['adb', 'shell', 'input', 'tap', str(x), str(y)])
+            break
+PY
+}
+
+snap() {
+  local name="$1"
+  adb exec-out screencap -p > "ui-proof/${name}.png" || true
+  ls -lh "ui-proof/${name}.png" || true
+}
+
+# Dismiss any system dialog or first-run overlay if present
+snap "01_library_grid"
+
+# Sort dropdown card (09-12-56)
+tap_id "sortBy"
+sleep 2
+snap "02_library_sort_popup"
+adb shell input keyevent KEYCODE_BACK
+sleep 1
+
+# Filter by tag bottom sheet (09-12-43)
+tap_id "filterByTagChip"
+sleep 2
+snap "03_library_tag_sheet"
+adb shell input keyevent KEYCODE_BACK
+sleep 1
+
+# Switch to More tab (09-09-55)
+tap_text "More"
+sleep 2
+snap "04_more_tab"
+tap_text "Library"
+sleep 2
+
 # ---------- 1b. Open a real book (reader activity registers EventBus
 # subscribers; the word-highlight DRAW path lives there). Without this the
 # service posts MessageTTSWord into the void and CI cannot see the break
@@ -100,7 +173,9 @@ adb shell am start-foreground-service -n "$PKG/com.foobnix.tts.TTSService" \
   --ei INT 0 \
   --es EXTRA_PATH /storage/emulated/0/Android/data/$PKG/files/librera_tts_test.txt \
   --ei EXTRA_W 1080 --ei EXTRA_H 2400 || true
-sleep ${TTS_SLEEP:-100}
+sleep 6
+snap "14_tts_dual_highlight"
+sleep ${TTS_SLEEP:-94}
 adb logcat -d > logcat-tts.txt || true
 TTS_PID=$(adb shell pidof "$PKG" | tr -d '\r\n ')
 FG=$(adb shell dumpsys activity services "$PKG" 2>/dev/null | grep -c "isForeground" || true)

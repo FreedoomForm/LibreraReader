@@ -2356,7 +2356,8 @@ public class HorizontalViewActivity extends AdsFragmentActivity {
         if (ttsActive == null) {
             return;
         }
-        ttsActive.setVisibility(TxtUtils.visibleIf(!TTSEngine.get().isShutdown()));
+        boolean showDock = !TTSEngine.get().isShutdown() || AppState.get().isEditMode;
+        ttsActive.setVisibility(TxtUtils.visibleIf(showDock));
     }
 
     @Override

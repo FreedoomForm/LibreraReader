@@ -781,7 +781,7 @@ public class MainTabs2 extends AdsFragmentActivity {
     public void checkGoToPage(Intent intent) {
         try {
             int pos = intent.getIntExtra(EXTRA_PAGE_NUMBER, -1);
-            if (pos != -1) {
+            if (pos >= 0 && pager != null && pager.getAdapter() != null && pos < pager.getAdapter().getCount()) {
                 pager.setCurrentItem(pos);
             }
         } catch (Exception e) {

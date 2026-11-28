@@ -3,15 +3,17 @@
     android:id="@+id/linearMenuLayout1"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:orientation="vertical">
+    android:orientation="vertical"
+    android:tag="no_tint">
 
-
+    <include layout="@layout/editorial_reader_header" />
 
     <LinearLayout
         android:id="@+id/underLayout"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:orientation="horizontal">
+        android:orientation="horizontal"
+        android:visibility="gone">
 
         <TextView
             android:id="@+id/lirbiLogo"

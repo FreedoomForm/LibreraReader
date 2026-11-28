@@ -551,10 +551,56 @@ public class PageImaveView extends View {
 
     public void drawDualTtsHighlight(Canvas c, RectF activeWord, List<RectF> sentenceLines) {
         final boolean day = AppState.get().isDayNotInvert;
+        final boolean underlineOnly = AppState.get().ttsUnderlineOnly;
+
+        // Detect warm sepia/rose paper vs clean white/cool paper (09-08-34 vs 09-10-41)
+        int bg = AppState.get().colorDayBg;
+        int r = Color.red(bg), g = Color.green(bg), b = Color.blue(bg);
+        boolean warmPaper = day && (r - b >= 10 || (r >= 245 && g <= 248 && b <= 246 && !(r >= 250 && g >= 249 && b >= 248)));
+
+        int sentenceFillColor;
+        int wordFillColor;
+        int wordAccentColor;
+        if (!day) {
+            sentenceFillColor = Color.parseColor("#35B46973");
+            wordFillColor = Color.parseColor("#8AB46973");
+            wordAccentColor = Color.parseColor("#E0ECA8B2");
+        } else if (warmPaper) {
+            sentenceFillColor = Color.parseColor("#42E5B8BF");
+            wordFillColor = Color.parseColor("#88D48791");
+            wordAccentColor = Color.parseColor("#B46973");
+        } else {
+            // ElevenLabs sky-blue dual highlight (Screenshot 09-10-41)
+            sentenceFillColor = Color.parseColor("#7CDCF1FA");
+            wordFillColor = Color.parseColor("#AD74D4F7");
+            wordAccentColor = Color.parseColor("#3BA8D8");
+        }
+
+        if (underlineOnly) {
+            final Paint linePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+            linePaint.setStyle(Style.STROKE);
+            if (sentenceLines != null && !sentenceLines.isEmpty()) {
+                linePaint.setStrokeWidth(Dips.dpToPx(1.5f));
+                linePaint.setColor(sentenceFillColor);
+                for (RectF sr : sentenceLines) {
+                    if (sr == null) continue;
+                    RectF o = transform(sr, 0);
+                    c.drawLine(o.left, o.bottom + Dips.dpToPx(1), o.right, o.bottom + Dips.dpToPx(1), linePaint);
+                }
+            }
+            if (activeWord != null) {
+                RectF w = transform(activeWord, 0);
+                linePaint.setStrokeWidth(Dips.dpToPx(2.5f));
+                linePaint.setColor(wordAccentColor);
+                c.drawLine(w.left, w.bottom + Dips.dpToPx(1), w.right, w.bottom + Dips.dpToPx(1), linePaint);
+            }
+            return;
+        }
+
         if (sentenceLines != null && !sentenceLines.isEmpty()) {
             final Paint sentencePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
             sentencePaint.setStyle(Style.FILL);
-            sentencePaint.setColor(day ? Color.parseColor("#38E5B8BF") : Color.parseColor("#3896525C"));
+            sentencePaint.setColor(sentenceFillColor);
             final float sentenceRadius = Dips.dpToPx(4);
             final float padX = Dips.dpToPx(2);
             final float padY = Dips.dpToPx(1);
@@ -571,15 +617,9 @@ public class PageImaveView extends View {
 
             final Paint wordFill = new Paint(Paint.ANTI_ALIAS_FLAG);
             wordFill.setStyle(Style.FILL);
-            wordFill.setColor(day ? Color.parseColor("#88D48791") : Color.parseColor("#99B46973"));
+            wordFill.setColor(wordFillColor);
             final float wordRadius = Dips.dpToPx(5);
             c.drawRoundRect(w, wordRadius, wordRadius, wordFill);
-
-            final Paint wordStroke = new Paint(Paint.ANTI_ALIAS_FLAG);
-            wordStroke.setStyle(Style.STROKE);
-            wordStroke.setStrokeWidth(Dips.dpToPx(1));
-            wordStroke.setColor(day ? Color.parseColor("#AA96525C") : Color.parseColor("#CCECA8B2"));
-            c.drawRoundRect(w, wordRadius, wordRadius, wordStroke);
         }
     }
 

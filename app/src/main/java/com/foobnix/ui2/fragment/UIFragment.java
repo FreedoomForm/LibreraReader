@@ -172,11 +172,11 @@ public abstract class UIFragment<T> extends Fragment {
         // The head of a page is chrome, in the main screen and in a dialog alike: it is drawn
         // in the theme colour rather than left to show whatever is behind it, and it runs the
         // full width, with no margin to break it away from the bar above it.
-        boolean editorialLightHeader = (this instanceof SearchFragment2)
+        boolean editorialLightHeader = (this instanceof SearchFragment2 || this instanceof PrefFragment2)
                 && AppState.get().appTheme == AppState.THEME_LIGHT
                 && SlidingTabLayout.isFloating();
         if (editorialLightHeader) {
-            floatingHeader.setBackgroundColor(android.graphics.Color.parseColor("#F5FAF7F7"));
+            floatingHeader.setBackgroundColor(android.graphics.Color.parseColor("#FAF7F7"));
             headerPainted = true;
         } else if (floatingHeader.getBackground() == null) {
             floatingHeader.setBackgroundColor(TintUtil.color);
@@ -312,11 +312,11 @@ public abstract class UIFragment<T> extends Fragment {
         if (floatingHeader == null) {
             return;
         }
-        boolean editorialLightHeader = (this instanceof SearchFragment2)
+        boolean editorialLightHeader = (this instanceof SearchFragment2 || this instanceof PrefFragment2)
                 && AppState.get().appTheme == AppState.THEME_LIGHT
                 && SlidingTabLayout.isFloating();
         if (editorialLightHeader) {
-            floatingHeader.setBackgroundColor(android.graphics.Color.parseColor("#F5FAF7F7"));
+            floatingHeader.setBackgroundColor(android.graphics.Color.parseColor("#FAF7F7"));
         } else {
             if (headerPainted) {
                 floatingHeader.setBackgroundColor(TintUtil.color);
@@ -605,7 +605,11 @@ public abstract class UIFragment<T> extends Fragment {
             return;
         }
         if (onGridlList != null) {
-            PopupHelper.updateGridOrListIcon(onGridlList, mode);
+            if (this instanceof SearchFragment2 && AppState.get().appTheme == AppState.THEME_LIGHT) {
+                onGridlList.setImageResource(R.drawable.ic_editorial_grid_2x2);
+            } else {
+                PopupHelper.updateGridOrListIcon(onGridlList, mode);
+            }
         }
 
         if (mode == AppState.MODE_LIST) {
@@ -615,7 +619,13 @@ public abstract class UIFragment<T> extends Fragment {
             recyclerView.setAdapter(searchAdapter);
 
         } else if (mode == AppState.MODE_COVERS || mode == AppState.MODE_GRID) {
-            final int num = Math.max(1, Dips.screenWidthDP() / AppState.get().coverBigSize);
+            final int num;
+            if (this instanceof SearchFragment2 && AppState.get().editorialGridCols >= 2 && AppState.get().editorialGridCols <= 4) {
+                num = AppState.get().editorialGridCols;
+                AppState.get().coverBigSize = Math.max(85, (Dips.screenWidthDP() - (num == 2 ? 36 : 44)) / num);
+            } else {
+                num = Math.max(1, Dips.screenWidthDP() / AppState.get().coverBigSize);
+            }
 
             GridLayoutManager mGridManager = new GridLayoutManager(getActivity(), num);
 

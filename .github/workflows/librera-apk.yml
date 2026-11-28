@@ -204,7 +204,21 @@ jobs:
             logcat-tts.txt
             ui-reader.xml
             ui.xml
+            emulator-screenshots.tar.gz
           if-no-files-found: ignore
+
+      - name: Publish emulator UI proof screenshots (librera-ui-proof)
+        if: always() && hashFiles('emulator-screenshots.tar.gz') != ''
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: librera-ui-proof
+          name: "Librera UI Proof Screenshots"
+          files: emulator-screenshots.tar.gz
+          prerelease: true
+          allow_updates: true
+          replaces_artifacts: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
   emulator-test-arm64:
     runs-on: ubuntu-24.04-arm

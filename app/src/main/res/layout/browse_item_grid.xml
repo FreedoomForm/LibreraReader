@@ -77,7 +77,27 @@
                     android:contentDescription="@string/book_menu"
                     android:padding="3dip"
                     android:src="@drawable/glyphicons_498_more_vertical"
-                    android:tint="@color/white" />
+                    android:tint="@color/white"
+                    android:visibility="gone" />
+
+                <!-- Multi-select rose ring + top-right rose checkmark circle (Screenshot 09-12-23) -->
+                <View
+                    android:id="@+id/editorialSelectBorder"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:visibility="gone" />
+
+                <ImageView
+                    android:id="@+id/editorialSelectCheck"
+                    android:layout_width="24dip"
+                    android:layout_height="24dip"
+                    android:layout_gravity="top|end"
+                    android:layout_marginTop="6dip"
+                    android:layout_marginRight="6dip"
+                    android:padding="4dip"
+                    android:src="@drawable/glyphicons_739_check"
+                    android:tint="@color/white"
+                    android:visibility="gone" />
             </FrameLayout>
         </androidx.cardview.widget.CardView>
 

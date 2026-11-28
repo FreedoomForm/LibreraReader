@@ -343,14 +343,14 @@
                 android:textSize="14sp" />
         </LinearLayout>
 
-        <!-- Dusty-Rose Squircle "+" Import Book FAB (App A Reference) -->
+        <!-- Dusty-Rose Squircle "+" Import Book FAB (Screenshot 09-09-52) -->
         <ImageView
             android:id="@+id/fabImportBook"
             android:layout_width="56dip"
             android:layout_height="56dip"
             android:layout_gravity="bottom|end"
             android:layout_marginRight="18dip"
-            android:layout_marginBottom="92dip"
+            android:layout_marginBottom="82dip"
             android:background="@drawable/bg_editorial_fab_rose"
             android:clickable="true"
             android:contentDescription="@string/open_file"

@@ -94,6 +94,52 @@ public class FileMetaAdapter extends AppRecycleAdapter<FileMeta, RecyclerView.Vi
     private Runnable clearAllStarredFolders;
     private Runnable clearAllStarredBooks;
     private ResultResponse<ImageView> onGridOrList;
+    private boolean multiSelectMode = false;
+    private final java.util.Set<String> selectedPaths = new java.util.LinkedHashSet<String>();
+    private Runnable onSelectionChanged;
+
+    public void setMultiSelectMode(boolean enabled, Runnable onChanged) {
+        this.multiSelectMode = enabled;
+        this.onSelectionChanged = onChanged;
+        if (!enabled) {
+            selectedPaths.clear();
+        }
+        notifyDataSetChanged();
+    }
+
+    public boolean isMultiSelectMode() {
+        return multiSelectMode;
+    }
+
+    public java.util.Set<String> getSelectedPaths() {
+        return selectedPaths;
+    }
+
+    public void toggleSelectedPath(String path) {
+        if (TxtUtils.isEmpty(path)) return;
+        if (selectedPaths.contains(path)) {
+            selectedPaths.remove(path);
+        } else {
+            selectedPaths.add(path);
+        }
+        if (onSelectionChanged != null) {
+            onSelectionChanged.run();
+        }
+        notifyDataSetChanged();
+    }
+
+    public void selectAllBooks() {
+        for (int i = 0; i < getItemCount(); i++) {
+            FileMeta m = getItem(i);
+            if (m != null && (m.getCusType() == null || m.getCusType() == DISPLAY_TYPE_FILE) && TxtUtils.isNotEmpty(m.getPath())) {
+                selectedPaths.add(m.getPath());
+            }
+        }
+        if (onSelectionChanged != null) {
+            onSelectionChanged.run();
+        }
+        notifyDataSetChanged();
+    }
 
 
     @Override
@@ -1140,6 +1186,8 @@ public class FileMetaAdapter extends AppRecycleAdapter<FileMeta, RecyclerView.Vi
 
             menu = (ImageView) view.findViewById(R.id.itemMenu);
             remove = view.findViewById(R.id.delete);
+            editorialSelectBorder = view.findViewById(R.id.editorialSelectBorder);
+            editorialSelectCheck = (ImageView) view.findViewById(R.id.editorialSelectCheck);
 
             parent = view;
             if (parent instanceof CardView) {
