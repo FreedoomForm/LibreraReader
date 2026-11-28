@@ -1647,14 +1647,18 @@ public final class VoiceSelectorDialog {
         nameTv.setTypeface(Typeface.DEFAULT_BOLD);
         nameTv.setTextSize(15f);
         nameTv.setTextColor(INK_PRIMARY);
-        nameRow.addView(nameTv, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        nameTv.setSingleLine(true);
+        nameTv.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        LinearLayout.LayoutParams nameLp = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        nameRow.addView(nameTv, nameLp);
 
         TextView tagPill = new TextView(c);
         tagPill.setText(persona.getCategoryTag(ru));
         tagPill.setTextSize(10.5f);
         tagPill.setTypeface(Typeface.DEFAULT_BOLD);
         tagPill.setTextColor(ROSE_DARK);
+        tagPill.setSingleLine(true);
         tagPill.setPadding(Dips.dpToPx(7), Dips.dpToPx(2), Dips.dpToPx(7), Dips.dpToPx(2));
         GradientDrawable tagBg = new GradientDrawable();
         tagBg.setColor(SURFACE_WARM_PILL);
@@ -1672,6 +1676,7 @@ public final class VoiceSelectorDialog {
         subTv.setTextSize(12.5f);
         subTv.setTextColor(INK_SECONDARY);
         subTv.setMaxLines(2);
+        subTv.setEllipsize(android.text.TextUtils.TruncateAt.END);
         subTv.setPadding(0, Dips.dpToPx(2), 0, 0);
         textCol.addView(subTv);
 

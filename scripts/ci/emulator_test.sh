@@ -363,11 +363,13 @@ tap_text "Design your own narrator"
 sleep 1
 
 # Scroll down Deck 1 to capture Voice Collections cards (15) AND tap a Collection card to verify Deck 3 drill-down!
-adb shell input swipe 540 1650 540 700 400
+adb shell input swipe 540 1650 540 500 350
+sleep 1
+adb shell input swipe 540 1650 540 600 350
 sleep 2
 snap "15_voice_selector_collections"
 
-tap_text "Great Minds"
+tap_text "Great Minds &amp; Thinkers"
 sleep 2
 snap "15b_voice_collection_great_minds"
 tap_desc "Back from collection"

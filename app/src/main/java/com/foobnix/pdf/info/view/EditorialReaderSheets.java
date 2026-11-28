@@ -537,30 +537,39 @@ public final class EditorialReaderSheets {
                 });
 
         // Engine row
+        final boolean ru = com.foobnix.tts.GemmaVoicePersona.isRussianLocale(activity);
         final TextView engineSub = new TextView(activity);
+        final TextView langSub = new TextView(activity);
         final TextView voiceSub = new TextView(activity);
         final Runnable refreshVoiceLabels = new Runnable() {
             @Override public void run() {
                 engineSub.setText(AppState.get().ttsUseEdgeAi
-                        ? "Edge Neural AI Speech (Online)"
-                        : "Speech Recognition and Synthesis from Google");
+                        ? (ru ? "Gemma AI + Edge Neural (Онлайн)" : "Gemma AI + Edge Neural Speech (Online)")
+                        : (ru ? "Локальный синтезатор устройства" : "Local Device Speech Synthesizer"));
+                langSub.setText(AppState.get().ttsUseEdgeAi
+                        ? (ru ? "Авто (определяется Gemma по языку книги)" : "Auto (matched by Gemma to book language)")
+                        : Locale.getDefault().getDisplayLanguage());
                 voiceSub.setText(VoiceSelectorDialog.getActivePersonaLabel(activity));
             }
         };
         refreshVoiceLabels.run();
 
-        addSelectorRow(activity, col, "Engine", engineSub, new View.OnClickListener() {
+        addSelectorRow(activity, col, ru ? "Голосовой движок" : "Engine", engineSub, new View.OnClickListener() {
             @Override public void onClick(View v) {
                 String[] items = new String[]{
-                        "Edge Neural AI Speech (Online)",
-                        "Speech Recognition and Synthesis from Google (Local)"
+                        ru ? "Gemma AI + Edge Neural (Онлайн)" : "Gemma AI + Edge Neural Speech (Online)",
+                        ru ? "Локальный синтезатор устройства (Офлайн)" : "Local Device Speech Synthesizer (Offline)"
                 };
                 new AlertDialog.Builder(activity)
-                        .setTitle("TTS Engine")
+                        .setTitle(ru ? "Голосовой движок" : "TTS Engine")
                         .setSingleChoiceItems(items, AppState.get().ttsUseEdgeAi ? 0 : 1,
                                 new DialogInterface.OnClickListener() {
                                     @Override public void onClick(DialogInterface d, int which) {
                                         AppState.get().ttsUseEdgeAi = (which == 0);
+                                        if (which == 0) {
+                                            AppState.get().ttsUseGemma = true;
+                                            AppState.get().ttsEdgeVoice = "";
+                                        }
                                         AppState.get().save(activity);
                                         refreshVoiceLabels.run();
                                         d.dismiss();
@@ -570,18 +579,15 @@ public final class EditorialReaderSheets {
             }
         });
 
-        // Language row
-        final TextView langSub = new TextView(activity);
-        String vCode = AppState.get().ttsEdgeVoice;
-        langSub.setText(TxtUtils.isEmpty(vCode) ? "English (United States)" : vCode.split("-")[0].toUpperCase(Locale.ROOT));
-        addSelectorRow(activity, col, "Language", langSub, new View.OnClickListener() {
+        // Language row -> auto-detected by Gemma per book
+        addSelectorRow(activity, col, ru ? "Язык книги" : "Book Language", langSub, new View.OnClickListener() {
             @Override public void onClick(View v) {
                 VoiceSelectorDialog.show(activity, dc, refreshVoiceLabels);
             }
         });
 
-        // Voice & AI Persona row -> opens full ElevenLabs VoiceSelectorDialog
-        addSelectorRow(activity, col, "Voice", voiceSub, new View.OnClickListener() {
+        // Voice & AI Persona row -> opens Gemma Persona Voice Studio
+        addSelectorRow(activity, col, ru ? "Голос и образ Gemma" : "Voice & Persona", voiceSub, new View.OnClickListener() {
             @Override public void onClick(View v) {
                 VoiceSelectorDialog.show(activity, dc, refreshVoiceLabels);
             }
