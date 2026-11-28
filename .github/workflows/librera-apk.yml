@@ -100,16 +100,25 @@ jobs:
 
       - name: Publish build diagnostic log on failure (librera-ui-proof)
         if: failure()
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: librera-ui-proof
-          name: "Librera UI Proof Screenshots"
-          files: gradle-build.log
-          prerelease: true
-          allow_updates: true
-          replaces_artifacts: false
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          BODY_TXT=$(grep -E "error:|Execution failed|AAPT|Caused by:|What went wrong" -A 4 -B 1 gradle-build.log | tail -c 80000 || tail -c 80000 gradle-build.log)
+          python3 - "$BODY_TXT" <<'PY'
+          import json, os, sys, urllib.request
+          body = "```\n" + sys.argv[1][-90000:] + "\n```"
+          repo = "FreedoomForm/LibreraReader"
+          tag = "librera-ui-proof"
+          H = {"Authorization": "token " + os.environ["GITHUB_TOKEN"], "Content-Type": "application/json", "User-Agent": "ci"}
+          try:
+              rel = json.load(urllib.request.urlopen(urllib.request.Request(f"https://api.github.com/repos/{repo}/releases/tags/{tag}", headers=H)))
+              url = f"https://api.github.com/repos/{repo}/releases/{rel['id']}"
+              req = urllib.request.Request(url, data=json.dumps({"body": body}).encode(), headers=H, method="PATCH")
+          except Exception:
+              url = f"https://api.github.com/repos/{repo}/releases"
+              req = urllib.request.Request(url, data=json.dumps({"tag_name": tag, "name": "Librera UI Proof", "prerelease": True, "body": body}).encode(), headers=H, method="POST")
+          urllib.request.urlopen(req)
+          PY
 
       - name: Collect APKs
         run: |
@@ -221,18 +230,34 @@ jobs:
             emulator-screenshots.tar.gz
           if-no-files-found: ignore
 
-      - name: Publish emulator UI proof screenshots (librera-ui-proof)
+      - name: Publish emulator UI proof screenshots (librera-ui-proof + api.github.com branch)
         if: always() && hashFiles('emulator-screenshots.tar.gz') != ''
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: librera-ui-proof
-          name: "Librera UI Proof Screenshots"
-          files: emulator-screenshots.tar.gz
-          prerelease: true
-          allow_updates: true
-          replaces_artifacts: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          python3 - <<'PY'
+          import base64, glob, json, os, urllib.request
+          repo = "FreedoomForm/LibreraReader"
+          branch = "ci-ui-proof-artifacts"
+          H = {"Authorization": "token " + os.environ["GITHUB_TOKEN"], "Content-Type": "application/json", "User-Agent": "ci"}
+          def api(method, path, payload=None):
+              data = json.dumps(payload).encode() if payload is not None else None
+              return json.load(urllib.request.urlopen(urllib.request.Request(f"https://api.github.com/repos/{repo}{path}", data=data, headers=H, method=method)))
+          # Create blobs for every PNG and emulator-screenshots.tar.gz
+          tree = []
+          for p in sorted(glob.glob("ui-proof/*")) + ["emulator-screenshots.tar.gz"]:
+              if not os.path.isfile(p): continue
+              b64 = base64.b64encode(open(p, "rb").read()).decode()
+              blob = api("POST", "/git/blobs", {"content": b64, "encoding": "base64"})
+              tree.append({"path": p, "mode": "100644", "type": "blob", "sha": blob["sha"]})
+          tr = api("POST", "/git/trees", {"tree": tree})
+          cm = api("POST", "/git/commits", {"message": "ci: emulator UI proof screenshots", "tree": tr["sha"], "parents": []})
+          try:
+              api("PATCH", f"/git/refs/heads/{branch}", {"sha": cm["sha"], "force": True})
+          except Exception:
+              api("POST", "/git/refs", {"ref": f"refs/heads/{branch}", "sha": cm["sha"]})
+          print("Published", len(tree), "files to branch", branch, cm["sha"])
+          PY
 
   emulator-test-arm64:
     runs-on: ubuntu-24.04-arm
