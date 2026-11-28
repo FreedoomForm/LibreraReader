@@ -197,8 +197,8 @@ snap "01_library_grid"
 tap_id "sortBy"
 sleep 2
 snap "02_library_sort_popup"
-# Dismiss popup by tapping search pill area harmlessly or outside popup
-adb shell input tap 120 120
+# Dismiss PopupWindow cleanly via BACK key
+adb shell input keyevent KEYCODE_BACK
 sleep 1
 
 # 03: Filter by tag bottom sheet
@@ -209,7 +209,7 @@ snap "03_library_tag_sheet"
 adb shell input tap 540 300
 sleep 1
 
-# 04: Multi-select bar on Library (long-press first book cover)
+# 04: Multi-select bar + rose check badge on Library (long-press first book cover)
 long_press_id "browserItemIcon"
 sleep 2
 snap "04_library_multiselect"
@@ -225,7 +225,6 @@ sleep 2
 
 # ---------- 1b. Open a real multi-paragraph text book in Reader ----------
 cat > ttsbook.txt <<'EOF'
-Chapter I. Marseilles — The Arrival
 
 On the 24th of February, 1815, the look-out at Notre-Dame de la Garde signalled the three-masted ship, the Pharaon, from Smyrna, Trieste, and Naples.
 
@@ -296,17 +295,15 @@ adb shell am start-foreground-service -n "$PKG/com.foobnix.tts.TTSService" \
   --ei INT 0 \
   --es EXTRA_PATH /storage/emulated/0/Android/data/$PKG/files/Monte_Cristo_Chapter_1.txt \
   --ei EXTRA_W 1080 --ei EXTRA_H 2400 || true
-sleep 5
+sleep 18
 
 # 12: Active TTS Dual Highlight (Sky-blue paragraph block + bright cyan active word + 4-row Editorial Audio Dock)
 snap "12_tts_dual_highlight_and_dock"
 
-# Quick bookmark tap + Bookmarks modal (13)
+# 13: Bookmarks modal via quick bookmark icon + add bookmark so a populated bookmark card is rendered!
 tap_id "ttsQuickBookmark"
-sleep 1
-tap_id "editorialOverflowBtn"
 sleep 2
-tap_text "Bookmarks"
+tap_text "+ Bookmark current page"
 sleep 2
 snap "13_reader_bookmarks_modal"
 tap_desc "Close modal"
@@ -316,6 +313,13 @@ sleep 1
 tap_id "ttsPersonaPill"
 sleep 2
 snap "14_voice_selector_explore"
+
+# 14b: Expand "Design your own narrator" (Gemma Persona Studio)
+tap_text "Design your own narrator"
+sleep 2
+snap "14b_voice_selector_gemma_studio"
+tap_text "Design your own narrator"
+sleep 1
 
 # Scroll down Deck 1 to capture Voice Collections pastel cards (15)
 adb shell input swipe 540 1650 540 700 400

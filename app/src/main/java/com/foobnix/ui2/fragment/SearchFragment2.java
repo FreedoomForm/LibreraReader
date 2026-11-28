@@ -612,6 +612,7 @@ public class SearchFragment2 extends UIFragment<FileMeta> {
         sortOrder.setVisibility(View.GONE);
 
         bindAdapter(searchAdapter);
+        setupMultiSelectBehavior();
 
         searchAdapter.setOnAuthorClickListener(onAuthorClick);
         searchAdapter.setOnSeriesClickListener(onSeriesClick);

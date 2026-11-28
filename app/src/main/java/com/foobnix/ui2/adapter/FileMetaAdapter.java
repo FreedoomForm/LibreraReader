@@ -1031,6 +1031,10 @@ public class FileMetaAdapter extends AppRecycleAdapter<FileMeta, RecyclerView.Vi
 
             @Override
             public void onClick(View v) {
+                if (multiSelectMode && fileMeta != null && TxtUtils.isNotEmpty(fileMeta.getPath())) {
+                    toggleSelectedPath(fileMeta.getPath());
+                    return;
+                }
                 onItemClickListener.onResultRecive(fileMeta);
             }
         });
