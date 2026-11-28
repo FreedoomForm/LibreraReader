@@ -492,7 +492,7 @@ public class AppState {
     public String annotationTextColor = COLORS.get(2);
     public int editAlphaColor = 100;
 
-    public String displayPath = AppProfile.DOWNLOADS_DIR.getPath();
+    public String displayPath = AppProfile.DOWNLOADS_DIR != null ? AppProfile.DOWNLOADS_DIR.getPath() : "";
 
     public float editLineWidth = 3;
     // A single tap opens the book in the mode it is set to - paged, as AppSP starts out -
