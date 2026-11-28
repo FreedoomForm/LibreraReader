@@ -549,6 +549,40 @@ public class PageImaveView extends View {
         c.drawRect(o, paintWrods);
     }
 
+    public void drawDualTtsHighlight(Canvas c, RectF activeWord, List<RectF> sentenceLines) {
+        final boolean day = AppState.get().isDayNotInvert;
+        if (sentenceLines != null && !sentenceLines.isEmpty()) {
+            final Paint sentencePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+            sentencePaint.setStyle(Style.FILL);
+            sentencePaint.setColor(day ? Color.parseColor("#38E5B8BF") : Color.parseColor("#3896525C"));
+            final float sentenceRadius = Dips.dpToPx(4);
+            final float padX = Dips.dpToPx(2);
+            final float padY = Dips.dpToPx(1);
+            for (RectF sr : sentenceLines) {
+                if (sr == null) continue;
+                RectF o = transform(sr, 0);
+                o.inset(-padX, -padY);
+                c.drawRoundRect(o, sentenceRadius, sentenceRadius, sentencePaint);
+            }
+        }
+        if (activeWord != null) {
+            RectF w = transform(activeWord, 0);
+            w.inset(-Dips.dpToPx(3), -Dips.dpToPx(1));
+
+            final Paint wordFill = new Paint(Paint.ANTI_ALIAS_FLAG);
+            wordFill.setStyle(Style.FILL);
+            wordFill.setColor(day ? Color.parseColor("#88D48791") : Color.parseColor("#99B46973"));
+            final float wordRadius = Dips.dpToPx(5);
+            c.drawRoundRect(w, wordRadius, wordRadius, wordFill);
+
+            final Paint wordStroke = new Paint(Paint.ANTI_ALIAS_FLAG);
+            wordStroke.setStyle(Style.STROKE);
+            wordStroke.setStrokeWidth(Dips.dpToPx(1));
+            wordStroke.setColor(day ? Color.parseColor("#AA96525C") : Color.parseColor("#CCECA8B2"));
+            c.drawRoundRect(w, wordRadius, wordRadius, wordStroke);
+        }
+    }
+
     public void drawLink(Canvas c, PageLink pl) {
         RectF o = transform(pl.sourceRect, pl.number);
         c.drawLine(o.left, o.bottom, o.right, o.bottom, paintWrods);
