@@ -590,8 +590,11 @@ public final class EdgeTtsClient {
             detectedLang = detectLanguageFromText(sampleText);
         }
         if (gemmaRecommendedVoice != null && gemmaRecommendedVoice.contains("Neural")) {
-            if (detectedLang.isEmpty() || gemmaRecommendedVoice.toLowerCase(Locale.US).startsWith(detectedLang + "-")) {
-                return gemmaRecommendedVoice.trim();
+            String rec = gemmaRecommendedVoice.trim();
+            if (detectedLang.isEmpty()
+                    || rec.toLowerCase(Locale.US).startsWith(detectedLang + "-")
+                    || rec.contains("MultilingualNeural")) {
+                return rec;
             }
         }
         switch (detectedLang) {

@@ -370,6 +370,82 @@ public abstract class AbstractViewController extends AbstractComponentController
         redrawView();
     }
 
+    /**
+     * If {@code ev} hits a readable word on a visible page in Vertical/Scroll mode,
+     * places the TTS reading marker on that word so pressing Play begins directly there.
+     */
+    public final boolean tryPlaceTtsMarkerAtTap(final MotionEvent ev) {
+        if (ev == null || com.foobnix.model.AppSP.get().isCut) {
+            return false;
+        }
+        final float zoom = base.getZoomModel().getZoom();
+        final float pad = com.foobnix.android.utils.Dips.dpToPx(4);
+        final RectF tapRect = new RectF(
+                ev.getX() - pad, ev.getY() - pad,
+                ev.getX() + pad, ev.getY() + pad);
+        tapRect.offset(getScrollX(), getScrollY());
+
+        for (final Page page : model.getPages(firstVisiblePage, lastVisiblePage + 1)) {
+            if (page == null) continue;
+            final RectF bounds = page.getBounds(zoom);
+            if (!RectF.intersects(bounds, tapRect) || !LengthUtils.isNotEmpty(page.texts)) {
+                continue;
+            }
+            List<TextWord> flat = new ArrayList<TextWord>();
+            int hitIdx = -1;
+            float bestDist = Float.MAX_VALUE;
+            float tapCx = tapRect.centerX();
+            float tapCy = tapRect.centerY();
+
+            for (final TextWord[] line : page.texts) {
+                if (line == null) continue;
+                for (final TextWord tw : line) {
+                    if (tw == null || TxtUtils.isEmpty(tw.getWord())) {
+                        continue;
+                    }
+                    if (!BookCSS.get().isTextFormat() && (tw.left < 0 || tw.top < 0)) {
+                        continue;
+                    }
+                    int idx = flat.size();
+                    flat.add(tw);
+                    RectF wordRect = page.getPageRegion(bounds, tw);
+                    if (wordRect != null && RectF.intersects(wordRect, tapRect)) {
+                        float dx = wordRect.centerX() - tapCx;
+                        float dy = wordRect.centerY() - tapCy;
+                        float d2 = dx * dx + dy * dy;
+                        if (d2 < bestDist) {
+                            bestDist = d2;
+                            hitIdx = idx;
+                        }
+                    }
+                }
+            }
+            if (hitIdx >= 0 && hitIdx < flat.size()) {
+                int docPage = page.index != null ? page.index.docIndex : firstVisiblePage;
+                TextWord hitWord = flat.get(hitIdx);
+                List<RectF> sentenceRects = com.foobnix.tts.TTSEngine.computeSentenceLineRects(flat, hitIdx);
+                com.foobnix.tts.TTSService.placeUserReadingMarker(
+                        com.foobnix.model.AppSP.get().lastBookPath,
+                        docPage,
+                        hitIdx,
+                        new RectF(hitWord),
+                        sentenceRects);
+                if (com.foobnix.tts.TTSEngine.get().isPlaying()) {
+                    com.foobnix.tts.TTSService.playBookPage(
+                            docPage,
+                            com.foobnix.model.AppSP.get().lastBookPath,
+                            "",
+                            com.foobnix.model.AppSP.get().lastBookWidth,
+                            com.foobnix.model.AppSP.get().lastBookHeight,
+                            BookCSS.get().fontSizeSp,
+                            com.foobnix.model.AppSP.get().lastBookTitle);
+                }
+                return true;
+            }
+        }
+        return false;
+    }
+
     public final String processLongTap(boolean single, final MotionEvent e1, final MotionEvent e2, boolean draw) {
         if (e1 != null) {
             xLong = e1.getX();

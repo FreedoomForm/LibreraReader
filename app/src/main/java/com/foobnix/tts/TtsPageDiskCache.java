@@ -79,7 +79,7 @@ public final class TtsPageDiskCache {
             safeText = safeText.substring(0, 9000);
         }
         String safePrompt = customPrompt == null ? "" : customPrompt.trim();
-        String raw = "v1|" + (bookPath == null ? "" : bookPath)
+        String raw = "v2|" + (bookPath == null ? "" : bookPath)
                 + "|p=" + pageNumber
                 + "|t=" + safeText.hashCode() + ":" + safeText.length()
                 + "|pr=" + safePrompt;
@@ -115,6 +115,7 @@ public final class TtsPageDiskCache {
             JSONObject obj = new JSONObject(jsonStr);
             String lang = obj.optString("languageCode", "");
             String voice = obj.optString("recommendedVoice", "");
+            VoiceFilterEngine.Params voiceFilter = VoiceFilterEngine.Params.fromJson(obj.optJSONObject("voiceFilter"));
             JSONArray segArr = obj.optJSONArray("segments");
             if (segArr == null || segArr.length() == 0) {
                 return null;
@@ -146,7 +147,7 @@ public final class TtsPageDiskCache {
             try {
                 f.setLastModified(System.currentTimeMillis());
             } catch (Throwable ignored) {}
-            return new GemmaPageReader.PageResult(lang, voice, segments);
+            return new GemmaPageReader.PageResult(lang, voice, voiceFilter, segments);
         } catch (Throwable t) {
             LOG.e(t);
             return null;
@@ -165,6 +166,9 @@ public final class TtsPageDiskCache {
             JSONObject obj = new JSONObject();
             obj.put("languageCode", result.languageCode == null ? "" : result.languageCode);
             obj.put("recommendedVoice", result.recommendedVoice == null ? "" : result.recommendedVoice);
+            if (result.voiceFilter != null) {
+                obj.put("voiceFilter", result.voiceFilter.toJson());
+            }
             JSONArray segArr = new JSONArray();
             for (GemmaPageReader.Segment s : result.segments) {
                 if (s == null || s.text == null || s.text.trim().isEmpty()) continue;

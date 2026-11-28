@@ -773,7 +773,7 @@ import java.util.concurrent.Future;
             BookCSS.get()
                    .mp3BookPath(null);
             AppState.get().mp3seek = 0;
-            stopMediaSesstionAndReleaweWakeLock();
+            stopMediaSesstionAndReleaweWakeLock(true);
 
             resetEdgeResumeState();
             TTSEngine.get()
@@ -836,6 +836,7 @@ import java.util.concurrent.Future;
             }
 
             resetEdgeResumeState();
+            TTSEngine.get().clearReadingMarker();
             AppSP.get().lastBookParagraph = 0;
             playPage("", AppSP.get().lastBookPage + 1, null);
         }
@@ -849,6 +850,7 @@ import java.util.concurrent.Future;
             }
 
             resetEdgeResumeState();
+            TTSEngine.get().clearReadingMarker();
             AppSP.get().lastBookParagraph = 0;
             //stopMediaSesstionAndReleaweWakeLock();
             playPage("", AppSP.get().lastBookPage - 1, null);
@@ -871,7 +873,13 @@ import java.util.concurrent.Future;
             }
 
             if (pageNumber != -1) {
-                resetEdgeResumeState();
+                boolean hasPageMarker = TxtUtils.isEmpty(anchor)
+                        && TTSEngine.get().hasReadingMarkerForPage(AppSP.get().lastBookPath, pageNumber);
+                if (!hasPageMarker) {
+                    resetEdgeResumeState();
+                    TTSEngine.get().clearReadingMarker();
+                    AppSP.get().lastBookParagraph = 0;
+                }
                 playPage("", pageNumber, anchor);
             }
         }
@@ -883,11 +891,27 @@ import java.util.concurrent.Future;
     }
 
     private void stopMediaSesstionAndReleaweWakeLock() {
+        stopMediaSesstionAndReleaweWakeLock(false);
+    }
+
+    private void stopMediaSesstionAndReleaweWakeLock(boolean clearMarker) {
         TTSEngine.get()
                  .stop(mMediaSessionCompat);
-        try {
-            EventBus.getDefault().post(new MessageTTSWord(AppSP.get().lastBookPage, -1));
-        } catch (Throwable ignored) {}
+        if (clearMarker) {
+            TTSEngine.get().clearReadingMarker();
+            try {
+                EventBus.getDefault().post(new MessageTTSWord(AppSP.get().lastBookPage, -1));
+            } catch (Throwable ignored) {}
+        } else if (TTSEngine.get().hasReadingMarkerForPage(AppSP.get().lastBookPath, AppSP.get().lastBookPage)) {
+            // Re-post the active reading marker on pause so the visual word highlight remains pinned
+            try {
+                EventBus.getDefault().post(new MessageTTSWord(
+                        AppSP.get().lastBookPage,
+                        TTSEngine.get().getReadingMarkerWordIndex(),
+                        TTSEngine.get().getReadingMarkerWordRect(),
+                        TTSEngine.get().getReadingMarkerSentenceRects()));
+            } catch (Throwable ignored) {}
+        }
         releaseWakeLock();
         updatePlaybackState();
         EventBus.getDefault()
@@ -1071,6 +1095,12 @@ import java.util.concurrent.Future;
         }
         final RectF wordRect = TTSEngine.get().getTTSWordRect(idx);
         final List<RectF> sentenceRects = TTSEngine.get().getTTSSentenceLineRects(idx);
+        TTSEngine.get().setReadingMarker(
+                AppSP.get().lastBookPath,
+                AppSP.get().lastBookPage,
+                idx,
+                wordRect,
+                sentenceRects);
         EventBus.getDefault()
                 .post(new MessageTTSWord(AppSP.get().lastBookPage, idx, wordRect, sentenceRects));
         android.util.Log.i(TTS_DIAG,
@@ -1092,11 +1122,34 @@ import java.util.concurrent.Future;
     private volatile String edgeResumeBookPath = null;
     private volatile int edgeResumePage = -1;
     private volatile int edgeResumeSegIdx = 0;
+    private volatile int edgeResumeBoundaryIdx = 0;
 
     private void resetEdgeResumeState() {
         edgeResumeBookPath = null;
         edgeResumePage = -1;
         edgeResumeSegIdx = 0;
+        edgeResumeBoundaryIdx = 0;
+    }
+
+    /**
+     * Called when the user explicitly taps on page text to place a new reading marker.
+     * Clears any previous mid-segment Edge resume pointer and records the exact word marker.
+     */
+    public static void placeUserReadingMarker(
+            String bookPath,
+            int page,
+            int wordIndex,
+            RectF wordRect,
+            List<RectF> sentenceRects) {
+        final TTSService svc = serviceRef;
+        if (svc != null) {
+            svc.resetEdgeResumeState();
+        }
+        AppSP.get().lastBookParagraph = 0;
+        TTSEngine.get().setReadingMarker(bookPath, page, wordIndex, wordRect, sentenceRects);
+        EventBus.getDefault().post(new MessageTTSWord(page, wordIndex, wordRect, sentenceRects));
+        android.util.Log.i(TTS_DIAG,
+                "tts marker placed by tap: page=" + page + " idx=" + wordIndex);
     }
 
     private byte[] capturePageJpeg(CodecPage page) {
@@ -1249,6 +1302,7 @@ import java.util.concurrent.Future;
             // capture the page's word boxes BEFORE the page is recycled: the
             // word highlight maps the system voice's onRangeStart char offsets
             // against them (continuous reading)
+            List<TextWord> capturedFlat = null;
             try {
                 TextWord[][] words2d = page.getText();
                 List<TextWord> flat = new ArrayList<TextWord>();
@@ -1270,11 +1324,12 @@ import java.util.concurrent.Future;
                 if (AppState.get().ttsCleanText) {
                     TtsTextCleaner.dropUnspokenWords(flat, pageHTML);
                 }
+                capturedFlat = flat;
                 // the offset must count exactly what the word aligner will
                 // consume (punctuation-only tokens and TTS_PAUSE markers are
                 // skipped by the matcher) - a plain whitespace count drifts
                 final int offset = TTSEngine.countAlignerTokens(preText);
-                TTSEngine.get().setTTSSourceWords(flat, offset);
+                TTSEngine.get().setTTSSourceWords(flat, offset, 0);
                 // always-on marker: the CI emulator test asserts this line,
                 // and it lets a user logcat show where the highlight breaks
                 android.util.Log.i(TTS_DIAG,
@@ -1283,13 +1338,63 @@ import java.util.concurrent.Future;
                 LOG.e(t);
                 android.util.Log.i(TTS_DIAG,
                         "tts words FAILED: " + t);
-                TTSEngine.get().setTTSSourceWords(null, 0);
+                TTSEngine.get().setTTSSourceWords(null, 0, 0);
+            }
+
+            // Determine if we are resuming from an active word marker (paused word or user-tapped word)
+            int resumeWordIdx = 0;
+            if (TxtUtils.isEmpty(anchor)
+                    && TTSEngine.get().hasReadingMarkerForPage(AppSP.get().lastBookPath, pageNumber)) {
+                int rawMarkerIdx = TTSEngine.get().getReadingMarkerWordIndex();
+                RectF markerRect = TTSEngine.get().getReadingMarkerWordRect();
+                if (capturedFlat != null && !capturedFlat.isEmpty()) {
+                    if (markerRect != null) {
+                        // Resolve against cleaned flat list by exact rectangle center so TtsTextCleaner
+                        // junk-word removal never shifts the tapped word index!
+                        float cx = markerRect.centerX();
+                        float cy = markerRect.centerY();
+                        int bestIdx = -1;
+                        float bestDist = Float.MAX_VALUE;
+                        for (int wi = 0; wi < capturedFlat.size(); wi++) {
+                            TextWord tw = capturedFlat.get(wi);
+                            if (tw != null) {
+                                if (tw.contains(cx, cy)) {
+                                    bestIdx = wi;
+                                    break;
+                                }
+                                float dx = tw.centerX() - cx;
+                                float dy = tw.centerY() - cy;
+                                float d2 = dx * dx + dy * dy;
+                                if (d2 < bestDist) {
+                                    bestDist = d2;
+                                    bestIdx = wi;
+                                }
+                            }
+                        }
+                        if (bestIdx >= 0) {
+                            resumeWordIdx = bestIdx;
+                        } else {
+                            resumeWordIdx = Math.max(0, Math.min(rawMarkerIdx, capturedFlat.size() - 1));
+                        }
+                    } else {
+                        resumeWordIdx = Math.max(0, Math.min(rawMarkerIdx, capturedFlat.size() - 1));
+                    }
+                }
             }
 
             if (TxtUtils.isNotEmpty(anchor)) {
                 int indexOf = pageHTML.indexOf(anchor);
                 if (indexOf > 0) {
+                    String beforeAnchor = pageHTML.substring(0, indexOf);
+                    int anchorWordOffset = TTSEngine.countAlignerTokens(beforeAnchor);
                     pageHTML = pageHTML.substring(indexOf);
+                    if (capturedFlat != null) {
+                        TTSEngine.get().setTTSSourceWords(
+                                capturedFlat,
+                                TTSEngine.countAlignerTokens(preText),
+                                anchorWordOffset);
+                        resumeWordIdx = anchorWordOffset;
+                    }
                     LOG.d("find anchor new text", pageHTML);
                 }
                 int rawIdx = rawPageText != null ? rawPageText.indexOf(anchor) : -1;
@@ -1314,6 +1419,7 @@ import java.util.concurrent.Future;
                 LOG.d("empty page play next one", emptyPageCount);
                 emptyPageCount++;
                 if (emptyPageCount < 3) {
+                    TTSEngine.get().clearReadingMarker();
                     playPage("", AppSP.get().lastBookPage + 1, null);
                 } else {
                     stopMediaSesstionAndReleaweWakeLock();
@@ -1322,13 +1428,33 @@ import java.util.concurrent.Future;
             }
             emptyPageCount = 0;
 
-            if (wantEdgeAi && playPageWithEdgeAi(dc.getPageCount(), pageNumber, preText, rawPageText, pageHTML, pageJpegBytes)) {
+            if (wantEdgeAi && playPageWithEdgeAi(dc.getPageCount(), pageNumber, preText, rawPageText, pageHTML, pageJpegBytes, resumeWordIdx)) {
                 return;
             }
             if (TxtUtils.isEmpty(pageHTML)) {
                 LOG.d("empty page after EdgeAi fallback, play next one");
+                TTSEngine.get().clearReadingMarker();
                 playPage("", AppSP.get().lastBookPage + 1, null);
                 return;
+            }
+
+            // System TTS path: if resuming from a word marker on this page, slice pageHTML from that exact word!
+            if (resumeWordIdx >= 0 && capturedFlat != null && !capturedFlat.isEmpty()) {
+                if (resumeWordIdx > 0) {
+                    int[] matchedIdx = new int[]{0};
+                    String sliced = TTSEngine.sliceTextFromWordIndex(pageHTML, capturedFlat, resumeWordIdx, matchedIdx);
+                    if (TxtUtils.isNotEmpty(sliced) && matchedIdx[0] > 0) {
+                        pageHTML = sliced;
+                        preText = "";
+                        AppSP.get().lastBookParagraph = 0;
+                        TTSEngine.get().setTTSSourceWords(capturedFlat, 0, matchedIdx[0]);
+                        android.util.Log.i(TTS_DIAG,
+                                "tts resume system from wordIdx=" + matchedIdx[0]);
+                    }
+                } else {
+                    android.util.Log.i(TTS_DIAG,
+                            "tts resume system from wordIdx=0");
+                }
             }
 
             String[] parts = TxtUtils.getParts(pageHTML);
@@ -1413,6 +1539,7 @@ import java.util.concurrent.Future;
                                  }
 
                                  onPageSpeechFinished();
+                                 TTSEngine.get().clearReadingMarker();
                                  AppSP.get().lastBookParagraph = 0;
                                  playPage(secondPart, AppSP.get().lastBookPage + 1, null);
                              }
@@ -1451,6 +1578,7 @@ import java.util.concurrent.Future;
                                  }
 
                                  onPageSpeechFinished();
+                                 TTSEngine.get().clearReadingMarker();
                                  AppSP.get().lastBookParagraph = 0;
                                  playPage(secondPart, AppSP.get().lastBookPage + 1, null);
                              }
@@ -1488,7 +1616,8 @@ import java.util.concurrent.Future;
             final String preText,
             final String rawPageText,
             final String cleanedPageText,
-            final byte[] pageJpegBytes) {
+            final byte[] pageJpegBytes,
+            final int resumeWordIdx) {
         final long sessionToken = TTSEngine.get().beginEdgeSession();
         final EdgeTtsClient.CancelCheck cancel = new EdgeTtsClient.CancelCheck() {
             @Override
@@ -1520,12 +1649,17 @@ import java.util.concurrent.Future;
 
         String detectedLang = "";
         String gemmaVoice = "";
+        VoiceFilterEngine.Params voiceFilter = VoiceFilterEngine.Params.NEUTRAL;
         List<GemmaPageReader.Segment> segments = null;
 
         final boolean useGemma = AppState.get().ttsUseGemma;
+        final String customPrompt = AppState.get().ttsGemmaPrompt;
+        if (useGemma && TxtUtils.isNotEmpty(customPrompt)) {
+            voiceFilter = VoiceFilterEngine.Params.inferFromPrompt(customPrompt);
+        }
         final String apiKey = useGemma ? GemmaPageReader.getEffectiveApiKey() : "";
         if (useGemma && (TxtUtils.isNotEmpty(apiKey)
-                || GemmaPageReader.isPageCachedOnDisk(bookPath, pageNumber, rawPageText, AppState.get().ttsGemmaPrompt))) {
+                || GemmaPageReader.isPageCachedOnDisk(bookPath, pageNumber, rawPageText, customPrompt))) {
             try {
                 GemmaPageReader.PageResult gemmaResult = GemmaPageReader.analyzePage(
                         apiKey,
@@ -1534,7 +1668,7 @@ import java.util.concurrent.Future;
                         pageJpegBytes,
                         rawPageText,
                         AppState.get().ttsEdgeVoice,
-                        AppState.get().ttsGemmaPrompt,
+                        customPrompt,
                         cancel);
                 if (cancel.isCancelled()) {
                     return true;
@@ -1542,6 +1676,9 @@ import java.util.concurrent.Future;
                 if (gemmaResult != null && !gemmaResult.segments.isEmpty()) {
                     detectedLang = gemmaResult.languageCode;
                     gemmaVoice = gemmaResult.recommendedVoice;
+                    if (gemmaResult.voiceFilter != null) {
+                        voiceFilter = gemmaResult.voiceFilter;
+                    }
                     segments = gemmaResult.segments;
                 }
             } catch (GemmaPageReader.CancelledException ce) {
@@ -1552,6 +1689,8 @@ import java.util.concurrent.Future;
                 LOG.e(t);
             }
         }
+        final VoiceFilterEngine.Params activeVoiceFilter = voiceFilter != null
+                ? voiceFilter : VoiceFilterEngine.Params.NEUTRAL;
 
         if (cancel.isCancelled()) {
             return true;
@@ -1574,15 +1713,88 @@ import java.util.concurrent.Future;
                 AppState.get().ttsEdgeVoice, detectedLang, gemmaVoice, sample);
 
         int tmpStartIdx = 0;
-        if (bookPath != null && bookPath.equals(edgeResumeBookPath) && pageNumber == edgeResumePage
-                && edgeResumeSegIdx > 0 && edgeResumeSegIdx < segments.size()) {
+        int tmpStartBoundaryIdx = 0;
+        int initialAlignPtr = 0;
+
+        boolean hasMidSegPause = bookPath != null
+                && bookPath.equals(edgeResumeBookPath)
+                && pageNumber == edgeResumePage
+                && (edgeResumeSegIdx > 0 || edgeResumeBoundaryIdx > 0 || resumeWordIdx >= 0)
+                && edgeResumeSegIdx < segments.size();
+
+        if (hasMidSegPause) {
             tmpStartIdx = edgeResumeSegIdx;
+            tmpStartBoundaryIdx = Math.max(0, edgeResumeBoundaryIdx);
+            initialAlignPtr = Math.max(0, resumeWordIdx);
+            android.util.Log.i(TTS_DIAG,
+                    "tts resume edge paused state: seg=" + tmpStartIdx
+                            + " boundary=" + tmpStartBoundaryIdx + " wordIdx=" + initialAlignPtr);
+        } else if (resumeWordIdx > 0) {
+            // User tapped a word marker on the page (or resumed without mid-segment state):
+            // walk segment tokens against the page's flat word boxes to locate exact segment + word offset!
+            int walkPtr = 0;
+            boolean located = false;
+            for (int sIdx = 0; sIdx < segments.size(); sIdx++) {
+                GemmaPageReader.Segment cand = segments.get(sIdx);
+                if (cand == null || cand.isVisual || TxtUtils.isEmpty(cand.text)) {
+                    continue;
+                }
+                String[] toks = cand.text.split("\\s+");
+                int wordOrd = 0;
+                for (String tok : toks) {
+                    if (TxtUtils.isEmpty(tok) || TTSEngine.normalizeWordToken(tok).isEmpty()) {
+                        continue;
+                    }
+                    int m = TTSEngine.get().matchWordFrom(tok, walkPtr, 20);
+                    if (m >= 0) {
+                        if (m >= resumeWordIdx) {
+                            tmpStartIdx = sIdx;
+                            tmpStartBoundaryIdx = wordOrd;
+                            initialAlignPtr = m;
+                            located = true;
+                            break;
+                        }
+                        walkPtr = m + 1;
+                    }
+                    wordOrd++;
+                }
+                if (located) {
+                    break;
+                }
+            }
+            if (!located && segments.size() > 1) {
+                // Fallback for heavily paraphrased persona segments: match by normalized segment bounding box Y
+                RectF markerRect = TTSEngine.get().getReadingMarkerWordRect();
+                if (markerRect != null) {
+                    float cy = markerRect.centerY();
+                    for (int sIdx = 0; sIdx < segments.size(); sIdx++) {
+                        RectF sb = segments.get(sIdx).box;
+                        if (sb != null && cy >= sb.top - 0.02f && cy <= sb.bottom + 0.02f) {
+                            tmpStartIdx = sIdx;
+                            tmpStartBoundaryIdx = 0;
+                            initialAlignPtr = resumeWordIdx;
+                            break;
+                        }
+                    }
+                }
+            } else if (!located) {
+                initialAlignPtr = resumeWordIdx;
+            }
+            edgeResumeBookPath = bookPath;
+            edgeResumePage = pageNumber;
+            edgeResumeSegIdx = tmpStartIdx;
+            edgeResumeBoundaryIdx = tmpStartBoundaryIdx;
+            android.util.Log.i(TTS_DIAG,
+                    "tts resume edge from marker: wordIdx=" + resumeWordIdx
+                            + " -> seg=" + tmpStartIdx + " boundary=" + tmpStartBoundaryIdx);
         } else {
             edgeResumeBookPath = bookPath;
             edgeResumePage = pageNumber;
             edgeResumeSegIdx = 0;
+            edgeResumeBoundaryIdx = 0;
         }
         final int startIdx = tmpStartIdx;
+        final int firstSegStartBoundaryIdx = tmpStartBoundaryIdx;
 
         StringBuilder spokenSummary = new StringBuilder();
         for (GemmaPageReader.Segment s : segments) {
@@ -1596,7 +1808,7 @@ import java.util.concurrent.Future;
             cacheDir.mkdirs();
         }
 
-        final int[] alignPtr = new int[]{0};
+        final int[] alignPtr = new int[]{initialAlignPtr};
         final ExecutorService lookaheadExec = Executors.newSingleThreadExecutor();
 
         try {
@@ -1636,6 +1848,8 @@ import java.util.concurrent.Future;
                 edgeResumeBookPath = bookPath;
                 edgeResumePage = pageNumber;
                 edgeResumeSegIdx = i;
+                final int segStartBoundary = (i == firstSynthIdx) ? firstSegStartBoundaryIdx : 0;
+                edgeResumeBoundaryIdx = segStartBoundary;
 
                 // Find the next non-empty segment index for lookahead synthesis
                 int nextNonEmpty = i + 1;
@@ -1707,6 +1921,8 @@ import java.util.concurrent.Future;
                             i,
                             seg,
                             currentAudio,
+                            segStartBoundary,
+                            activeVoiceFilter,
                             alignPtr,
                             cancel);
 
@@ -1744,6 +1960,7 @@ import java.util.concurrent.Future;
         }
 
         onPageSpeechFinished();
+        TTSEngine.get().clearReadingMarker();
         AppSP.get().lastBookParagraph = 0;
         TTSEngine.get().stopEdgePlayback();
         playPage("", pageNumber + 1, null);
@@ -1772,12 +1989,99 @@ import java.util.concurrent.Future;
             final int segIdx,
             final GemmaPageReader.Segment seg,
             final EdgeTtsClient.SynthesisResult syn,
+            final int startBoundaryIdx,
+            final VoiceFilterEngine.Params voiceFilter,
             final int[] alignPtr,
             final EdgeTtsClient.CancelCheck cancel) {
         if (syn == null || syn.audioFile == null || !syn.audioFile.isFile()) {
             return false;
         }
+        final List<EdgeTtsClient.WordBoundary> boundaries = syn.wordBoundaries;
+        final int clampedStartWb = (boundaries != null && !boundaries.isEmpty())
+                ? Math.max(0, Math.min(startBoundaryIdx, boundaries.size() - 1))
+                : 0;
+        final long startSeekMs = VoiceFilterEngine.findAudioSeekMsForBoundaryIndex(boundaries, clampedStartWb);
+        final float extraSpeed = AppState.get().ttsSpeed > 2.5f
+                ? Math.min(2.4f, AppState.get().ttsSpeed / 2.5f)
+                : 1.0f;
+        final VoiceFilterEngine.Params effectiveFilter = voiceFilter != null
+                ? voiceFilter : VoiceFilterEngine.Params.NEUTRAL;
+
+        final int[] wbIdxHolder = new int[]{clampedStartWb};
+        final boolean[] firedParagraphBox = new boolean[]{false};
+
+        final Runnable onPlaybackStarted = new Runnable() {
+            @Override
+            public void run() {
+                TTSEngine.get().setEdgePreparing(sessionToken, false);
+                EventBus.getDefault().post(new TtsStatus());
+                updatePlaybackState();
+                TTSNotification.showLast();
+                if (AppState.get().ttsWordHighlight && seg.isVisual && seg.box != null) {
+                    fireDirectBoxHighlight(pageNumber, 100000 + segIdx, seg.box);
+                }
+            }
+        };
+
+        final VoiceFilterEngine.PositionCallback onPosition = new VoiceFilterEngine.PositionCallback() {
+            @Override
+            public void onPositionMs(long posMs) {
+                if (seg.isVisual || boundaries == null) {
+                    return;
+                }
+                while (wbIdxHolder[0] < boundaries.size()
+                        && boundaries.get(wbIdxHolder[0]).offsetMs <= posMs) {
+                    int curWbIdx = wbIdxHolder[0]++;
+                    edgeResumeBoundaryIdx = curWbIdx;
+                    EdgeTtsClient.WordBoundary wb = boundaries.get(curWbIdx);
+                    int match = TTSEngine.get().matchWordFrom(wb.text, alignPtr[0], 20);
+                    if (match >= 0) {
+                        alignPtr[0] = match + 1;
+                        if (AppState.get().ttsWordHighlight) {
+                            fireWordHighlight(match);
+                        } else {
+                            TTSEngine.get().setReadingMarker(
+                                    AppSP.get().lastBookPath,
+                                    AppSP.get().lastBookPage,
+                                    match,
+                                    TTSEngine.get().getTTSWordRect(match),
+                                    TTSEngine.get().getTTSSentenceLineRects(match));
+                        }
+                    } else if (AppState.get().ttsWordHighlight && !firedParagraphBox[0] && seg.box != null) {
+                        fireDirectBoxHighlight(pageNumber, Math.max(0, alignPtr[0]), seg.box);
+                        firedParagraphBox[0] = true;
+                    }
+                }
+            }
+        };
+
+        // Primary path when Gemma Voice Filter is active: real-time PCM DSP chain (pitch, rate,
+        // 4-band formant EQ, tube warmth, vocal micro-tremor, breathiness, room study ambience)
+        if (!effectiveFilter.isNeutral() && Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+            try {
+                boolean dspPlayed = VoiceFilterEngine.playFilteredAudioFile(
+                        sessionToken,
+                        syn.audioFile,
+                        startSeekMs,
+                        extraSpeed,
+                        effectiveFilter,
+                        onPlaybackStarted,
+                        onPosition,
+                        cancel);
+                if (dspPlayed) {
+                    try {
+                        syn.audioFile.delete();
+                    } catch (Throwable ignored) {}
+                    return true;
+                }
+            } catch (Throwable dspErr) {
+                LOG.e(dspErr);
+            }
+        }
+
+        // Standard / fallback MediaPlayer path (with hardware Equalizer + PlaybackParams + seekTo)
         MediaPlayer mp = new MediaPlayer();
+        android.media.audiofx.Equalizer hwEq = null;
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
                 mp.setAudioAttributes(new AudioAttributes.Builder()
@@ -1790,13 +2094,13 @@ import java.util.concurrent.Future;
             mp.setDataSource(syn.audioFile.getAbsolutePath());
             mp.prepare();
 
-            if (AppState.get().ttsSpeed > 2.5f && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            if (startSeekMs > 0) {
                 try {
-                    PlaybackParams pp = mp.getPlaybackParams();
-                    pp.setSpeed(Math.min(2.4f, AppState.get().ttsSpeed / 2.5f));
-                    mp.setPlaybackParams(pp);
+                    mp.seekTo((int) startSeekMs);
                 } catch (Throwable ignored) {}
             }
+
+            hwEq = VoiceFilterEngine.applyToMediaPlayerFallback(mp, extraSpeed, effectiveFilter);
 
             final boolean[] completed = new boolean[]{false};
             final boolean[] errored = new boolean[]{false};
@@ -1820,19 +2124,9 @@ import java.util.concurrent.Future;
             }
 
             TTSEngine.get().setEdgeMediaPlayer(sessionToken, mp);
-            TTSEngine.get().setEdgePreparing(sessionToken, false);
             mp.start();
-            EventBus.getDefault().post(new TtsStatus());
-            updatePlaybackState();
-            TTSNotification.showLast();
+            onPlaybackStarted.run();
 
-            if (AppState.get().ttsWordHighlight && seg.isVisual && seg.box != null) {
-                fireDirectBoxHighlight(pageNumber, 100000 + segIdx, seg.box);
-            }
-
-            int wbIdx = 0;
-            boolean firedParagraphBox = false;
-            final List<EdgeTtsClient.WordBoundary> boundaries = syn.wordBoundaries;
             final int durationMs = Math.max(0, mp.getDuration());
             final long playbackDeadlineMs = System.currentTimeMillis()
                     + Math.max(30_000L, (long) durationMs * 2L + 15_000L);
@@ -1842,27 +2136,15 @@ import java.util.concurrent.Future;
                     LOG.d(TAG, "Edge MediaPlayer watchdog triggered after", durationMs, "ms");
                     break;
                 }
-                if (!seg.isVisual && AppState.get().ttsWordHighlight) {
-                    int posMs;
-                    try {
-                        posMs = mp.getCurrentPosition();
-                    } catch (Throwable t) {
-                        break;
-                    }
-                    while (wbIdx < boundaries.size() && boundaries.get(wbIdx).offsetMs <= posMs) {
-                        EdgeTtsClient.WordBoundary wb = boundaries.get(wbIdx++);
-                        int match = TTSEngine.get().matchWordFrom(wb.text, alignPtr[0], 20);
-                        if (match >= 0) {
-                            alignPtr[0] = match + 1;
-                            fireWordHighlight(match);
-                        } else if (!firedParagraphBox && seg.box != null) {
-                            fireDirectBoxHighlight(pageNumber, Math.max(0, alignPtr[0]), seg.box);
-                            firedParagraphBox = true;
-                        }
-                    }
-                }
+                int posMs;
                 try {
-                    Thread.sleep(40);
+                    posMs = mp.getCurrentPosition();
+                } catch (Throwable t) {
+                    break;
+                }
+                onPosition.onPositionMs(posMs);
+                try {
+                    Thread.sleep(35);
                 } catch (InterruptedException ie) {
                     Thread.currentThread().interrupt();
                     break;
@@ -1873,6 +2155,11 @@ import java.util.concurrent.Future;
             LOG.e(t);
             return false;
         } finally {
+            if (hwEq != null) {
+                try {
+                    hwEq.release();
+                } catch (Throwable ignored) {}
+            }
             TTSEngine.get().clearEdgeMediaPlayer(mp);
             try {
                 syn.audioFile.delete();

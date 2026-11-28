@@ -2111,29 +2111,17 @@ public class DragingDialogs {
                     @Override public void onClick(View v) {
                         TTSEngine.get().stop();
                         AppSP.get().lastBookParagraph = 0;
+                        String anchorTxt = editText.getText().toString().trim();
+                        controller.clearSelectedText();
+                        closeDialog();
                         if (TTSService.isTTSGranted(controller.getActivity())) {
-                            if (!TTSService.isServiceRunning(TTSService.class, controller.getActivity())) {
-                                Intent intent = new Intent(LibreraApp.context, TTSService.class);
-                                intent.setAction("TTSService.ACTION_INIT");
-
-                                PendingIntent play = PendingIntent.getService(LibreraApp.context,
-                                                                              0,
-                                                                              intent,
-                                                                              PendingIntent.FLAG_IMMUTABLE);
-                                try {
-                                    play.send();
-                                } catch (Exception e) {
-                                    LOG.e(e);
-                                }
-                            } else {
-                                TTSService.playBookPage(controller.getCurentPageFirst1() - 1,
-                                                        controller.getCurrentBook().getPath(),
-                                                        editText.getText().toString().trim(),
-                                                        controller.getBookWidth(),
-                                                        controller.getBookHeight(),
-                                                        BookCSS.get().fontSizeSp,
-                                                        controller.getTitle());
-                            }
+                            TTSService.playBookPage(controller.getCurentPageFirst1() - 1,
+                                                    controller.getCurrentBook().getPath(),
+                                                    anchorTxt,
+                                                    controller.getBookWidth(),
+                                                    controller.getBookHeight(),
+                                                    BookCSS.get().fontSizeSp,
+                                                    controller.getTitle());
                         }
                     }
                 });

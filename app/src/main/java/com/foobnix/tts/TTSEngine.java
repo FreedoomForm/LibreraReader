@@ -3,6 +3,7 @@ package com.foobnix.tts;
 import android.annotation.TargetApi;
 import android.content.Context;
 import android.media.AudioManager;
+import android.media.AudioTrack;
 import android.media.MediaPlayer;
 import android.content.Intent;
 import android.content.pm.ResolveInfo;
@@ -301,6 +302,7 @@ public class TTSEngine {
     public void stopDestroy() {
         LOG.d(TAG, "stop");
         stopEdgePlayback();
+        clearReadingMarker();
         TxtUtils.dictHash = "";
         ttsRangeIndex.clear();
         systemTtsReady = false;
@@ -348,6 +350,14 @@ public class TTSEngine {
      */
     private volatile java.util.List<org.ebookdroid.droids.mupdf.codec.TextWord> ttsSourceWords;
     private volatile int ttsSourceOffset = 0;
+    private volatile int ttsInitialPageWordOffset = 0;
+    /** Active reading marker (word where playback paused or where user tapped on page). */
+    private volatile String markerBookPath = null;
+    private volatile int markerPage = -1;
+    private volatile int markerWordIndex = -1;
+    private volatile android.graphics.RectF markerWordRect = null;
+    private volatile java.util.List<android.graphics.RectF> markerSentenceRects = null;
+
     /** bumped whenever the source word list is replaced (page change) - stale
      *  highlight events are dropped instead of marking the wrong page */
     private final java.util.concurrent.atomic.AtomicLong ttsWordEpoch =
@@ -359,11 +369,13 @@ public class TTSEngine {
     private volatile boolean edgeActive = false;
     private volatile boolean edgePreparing = false;
     private volatile MediaPlayer edgeMp = null;
+    private volatile AudioTrack edgeAudioTrack = null;
 
     public long beginEdgeSession() {
         long token = edgeSessionToken.incrementAndGet();
         synchronized (edgeLock) {
             releaseEdgeMediaPlayerLocked();
+            releaseEdgeAudioTrackLocked();
             edgeActive = true;
             edgePreparing = true;
         }
@@ -401,12 +413,46 @@ public class TTSEngine {
         }
     }
 
+    public void setEdgeAudioTrack(long token, AudioTrack track) {
+        synchronized (edgeLock) {
+            if (edgeSessionToken.get() != token || !edgeActive) {
+                try {
+                    if (track != null) track.release();
+                } catch (Throwable ignored) {}
+                return;
+            }
+            releaseEdgeAudioTrackLocked();
+            edgeAudioTrack = track;
+            edgePreparing = false;
+        }
+    }
+
+    public void clearEdgeAudioTrack(AudioTrack expected) {
+        synchronized (edgeLock) {
+            if (edgeAudioTrack == expected) {
+                edgeAudioTrack = null;
+            }
+        }
+    }
+
     public void stopEdgePlayback() {
         edgeSessionToken.incrementAndGet();
         synchronized (edgeLock) {
             edgeActive = false;
             edgePreparing = false;
             releaseEdgeMediaPlayerLocked();
+            releaseEdgeAudioTrackLocked();
+        }
+    }
+
+    private void releaseEdgeAudioTrackLocked() {
+        AudioTrack cur = edgeAudioTrack;
+        edgeAudioTrack = null;
+        if (cur != null) {
+            try {
+                cur.pause();
+                cur.flush();
+            } catch (Throwable ignored) {}
         }
     }
 
@@ -428,11 +474,77 @@ public class TTSEngine {
         }
     }
 
+    public void setReadingMarker(
+            String bookPath,
+            int page,
+            int wordIndex,
+            android.graphics.RectF wordRect,
+            java.util.List<android.graphics.RectF> sentenceRects) {
+        this.markerBookPath = bookPath;
+        this.markerPage = page;
+        this.markerWordIndex = wordIndex;
+        this.markerWordRect = wordRect != null ? new android.graphics.RectF(wordRect) : null;
+        if (sentenceRects != null && !sentenceRects.isEmpty()) {
+            java.util.List<android.graphics.RectF> copy = new java.util.ArrayList<android.graphics.RectF>(sentenceRects.size());
+            for (android.graphics.RectF r : sentenceRects) {
+                if (r != null) copy.add(new android.graphics.RectF(r));
+            }
+            this.markerSentenceRects = copy;
+        } else {
+            this.markerSentenceRects = null;
+        }
+    }
+
+    public void clearReadingMarker() {
+        this.markerBookPath = null;
+        this.markerPage = -1;
+        this.markerWordIndex = -1;
+        this.markerWordRect = null;
+        this.markerSentenceRects = null;
+    }
+
+    public boolean hasReadingMarkerForPage(String bookPath, int page) {
+        if (markerWordIndex < 0 || markerPage != page) {
+            return false;
+        }
+        if (bookPath == null || markerBookPath == null) {
+            return true;
+        }
+        return bookPath.equals(markerBookPath);
+    }
+
+    public int getReadingMarkerWordIndex() {
+        return markerWordIndex;
+    }
+
+    public int getReadingMarkerPage() {
+        return markerPage;
+    }
+
+    public android.graphics.RectF getReadingMarkerWordRect() {
+        return markerWordRect;
+    }
+
+    public java.util.List<android.graphics.RectF> getReadingMarkerSentenceRects() {
+        return markerSentenceRects;
+    }
+
     public void setTTSSourceWords(final java.util.List<org.ebookdroid.droids.mupdf.codec.TextWord> words,
                                   final int preTextTokens) {
+        setTTSSourceWords(words, preTextTokens, 0);
+    }
+
+    public void setTTSSourceWords(final java.util.List<org.ebookdroid.droids.mupdf.codec.TextWord> words,
+                                  final int preTextTokens,
+                                  final int initialPageWordOffset) {
         this.ttsSourceWords = words;
         this.ttsSourceOffset = Math.max(0, preTextTokens);
+        this.ttsInitialPageWordOffset = Math.max(0, initialPageWordOffset);
         this.ttsWordEpoch.incrementAndGet();
+    }
+
+    public java.util.List<org.ebookdroid.droids.mupdf.codec.TextWord> getTTSSourceWords() {
+        return ttsSourceWords;
     }
 
     /** epoch of the current page word list (changes on every page change) */
@@ -458,7 +570,12 @@ public class TTSEngine {
      * enabling dual-layer TTS highlighting (soft sentence wash + active word pill).
      */
     public java.util.List<android.graphics.RectF> getTTSSentenceLineRects(final int flat) {
-        final java.util.List<org.ebookdroid.droids.mupdf.codec.TextWord> src = ttsSourceWords;
+        return computeSentenceLineRects(ttsSourceWords, flat);
+    }
+
+    public static java.util.List<android.graphics.RectF> computeSentenceLineRects(
+            final java.util.List<org.ebookdroid.droids.mupdf.codec.TextWord> src,
+            final int flat) {
         final java.util.List<android.graphics.RectF> lines = new java.util.ArrayList<android.graphics.RectF>();
         if (src == null || flat < 0 || flat >= src.size()) {
             return lines;
@@ -505,6 +622,90 @@ public class TTSEngine {
             lines.add(curLine);
         }
         return lines;
+    }
+
+    /**
+     * Slices {@code pageHTML} so reading begins at the {@code targetWordIdx}-th
+     * word of {@code flatWords}, keeping word-highlight alignment 1:1 with the page.
+     *
+     * @return the sliced text starting at {@code targetWordIdx}, or {@code pageHTML}
+     *         unchanged when {@code targetWordIdx <= 0} or no match is found.
+     */
+    public static String sliceTextFromWordIndex(
+            final String pageHTML,
+            final java.util.List<org.ebookdroid.droids.mupdf.codec.TextWord> flatWords,
+            final int targetWordIdx,
+            final int[] matchedWordIdxOut) {
+        if (matchedWordIdxOut != null && matchedWordIdxOut.length > 0) {
+            matchedWordIdxOut[0] = 0;
+        }
+        if (TxtUtils.isEmpty(pageHTML) || flatWords == null || flatWords.isEmpty() || targetWordIdx <= 0) {
+            return pageHTML;
+        }
+        final int clampedTarget = Math.min(targetWordIdx, flatWords.size() - 1);
+        int pagePtr = 0;
+        int scan = 0;
+        final int len = pageHTML.length();
+        while (scan < len) {
+            while (scan < len && Character.isWhitespace(pageHTML.charAt(scan))) {
+                scan++;
+            }
+            if (scan >= len) {
+                break;
+            }
+            int tokenEnd = scan;
+            while (tokenEnd < len && !Character.isWhitespace(pageHTML.charAt(tokenEnd))) {
+                tokenEnd++;
+            }
+            String token = pageHTML.substring(scan, tokenEnd);
+            if (!token.equals(TxtUtils.TTS_PAUSE)
+                    && !token.equals(TxtUtils.TTS_SKIP)
+                    && !token.equals(TxtUtils.TTS_STOP)
+                    && !token.equals(TxtUtils.TTS_NEXT)) {
+                String norm = normalizeWord(token);
+                if (!norm.isEmpty()) {
+                    int matched = matchWordInList(flatWords, norm, pagePtr, 6);
+                    if (matched >= 0) {
+                        if (matched >= clampedTarget) {
+                            if (matchedWordIdxOut != null && matchedWordIdxOut.length > 0) {
+                                matchedWordIdxOut[0] = matched;
+                            }
+                            return pageHTML.substring(scan);
+                        }
+                        pagePtr = matched + 1;
+                    }
+                }
+            }
+            scan = tokenEnd;
+        }
+        return pageHTML;
+    }
+
+    public static int matchWordInList(
+            final java.util.List<org.ebookdroid.droids.mupdf.codec.TextWord> src,
+            final String normToken,
+            final int ptr,
+            final int window) {
+        if (src == null || normToken == null || normToken.isEmpty() || ptr < 0 || ptr >= src.size()) {
+            return -1;
+        }
+        final int limit = Math.min(src.size(), ptr + Math.max(1, window));
+        for (int k = ptr; k < limit; k++) {
+            org.ebookdroid.droids.mupdf.codec.TextWord tw = src.get(k);
+            if (tw == null) continue;
+            String wn = normalizeWord(tw.getWord());
+            if (wn.isEmpty()) continue;
+            if (wn.equals(normToken)
+                    || (wn.length() >= 2 && normToken.startsWith(wn))
+                    || (normToken.length() >= 2 && wn.startsWith(normToken))) {
+                return k;
+            }
+        }
+        return -1;
+    }
+
+    public static String normalizeWordToken(String w) {
+        return normalizeWord(w);
     }
 
     private static boolean endsSentenceToken(String word) {
@@ -680,7 +881,7 @@ public class TTSEngine {
         if (AppState.get().ttsPauseDuration > 0 && text.contains(TxtUtils.TTS_PAUSE)) {
             String[] parts = text.split(TxtUtils.TTS_PAUSE);
             ttsEngine.playSilence(0l, TextToSpeech.QUEUE_FLUSH, mapTemp);
-            final WordAlign sysAlign = new WordAlign(ttsSourceOffset);
+            final WordAlign sysAlign = new WordAlign(ttsSourceOffset, ttsInitialPageWordOffset);
             // resuming mid-page: advance the word matcher over the paragraphs
             // before the resume point (they belong to earlier highlights)
             for (int i = 0; i < AppSP.get().lastBookParagraph && i < parts.length; i++) {
@@ -728,7 +929,7 @@ public class TTSEngine {
         } else {
             String textToPlay = text.replace(TxtUtils.TTS_PAUSE, "");
             LOG.d("pageHTML-parts-single", text);
-            final WordAlign sysAlign = new WordAlign(ttsSourceOffset);
+            final WordAlign sysAlign = new WordAlign(ttsSourceOffset, ttsInitialPageWordOffset);
             registerRangeIndex(UTTERANCE_ID_DONE, textToPlay, sysAlign);
             ttsEngine.speak(textToPlay, TextToSpeech.QUEUE_FLUSH, map);
         }
@@ -860,10 +1061,18 @@ public class TTSEngine {
             return mp != null && mp.isPlaying();
         }
         if (edgeActive) {
-            MediaPlayer curEdge = edgeMp;
             if (edgePreparing) {
                 return true;
             }
+            AudioTrack curTrack = edgeAudioTrack;
+            if (curTrack != null) {
+                try {
+                    if (curTrack.getPlayState() == AudioTrack.PLAYSTATE_PLAYING) {
+                        return true;
+                    }
+                } catch (Throwable ignored) {}
+            }
+            MediaPlayer curEdge = edgeMp;
             try {
                 return curEdge != null && curEdge.isPlaying();
             } catch (Throwable ignored) {
@@ -1055,8 +1264,9 @@ public class TTSEngine {
         int pagePtr;
         int preLeft;
 
-        WordAlign(int preLeft) {
+        WordAlign(int preLeft, int initialPagePtr) {
             this.preLeft = preLeft;
+            this.pagePtr = Math.max(0, initialPagePtr);
         }
     }
 

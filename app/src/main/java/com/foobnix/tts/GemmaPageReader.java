@@ -106,11 +106,21 @@ public final class GemmaPageReader {
     public static final class PageResult {
         public final String languageCode;
         public final String recommendedVoice;
+        public final VoiceFilterEngine.Params voiceFilter;
         public final List<Segment> segments;
 
         public PageResult(String languageCode, String recommendedVoice, List<Segment> segments) {
+            this(languageCode, recommendedVoice, VoiceFilterEngine.Params.NEUTRAL, segments);
+        }
+
+        public PageResult(
+                String languageCode,
+                String recommendedVoice,
+                VoiceFilterEngine.Params voiceFilter,
+                List<Segment> segments) {
             this.languageCode = languageCode;
             this.recommendedVoice = recommendedVoice;
+            this.voiceFilter = voiceFilter != null ? voiceFilter : VoiceFilterEngine.Params.NEUTRAL;
             this.segments = segments;
         }
     }
@@ -243,7 +253,7 @@ public final class GemmaPageReader {
                 }
 
                 if (statusCode >= 200 && statusCode < 300) {
-                    PageResult parsed = parseGeminiResponse(respBody);
+                    PageResult parsed = parseGeminiResponse(respBody, safePrompt);
                     if (parsed != null && !parsed.segments.isEmpty()) {
                         lastCacheKey = diskKey;
                         lastCacheResult = parsed;
@@ -292,22 +302,37 @@ public final class GemmaPageReader {
         try {
             final boolean hasCustomPrompt = customPrompt != null && !customPrompt.trim().isEmpty();
             StringBuilder prompt = new StringBuilder();
-            prompt.append("You are preparing a SINGLE book/PDF page for natural spoken narration via Microsoft Edge TTS.\n")
+            prompt.append("You are preparing a SINGLE book/PDF page for natural spoken narration via Microsoft Edge TTS layered with our Real-Time Character Audio DSP Filter.\n")
                     .append("Inspect both the attached page image (if present) and the extracted OCR/HTML text below.\n\n")
                     .append("Tasks:\n")
                     .append("1. Detect the primary language in which this page should be spoken (`languageCode`, e.g. \"ru\", \"en\", \"uk\", \"de\", \"fr\", \"es\"). Match the page's language unless the user's custom instruction below explicitly asks for another language.\n")
-                    .append("2. Recommend an Edge Neural voice matching that language (`recommendedVoice`, e.g. \"ru-RU-DmitryNeural\", \"en-US-AndrewMultilingualNeural\").");
+                    .append("2. Recommend the best base Edge Neural voice matching that language and persona (`recommendedVoice`, e.g. \"ru-RU-DmitryNeural\", \"en-US-AndrewMultilingualNeural\", \"de-DE-FlorianMultilingualNeural\", \"de-DE-ConradNeural\", \"en-GB-RyanNeural\"). ")
+                    .append("Note: Edge `*MultilingualNeural` voices (such as `de-DE-FlorianMultilingualNeural`, `en-US-AndrewMultilingualNeural`, `fr-FR-RemyMultilingualNeural`) can speak ANY language while carrying subtle native vocal character!");
             if (configuredVoice != null && !configuredVoice.trim().isEmpty()) {
-                prompt.append(" (User preferred voice: ").append(configuredVoice.trim()).append(").");
+                prompt.append(" (User preferred base voice: ").append(configuredVoice.trim()).append(").");
             }
             prompt.append("\n")
-                    .append("3. Output ordered `segments` in top-to-bottom natural reading order for THIS PAGE ONLY:\n");
+                    .append("3. Configure our Real-Time Audio DSP Voice Filter (`voiceFilter`) to sculpt the Edge TTS voice into the requested character or narrator in real time:\n")
+                    .append("   - Edge TTS alone cannot impersonate specific historical figures or character timbres, so our audio engine runs a live PCM DSP filter chain controlled by your `voiceFilter` JSON object:\n")
+                    .append("     * `pitch` (float 0.72..1.30, 1.0 = unchanged): fundamental voice pitch. Use ~0.85-0.90 for older/deeper male voices (e.g. Albert Einstein, wise professor), ~0.78-0.84 for deep dramatic bass, ~1.08-1.20 for younger/lighter voices.\n")
+                    .append("     * `rate` (float 0.78..1.25, 1.0 = unchanged): speaking cadence multiplier. Use ~0.88-0.94 for thoughtful, reflective thinkers like Einstein.\n")
+                    .append("     * `bassDb` (float -8.0..+8.0, 0.0 = flat): 145 Hz low-shelf chest resonance.\n")
+                    .append("     * `midWarmthDb` (float -8.0..+8.0, 0.0 = flat): 420 Hz warm vocal body.\n")
+                    .append("     * `presenceDb` (float -8.0..+8.0, 0.0 = flat): 2650 Hz vocal formant clarity/bite (slightly negative -1.5..-2.5 softens harsh digital edge for older voices).\n")
+                    .append("     * `trebleDb` (float -10.0..+8.0, 0.0 = flat): 5800 Hz air / sibilance roll-off (-3.0..-6.0 gives warm vintage microphone character).\n")
+                    .append("     * `warmthDrive` (float 0.0..0.75, 0.0 = clean): soft analog tube harmonic warmth (0.25..0.40 adds rich organic vocal texture).\n")
+                    .append("     * `breathiness` (float 0.0..0.45, 0.0 = none): subtle aged/airy vocal texture (0.10..0.18 for elder voices).\n")
+                    .append("     * `vibratoDepth` (float 0.0..0.60, 0.0 = none) & `vibratoHz` (float 4.5..6.5, default 5.1): subtle natural vocal-cord micro-tremor (0.20..0.32 at ~5.1 Hz lends realistic older-speaker warmth).\n")
+                    .append("     * `roomMix` (float 0.0..0.40, 0.0 = dry): cozy acoustic study/hall ambience (0.10..0.18 for a warm study room).\n")
+                    .append("     * `presetLabel` (string): short name of the vocal filter you designed (e.g. \"Albert Einstein\", \"Warm Storyteller\", or \"Neutral\" when no persona filter is needed).\n")
+                    .append("   - If there is NO custom persona/voice instruction, keep `voiceFilter` neutral (`pitch`:1.0, `rate`:1.0, 0 dB EQ, 0 effects, `presetLabel`:\"Neutral\"). If the user asks for a character (e.g. Einstein, old wizard, vintage radio, professor, etc.), actively tune `voiceFilter` so the listener genuinely hears that vocal timbre!\n")
+                    .append("4. Output ordered `segments` in top-to-bottom natural reading order for THIS PAGE ONLY:\n");
             if (hasCustomPrompt) {
-                prompt.append("   - USER CUSTOM READING INSTRUCTION / PERSONA (HIGHEST PRIORITY FOR STYLE & CONTENT):\n")
+                prompt.append("   - USER CUSTOM READING INSTRUCTION / PERSONA (HIGHEST PRIORITY FOR VOICE FILTER, STYLE & CONTENT):\n")
                         .append("     \"\"\"\n")
                         .append(customPrompt.trim()).append("\n")
                         .append("     \"\"\"\n")
-                        .append("   - Follow the user's custom reading instruction faithfully! Adapt the narration persona, tone, explanations, real-life examples, analogies, commentary, and natural pauses (`...`, `—`, or splitting into separate segments where reflective pauses belong) exactly as requested, while covering the content of this page.\n")
+                        .append("   - Follow the user's custom reading instruction faithfully! Adapt BOTH the `voiceFilter` DSP parameters AND the narration persona, tone, explanations, real-life examples, analogies, commentary, and natural pauses (`...`, `—`, or splitting into separate segments where reflective pauses belong) exactly as requested, while covering the content of this page.\n")
                         .append("   - IMPORTANT FOR TTS: Write `text` purely as spoken words ready to be read aloud (no stage directions in brackets like [pause], no markdown `*` or `#`). To make a natural pause/stop in speech, split into a new segment or use punctuation (`...`, `—`). Include `box`: [ymin, xmin, ymax, xmax] (integers 0..1000) pointing to the relevant paragraph/section on the page.\n");
             } else {
                 prompt.append("   - For text blocks (`kind`: \"text\"): rewrite/smooth the text so it sounds completely natural when read aloud by TTS (fix line-break hyphens, merge broken lines, ignore standalone page numbers/running headers/watermarks, expand symbols cleanly), while keeping core vocabulary faithful to the printed words so word highlighting aligns well. Include `box`: [ymin, xmin, ymax, xmax] (integers 0..1000) covering that paragraph/block on the page.\n");
@@ -317,7 +342,7 @@ public final class GemmaPageReader {
                     .append(". Set `text` to a clear spoken description in the spoken language, and `box` to the exact normalized bounding box [ymin, xmin, ymax, xmax] (0..1000 integers) around that visual element on the page image.\n")
                     .append("   - Skip purely decorative page borders or tiny icons.\n\n")
                     .append("Return STRICT JSON ONLY with this schema:\n")
-                    .append("{\"languageCode\":\"...\",\"recommendedVoice\":\"...\",\"segments\":[{\"kind\":\"text\"|\"visual\",\"text\":\"...\",\"box\":[ymin,xmin,ymax,xmax]}]}\n\n");
+                    .append("{\"languageCode\":\"...\",\"recommendedVoice\":\"...\",\"voiceFilter\":{\"pitch\":1.0,\"rate\":1.0,\"bassDb\":0.0,\"midWarmthDb\":0.0,\"presenceDb\":0.0,\"trebleDb\":0.0,\"warmthDrive\":0.0,\"breathiness\":0.0,\"vibratoDepth\":0.0,\"vibratoHz\":5.1,\"roomMix\":0.0,\"presetLabel\":\"...\"},\"segments\":[{\"kind\":\"text\"|\"visual\",\"text\":\"...\",\"box\":[ymin,xmin,ymax,xmax]}]}\n\n");
 
             if (!rawText.isEmpty()) {
                 prompt.append("Extracted page text:\n\"\"\"\n").append(rawText).append("\n\"\"\"");
@@ -356,6 +381,10 @@ public final class GemmaPageReader {
     }
 
     static PageResult parseGeminiResponse(String responseBody) {
+        return parseGeminiResponse(responseBody, "");
+    }
+
+    static PageResult parseGeminiResponse(String responseBody, String customPrompt) {
         try {
             JSONObject root = new JSONObject(responseBody);
             JSONArray candidates = root.optJSONArray("candidates");
@@ -388,6 +417,13 @@ public final class GemmaPageReader {
             JSONObject obj = new JSONObject(jsonText);
             String lang = obj.optString("languageCode", "");
             String voice = obj.optString("recommendedVoice", "");
+            VoiceFilterEngine.Params filterParams = VoiceFilterEngine.Params.fromJson(obj.optJSONObject("voiceFilter"));
+            if (filterParams == null || (filterParams.isNeutral() && customPrompt != null && !customPrompt.trim().isEmpty())) {
+                VoiceFilterEngine.Params inferred = VoiceFilterEngine.Params.inferFromPrompt(customPrompt);
+                if (filterParams == null || !inferred.isNeutral()) {
+                    filterParams = inferred;
+                }
+            }
             JSONArray segArr = obj.optJSONArray("segments");
             List<Segment> segments = new ArrayList<Segment>();
             if (segArr != null) {
@@ -402,7 +438,7 @@ public final class GemmaPageReader {
                     segments.add(new Segment(isVisual, text, rect));
                 }
             }
-            return new PageResult(lang, voice, segments);
+            return new PageResult(lang, voice, filterParams, segments);
         } catch (Throwable t) {
             LOG.e(t);
             return null;

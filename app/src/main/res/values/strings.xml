@@ -732,7 +732,7 @@
     <string name="tts_gemma_preset_einstein">Einstein</string>
     <string name="tts_gemma_preset_storyteller">Storyteller</string>
     <string name="tts_gemma_preset_physics_prompt">Read like an engaging physics teacher: explain difficult ideas along the way with vivid real-life examples, natural pauses for reflection, and clear, lively intonation.</string>
-    <string name="tts_gemma_preset_einstein_prompt">Read in the persona of Albert Einstein: thoughtful, warm, curious, using intuitive thought experiments, vivid analogies, and gentle pauses.</string>
+    <string name="tts_gemma_preset_einstein_prompt">Read in the voice and persona of Albert Einstein: configure the real-time voice filter for his warm, slightly deeper older baritone timbre with gentle vocal warmth and unhurried cadence, and narrate thoughtfully using intuitive thought experiments, vivid analogies, and reflective pauses.</string>
     <string name="tts_gemma_preset_storyteller_prompt">Read like an expressive audiobook narrator with dramatic pacing, natural pauses between ideas, and vivid descriptions of illustrations.</string>
     <string name="tts_gemini_api_key">Gemini API Key</string>
     <string name="tts_gemini_key_hint">Paste AIza... key for Gemma 4 26B</string>

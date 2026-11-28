@@ -236,6 +236,11 @@ public class AdvGuestureDetector extends SimpleOnGestureListener implements IMul
             docCtrl.onBottomPress();
 
         } else if (clickUtils.isClickCenter(e.getX(), e.getY())) {
+            boolean ttsDockOpen = !com.foobnix.tts.TTSEngine.get().isShutdown() || AppState.get().isEditMode;
+            if (ttsDockOpen && avc.tryPlaceTtsMarkerAtTap(e)) {
+                alowConfirm = false;
+                return true;
+            }
             // docCtrl.onSingleTap();
             alowConfirm = true;
             return false;

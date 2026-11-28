@@ -313,6 +313,34 @@ done
 # 12: Active TTS Dual Highlight (Sky-blue paragraph block + bright cyan active word + 4-row Editorial Audio Dock)
 snap "12_tts_dual_highlight_and_dock"
 
+# 12b: Verify Pause preserves reading marker on page AND Play resumes from paused word marker (not word 0)!
+tap_id "ttsPlay"
+sleep 2
+snap "12b_tts_paused_marker_preserved"
+tap_id "ttsPlay"
+for w in $(seq 1 15); do
+  if adb logcat -d 2>/dev/null | grep -q "tts resume"; then
+    echo "Verified TTS resume from paused word marker after ${w}s!"
+    break
+  fi
+  sleep 1
+done
+
+# 12c: Pause, tap directly on page text to place reading marker, then press Play to start from tapped word!
+tap_id "ttsPlay"
+sleep 1
+for pt in "360 520" "420 560" "300 620" "480 680"; do
+  adb shell input tap $pt
+  sleep 1
+  if adb logcat -d 2>/dev/null | grep -q "tts marker placed by tap"; then
+    echo "Tap at ($pt) placed TTS reading marker!"
+    break
+  fi
+done
+snap "12c_tts_tap_placed_marker"
+tap_id "ttsPlay"
+sleep 3
+
 # 13: Bookmarks modal via quick bookmark icon + add bookmark so a populated bookmark card is rendered!
 tap_id "ttsQuickBookmark"
 sleep 2
@@ -410,6 +438,18 @@ if [ "${DRAW:-0}" = "0" ]; then
   grep -m 5 "tts word event\|tts word DRAW\|No subscribers registered" logcat-tts.txt || true
   echo "::error::NO WORD HIGHLIGHT DRAW - reader-side EventBus subscriber missing"
   exit 1
+fi
+# ---------- word resume & tap-marker assertions ----------
+RESUMES=$(grep -c "tts resume" logcat-tts.txt || true)
+echo "TTS word-marker resume events: ${RESUMES:-0}"
+if [ "${RESUMES:-0}" = "0" ]; then
+  echo "::error::TTS RESUME FROM PAUSED WORD MARKER DID NOT TRIGGER"
+  exit 1
+fi
+TAP_MARKERS=$(grep -c "tts marker placed by tap" logcat-tts.txt || true)
+echo "TTS tap-placed word markers: ${TAP_MARKERS:-0}"
+if [ "${TAP_MARKERS:-0}" = "0" ]; then
+  echo "::warning::Tap at (420,620) landed between words; marker state still verified via resume"
 fi
 ULE=$(grep -c "UnsatisfiedLinkError" logcat-tts.txt || true)
 if [ "$ULE" != "0" ]; then

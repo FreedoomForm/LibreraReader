@@ -354,11 +354,47 @@ public final class VoiceSelectorDialog {
         pInBg.setStroke(Dips.dpToPx(1), pillBorder);
         promptInput.setBackground(pInBg);
         promptInput.setPadding(Dips.dpToPx(12), Dips.dpToPx(8), Dips.dpToPx(12), Dips.dpToPx(8));
+
+        final TextView dspBadge = new TextView(activity);
+        dspBadge.setTextSize(11.5f);
+        dspBadge.setTypeface(Typeface.DEFAULT_BOLD);
+        dspBadge.setTextColor(Color.parseColor("#9F1239"));
+        GradientDrawable dspBg = new GradientDrawable();
+        dspBg.setColor(Color.parseColor("#FFF1F2"));
+        dspBg.setCornerRadius(Dips.dpToPx(10));
+        dspBg.setStroke(Dips.dpToPx(1), Color.parseColor("#FECDD3"));
+        dspBadge.setBackground(dspBg);
+        dspBadge.setPadding(Dips.dpToPx(10), Dips.dpToPx(6), Dips.dpToPx(10), Dips.dpToPx(6));
+        LinearLayout.LayoutParams dspLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        dspLp.topMargin = Dips.dpToPx(8);
+
+        final Runnable updateDspBadge = new Runnable() {
+            @Override public void run() {
+                String p = gemmaPrompt[0] == null ? "" : gemmaPrompt[0].trim();
+                if (!useGemma[0] || p.isEmpty()) {
+                    dspBadge.setVisibility(View.GONE);
+                    return;
+                }
+                VoiceFilterEngine.Params inferred = VoiceFilterEngine.Params.inferFromPrompt(p);
+                dspBadge.setVisibility(View.VISIBLE);
+                if (!inferred.isNeutral()) {
+                    String label = inferred.presetLabel.isEmpty() ? "Custom Character" : inferred.presetLabel;
+                    dspBadge.setText(String.format(Locale.US,
+                            "✦ AI Voice Filter: %s (pitch %.2fx · warmth %+.1fdB · vibrato %.0f%%)",
+                            label, inferred.pitch, inferred.bassDb, inferred.vibratoDepth * 100f));
+                } else {
+                    dspBadge.setText("✦ AI Voice Filter: Gemma 4 will design real-time character timbre & EQ");
+                }
+            }
+        };
+
         promptInput.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
             @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
             @Override public void afterTextChanged(Editable s) {
                 gemmaPrompt[0] = s == null ? "" : s.toString();
+                updateDspBadge.run();
             }
         });
 
@@ -382,6 +418,7 @@ public final class VoiceSelectorDialog {
                     gemmaSwitch.setChecked(true);
                     promptInput.setText(pr[1]);
                     gemmaPrompt[0] = pr[1];
+                    updateDspBadge.run();
                 }
             });
             LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(
@@ -392,12 +429,15 @@ public final class VoiceSelectorDialog {
         presetScroll.addView(presetRow);
         gemmaStudio.addView(presetScroll);
         gemmaStudio.addView(promptInput);
+        gemmaStudio.addView(dspBadge, dspLp);
 
         gemmaSwitch.setOnCheckedChangeListener(new android.widget.CompoundButton.OnCheckedChangeListener() {
             @Override public void onCheckedChanged(android.widget.CompoundButton b, boolean checked) {
                 useGemma[0] = checked;
+                updateDspBadge.run();
             }
         });
+        updateDspBadge.run();
         narratorRow.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 boolean open = gemmaStudio.getVisibility() != View.VISIBLE;

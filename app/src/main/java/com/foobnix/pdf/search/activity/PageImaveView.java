@@ -844,6 +844,83 @@ public class PageImaveView extends View {
         return txt;
     }
 
+    /**
+     * If {@code (screenX, screenY)} hits a readable word on this page, places the TTS
+     * reading marker on that word (with dual sentence + word highlight) so pressing Play
+     * starts reading directly from there. Returns true if a word was hit.
+     */
+    public boolean tryPlaceTtsMarkerAtTap(float screenX, float screenY) {
+        if (AppSP.get().isCut || AppSP.get().isDouble || !isCropMappable(0)) {
+            return false;
+        }
+        TextWord[][] pageText = getPageText(0);
+        if (pageText == null) {
+            return false;
+        }
+        RectF tr = new RectF();
+        imageMatrix().mapRect(tr);
+        float[] f = new float[9];
+        imageMatrix().getValues(f);
+        float scaleX = f[Matrix.MSCALE_X];
+        if (scaleX <= 0.0001f) {
+            return false;
+        }
+        float localX = (screenX - tr.left) / scaleX;
+        float localY = (screenY - tr.top) / scaleX;
+        float padPx = Dips.dpToPx(4) / scaleX;
+        RectF tapRect = new RectF(localX - padPx, localY - padPx, localX + padPx, localY + padPx);
+
+        List<TextWord> flat = new ArrayList<TextWord>();
+        int hitFlatIdx = -1;
+        float bestDist = Float.MAX_VALUE;
+
+        for (TextWord[] line : pageText) {
+            if (line == null) continue;
+            for (TextWord tw : line) {
+                if (tw == null || TxtUtils.isEmpty(tw.getWord())) {
+                    continue;
+                }
+                if (!BookCSS.get().isTextFormat() && (tw.left < 0 || tw.top < 0)) {
+                    continue;
+                }
+                int idx = flat.size();
+                flat.add(tw);
+                RectF wordRect = transform(tw, 0);
+                if (RectF.intersects(wordRect, tapRect)) {
+                    float dx = wordRect.centerX() - localX;
+                    float dy = wordRect.centerY() - localY;
+                    float d2 = dx * dx + dy * dy;
+                    if (d2 < bestDist) {
+                        bestDist = d2;
+                        hitFlatIdx = idx;
+                    }
+                }
+            }
+        }
+        if (hitFlatIdx < 0 || hitFlatIdx >= flat.size()) {
+            return false;
+        }
+        TextWord hitWord = flat.get(hitFlatIdx);
+        List<RectF> sentenceRects = com.foobnix.tts.TTSEngine.computeSentenceLineRects(flat, hitFlatIdx);
+        com.foobnix.tts.TTSService.placeUserReadingMarker(
+                AppSP.get().lastBookPath,
+                pageNumber,
+                hitFlatIdx,
+                new RectF(hitWord),
+                sentenceRects);
+        if (com.foobnix.tts.TTSEngine.get().isPlaying()) {
+            com.foobnix.tts.TTSService.playBookPage(
+                    pageNumber,
+                    AppSP.get().lastBookPath,
+                    "",
+                    AppSP.get().lastBookWidth,
+                    AppSP.get().lastBookHeight,
+                    BookCSS.get().fontSizeSp,
+                    AppSP.get().lastBookTitle);
+        }
+        return true;
+    }
+
     class ImageSimpleGestureListener extends SimpleTouchOnGestureListener {
 
         @Override
@@ -1167,8 +1244,15 @@ public class PageImaveView extends View {
                     } else if (pageLink != null) {
                         EventBus.getDefault().post(new MessageEvent(MessageEvent.MESSAGE_GOTO_PAGE_BY_LINK, target, pageLink.url));
                     } else {
-                        LOG.d("PageImaveView MESSAGE_PERFORM_CLICK", 1);
-                        EventBus.getDefault().post(new MessageEvent(MessageEvent.MESSAGE_PERFORM_CLICK, event.getX(), event.getY()));
+                        clickUtils.init();
+                        boolean ttsDockOpen = !com.foobnix.tts.TTSEngine.get().isShutdown() || AppState.get().isEditMode;
+                        if (ttsDockOpen && clickUtils.isClickCenter(event.getX(), event.getY())
+                                && tryPlaceTtsMarkerAtTap(event.getX(), event.getY())) {
+                            LOG.d("PageImaveView placed TTS marker at", event.getX(), event.getY());
+                        } else {
+                            LOG.d("PageImaveView MESSAGE_PERFORM_CLICK", 1);
+                            EventBus.getDefault().post(new MessageEvent(MessageEvent.MESSAGE_PERFORM_CLICK, event.getX(), event.getY()));
+                        }
                     }
                 } else {
 

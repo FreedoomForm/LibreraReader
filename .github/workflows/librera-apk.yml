@@ -92,10 +92,10 @@ jobs:
           }
           GSJ
 
-      - name: Build APK (fdroid flavor, release-optimized R8)
+      - name: Build APK (fdroid flavor, release-optimized R8) + TTS/VoiceFilter unit tests
         run: |
           chmod +x gradlew
-          ./gradlew :app:assembleFdroidRelease --no-daemon --stacktrace 2>&1 | tee gradle-build.log
+          ./gradlew :app:testFdroidReleaseUnitTest --tests "com.foobnix.tts.TtsMarkerAndVoiceFilterTest" :app:assembleFdroidRelease --no-daemon --stacktrace 2>&1 | tee gradle-build.log
           test "${PIPESTATUS[0]}" -eq 0
 
       - name: Publish build diagnostic log on failure (librera-ui-proof)

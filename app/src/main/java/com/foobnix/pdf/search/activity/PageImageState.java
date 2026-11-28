@@ -89,8 +89,6 @@ public class PageImageState {
 
     public void cleanSelectedWords() {
         selectedWords.clear();
-        ttsSentenceRects.clear();
-        ttsActiveWordRects.clear();
     }
 
     public void setTtsHighlight(int page, RectF wordRect, List<RectF> sentenceLines) {
