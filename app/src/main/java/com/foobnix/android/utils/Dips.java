@@ -59,21 +59,44 @@ public class Dips {
         //wm = (WindowManager) context.getSystemService(Context.WINDOW_SERVICE);
     }
 
+    private static float densityOrDefault() {
+        try {
+            if (Resources.getSystem() != null && Resources.getSystem().getDisplayMetrics() != null) {
+                float d = Resources.getSystem().getDisplayMetrics().density;
+                return d > 0f ? d : 1.0f;
+            }
+        } catch (Throwable ignored) {
+        }
+        return 1.0f;
+    }
+
     public static int spToPx(final int dp) {
-        return (int) (dp * Resources.getSystem().getDisplayMetrics().scaledDensity);
+        try {
+            if (Resources.getSystem() != null && Resources.getSystem().getDisplayMetrics() != null) {
+                return (int) (dp * Resources.getSystem().getDisplayMetrics().scaledDensity);
+            }
+        } catch (Throwable ignored) {
+        }
+        return dp;
     }
 
     public static int dpToPx(final int dp) {
-        return (int) (dp * Resources.getSystem().getDisplayMetrics().density);
+        return (int) (dp * densityOrDefault());
     }
 
     public static int pxToDp(final int px) {
-        return (int) (px / Resources.getSystem().getDisplayMetrics().density);
+        return (int) (px / densityOrDefault());
     }
 
     @TargetApi(Build.VERSION_CODES.JELLY_BEAN_MR1)
     public static int screenWidth() {
-        return Resources.getSystem().getDisplayMetrics().widthPixels;
+        try {
+            if (Resources.getSystem() != null && Resources.getSystem().getDisplayMetrics() != null) {
+                return Resources.getSystem().getDisplayMetrics().widthPixels;
+            }
+        } catch (Throwable ignored) {
+        }
+        return 1080;
     }
 
     public static float getRefreshRate() {
@@ -116,7 +139,13 @@ public class Dips {
     }
 
     public static int screenHeight() {
-        return Resources.getSystem().getDisplayMetrics().heightPixels;
+        try {
+            if (Resources.getSystem() != null && Resources.getSystem().getDisplayMetrics() != null) {
+                return Resources.getSystem().getDisplayMetrics().heightPixels;
+            }
+        } catch (Throwable ignored) {
+        }
+        return 1920;
     }
 
     public static int screenWidthDP() {
@@ -149,16 +178,25 @@ public class Dips {
     }
 
     public static boolean isXLargeScreen() {
-        int size = Resources.getSystem().getConfiguration().screenLayout & Configuration.SCREENLAYOUT_SIZE_MASK;
-        // return size == Configuration.SCREENLAYOUT_SIZE_LARGE || size ==
-        // Configuration.SCREENLAYOUT_SIZE_XLARGE;
-        return size == Configuration.SCREENLAYOUT_SIZE_XLARGE;
-
+        try {
+            if (Resources.getSystem() != null && Resources.getSystem().getConfiguration() != null) {
+                int size = Resources.getSystem().getConfiguration().screenLayout & Configuration.SCREENLAYOUT_SIZE_MASK;
+                return size == Configuration.SCREENLAYOUT_SIZE_XLARGE;
+            }
+        } catch (Throwable ignored) {
+        }
+        return false;
     }
 
     public static boolean isLargeOrXLargeScreen() {
-        int size = Resources.getSystem().getConfiguration().screenLayout & Configuration.SCREENLAYOUT_SIZE_MASK;
-        return size == Configuration.SCREENLAYOUT_SIZE_LARGE || size == Configuration.SCREENLAYOUT_SIZE_XLARGE;
+        try {
+            if (Resources.getSystem() != null && Resources.getSystem().getConfiguration() != null) {
+                int size = Resources.getSystem().getConfiguration().screenLayout & Configuration.SCREENLAYOUT_SIZE_MASK;
+                return size == Configuration.SCREENLAYOUT_SIZE_LARGE || size == Configuration.SCREENLAYOUT_SIZE_XLARGE;
+            }
+        } catch (Throwable ignored) {
+        }
+        return false;
     }
 
     public static boolean isSystemAutoRotation(Context c) {
