@@ -1154,8 +1154,8 @@ public class FileMetaAdapter extends AppRecycleAdapter<FileMeta, RecyclerView.Vi
     public class FileMetaViewHolder extends ContextViewHolder {
         public TextView title, author, path, browserExt, size, date, series, idPercentText;
         public LinearLayout tags;
-        public ImageView image, star, signIcon, menu, cloudImage;
-        public View authorParent, progresLayout, parent, remove, layoutBootom, infoLayout, idProgressBg, imageParent;
+        public ImageView image, star, signIcon, menu, cloudImage, editorialSelectCheck;
+        public View authorParent, progresLayout, parent, remove, layoutBootom, infoLayout, idProgressBg, imageParent, editorialSelectBorder;
         /** What the card looks like when it carries a title, kept so covers can drop it. */
         private int cardColor;
         private float cardElevation;

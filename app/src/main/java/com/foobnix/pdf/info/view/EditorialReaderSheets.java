@@ -178,7 +178,7 @@ public final class EditorialReaderSheets {
             View ind = new View(activity);
             tabIndicators[i] = ind;
             tabCol.addView(ind, new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, Dips.dpToPx(2.5f)));
+                    ViewGroup.LayoutParams.MATCH_PARENT, Dips.dpToPx(3)));
 
             tabStrip.addView(tabCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         }
@@ -382,7 +382,7 @@ public final class EditorialReaderSheets {
         GradientDrawable gd = new GradientDrawable();
         gd.setColor(bgCol);
         gd.setCornerRadius(Dips.dpToPx(14));
-        gd.setStroke(Dips.dpToPx(selected ? 2.5f : 1f), selected ? ROSE : Color.parseColor("#DED7D9"));
+        gd.setStroke(Dips.dpToPx(selected ? 3 : 1), selected ? ROSE : Color.parseColor("#DED7D9"));
         card.setBackground(gd);
     }
 
@@ -1419,7 +1419,7 @@ public final class EditorialReaderSheets {
         View headerRoot = activity.findViewById(R.id.editorialReaderHeader);
         if (headerRoot == null) return;
         boolean dark = !AppState.get().isDayNotInvert;
-        int bg = dark ? Color.parseColor("#1D1A1C") : SURFACE;
+        int bg = dark ? Color.parseColor("#1D1A1C") : CREAM;
         int ink = dark ? Color.parseColor("#F5F0F1") : INK;
         int iconColor = dark ? Color.parseColor("#CFC7C9") : Color.parseColor("#555052");
         int div = dark ? Color.parseColor("#322C2F") : DIVIDER;

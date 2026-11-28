@@ -14,8 +14,78 @@
         android:paddingTop="6dip"
         android:paddingBottom="4dip">
 
-        <!-- Row 1: Search books... + Sort / Refresh / View / Overflow -->
+        <!-- Multi-Select Action Bar (Screenshot 09-13-07: X | N selected | Select-All | Star | Tag | Delete) -->
         <LinearLayout
+            android:id="@+id/editorialMultiSelectBar"
+            android:layout_width="match_parent"
+            android:layout_height="48dip"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingLeft="8dip"
+            android:paddingRight="8dip"
+            android:visibility="gone">
+
+            <ImageView
+                android:id="@+id/multiSelectClose"
+                android:layout_width="38dip"
+                android:layout_height="38dip"
+                android:background="?android:attr/selectableItemBackgroundBorderless"
+                android:padding="8dip"
+                android:src="@drawable/ic_editorial_close"
+                android:tint="#2A2728" />
+
+            <TextView
+                android:id="@+id/multiSelectCountText"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginLeft="8dip"
+                android:layout_weight="1"
+                android:fontFamily="serif"
+                android:singleLine="true"
+                android:text="0 selected"
+                android:textColor="#2A2728"
+                android:textSize="17sp" />
+
+            <ImageView
+                android:id="@+id/multiSelectAll"
+                android:layout_width="38dip"
+                android:layout_height="38dip"
+                android:background="?android:attr/selectableItemBackgroundBorderless"
+                android:padding="8dip"
+                android:src="@drawable/ic_editorial_select_all"
+                android:tint="#3D3839" />
+
+            <ImageView
+                android:id="@+id/multiSelectStar"
+                android:layout_width="38dip"
+                android:layout_height="38dip"
+                android:background="?android:attr/selectableItemBackgroundBorderless"
+                android:padding="8dip"
+                android:src="@drawable/ic_editorial_star_outline"
+                android:tint="#3D3839" />
+
+            <ImageView
+                android:id="@+id/multiSelectTag"
+                android:layout_width="38dip"
+                android:layout_height="38dip"
+                android:background="?android:attr/selectableItemBackgroundBorderless"
+                android:padding="8dip"
+                android:src="@drawable/ic_editorial_tag_outline"
+                android:tint="#3D3839" />
+
+            <ImageView
+                android:id="@+id/multiSelectDelete"
+                android:layout_width="38dip"
+                android:layout_height="38dip"
+                android:background="?android:attr/selectableItemBackgroundBorderless"
+                android:padding="8dip"
+                android:src="@drawable/ic_editorial_trash"
+                android:tint="#C94A56" />
+        </LinearLayout>
+
+        <!-- Row 1: Search books... + Sort / View / Overflow -->
+        <LinearLayout
+            android:id="@+id/editorialSearchTopRow"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:gravity="center_vertical"
@@ -110,13 +180,13 @@
                 <ImageView
                     android:id="@+id/sortBy"
                     style="@style/buttonTop"
-                    android:layout_width="@dimen/wh_button"
-                    android:layout_height="@dimen/wh_button"
-                    android:background="@drawable/bg_round_press"
+                    android:layout_width="36dip"
+                    android:layout_height="36dip"
+                    android:background="?android:attr/selectableItemBackgroundBorderless"
                     android:clickable="true"
                     android:contentDescription="@string/cd_sort_results"
-                    android:padding="6dip"
-                    android:src="@drawable/glyphicons_476_sort_attributes"
+                    android:padding="7dip"
+                    android:src="@drawable/ic_editorial_sliders"
                     android:tint="@color/editorial_ink_primary" />
 
                 <ImageView
@@ -134,11 +204,12 @@
                 <ImageView
                     android:id="@+id/onGridList"
                     style="@style/buttonTop"
-                    android:layout_width="@dimen/wh_button"
-                    android:layout_height="@dimen/wh_button"
-                    android:padding="6dip"
+                    android:layout_width="36dip"
+                    android:layout_height="36dip"
+                    android:background="?android:attr/selectableItemBackgroundBorderless"
+                    android:padding="7dip"
                     android:contentDescription="@string/cd_view_menu"
-                    android:src="@drawable/glyphicons_157_thumbnails"
+                    android:src="@drawable/ic_editorial_grid_2x2"
                     android:tint="@color/editorial_ink_primary" />
 
                 <ImageView
@@ -150,17 +221,18 @@
                     android:padding="6dip"
                     android:contentDescription="@string/update_library"
                     android:src="@drawable/glyphicons_82_refresh"
-                    android:tint="@color/editorial_ink_primary" />
+                    android:tint="@color/editorial_ink_primary"
+                    android:visibility="gone" />
 
                 <ImageView
                     android:id="@+id/menu2"
                     android:layout_width="34dip"
-                    android:layout_height="@dimen/wh_button"
+                    android:layout_height="36dip"
                     android:adjustViewBounds="true"
-                    android:background="@drawable/bg_round_press"
+                    android:background="?android:attr/selectableItemBackgroundBorderless"
                     android:contentDescription="@string/cd_application_menu"
                     android:cropToPadding="true"
-                    android:padding="6dip"
+                    android:padding="7dip"
                     android:src="@drawable/glyphicons_498_more_vertical"
                     android:tint="@color/editorial_ink_primary"
                     android:visibility="visible" />

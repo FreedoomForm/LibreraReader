@@ -580,7 +580,7 @@ public class PageImaveView extends View {
             final Paint linePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
             linePaint.setStyle(Style.STROKE);
             if (sentenceLines != null && !sentenceLines.isEmpty()) {
-                linePaint.setStrokeWidth(Dips.dpToPx(1.5f));
+                linePaint.setStrokeWidth(Dips.dpToPx(2));
                 linePaint.setColor(sentenceFillColor);
                 for (RectF sr : sentenceLines) {
                     if (sr == null) continue;
@@ -590,7 +590,7 @@ public class PageImaveView extends View {
             }
             if (activeWord != null) {
                 RectF w = transform(activeWord, 0);
-                linePaint.setStrokeWidth(Dips.dpToPx(2.5f));
+                linePaint.setStrokeWidth(Dips.dpToPx(3));
                 linePaint.setColor(wordAccentColor);
                 c.drawLine(w.left, w.bottom + Dips.dpToPx(1), w.right, w.bottom + Dips.dpToPx(1), linePaint);
             }

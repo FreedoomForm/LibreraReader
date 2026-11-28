@@ -122,11 +122,13 @@ public class SearchFragment2 extends UIFragment<FileMeta> {
     public int rememberPos = 0;
     FileMetaAdapter searchAdapter;
     AuthorsAdapter2 authorsAdapter;
-    TextView countBooks, layoutErrorOnRestart, editorialFilterByTag;
+    TextView countBooks, layoutErrorOnRestart, editorialFilterByTag, multiSelectCountText;
     Handler handler;
     ImageView sortBy, sortOrder, myAutoCompleteImage, cleanFilter, menu2, editorialSearchIcon,
-            editorialFilterFavorites, editorialFilterSeries, fabImportBook;
-    View onRefresh, secondTopPanel, layoutError, editorialSearchContainer, editorialEmptyLibraryState;
+            editorialFilterFavorites, editorialFilterSeries, fabImportBook,
+            multiSelectClose, multiSelectAll, multiSelectStar, multiSelectTag, multiSelectDelete;
+    View onRefresh, secondTopPanel, layoutError, editorialSearchContainer, editorialEmptyLibraryState,
+            editorialMultiSelectBar, editorialSearchTopRow, editorialFilterStrip;
     AutoCompleteTextView searchEditText;
     int countTitles = 0;
     Runnable hideKeyboard = new Runnable() {
@@ -463,6 +465,15 @@ public class SearchFragment2 extends UIFragment<FileMeta> {
         editorialFilterByTag = (TextView) view.findViewById(R.id.editorialFilterByTag);
         editorialEmptyLibraryState = view.findViewById(R.id.editorialEmptyLibraryState);
         fabImportBook = (ImageView) view.findViewById(R.id.fabImportBook);
+        editorialMultiSelectBar = view.findViewById(R.id.editorialMultiSelectBar);
+        editorialSearchTopRow = view.findViewById(R.id.editorialSearchTopRow);
+        editorialFilterStrip = view.findViewById(R.id.editorialFilterStrip);
+        multiSelectCountText = (TextView) view.findViewById(R.id.multiSelectCountText);
+        multiSelectClose = (ImageView) view.findViewById(R.id.multiSelectClose);
+        multiSelectAll = (ImageView) view.findViewById(R.id.multiSelectAll);
+        multiSelectStar = (ImageView) view.findViewById(R.id.multiSelectStar);
+        multiSelectTag = (ImageView) view.findViewById(R.id.multiSelectTag);
+        multiSelectDelete = (ImageView) view.findViewById(R.id.multiSelectDelete);
         countBooks = (TextView) view.findViewById(R.id.countBooks);
         onRefresh = view.findViewById(R.id.onRefresh);
         onRefresh.setActivated(true);

@@ -133,7 +133,7 @@ adb shell input keyevent KEYCODE_BACK
 sleep 1
 
 # Filter by tag bottom sheet (09-12-43)
-tap_id "filterByTagChip"
+tap_id "editorialFilterByTag"
 sleep 2
 snap "03_library_tag_sheet"
 adb shell input keyevent KEYCODE_BACK
