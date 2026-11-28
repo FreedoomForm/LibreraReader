@@ -1210,6 +1210,40 @@ public class HorizontalViewActivity extends AdsFragmentActivity {
                     }
 
                     HypenPanelHelper.init(parentParent, dc);
+                    View hypPanel = findViewById(R.id.showHypenLangPanel);
+                    if (hypPanel != null) {
+                        hypPanel.setVisibility(View.GONE);
+                    }
+                    com.foobnix.pdf.info.view.EditorialReaderSheets.bindEditorialReaderHeader(
+                            HorizontalViewActivity.this,
+                            dc,
+                            anchor,
+                            new Runnable() {
+                                @Override
+                                public void run() {
+                                    if (onClose != null) {
+                                        onClose.performClick();
+                                    } else {
+                                        finish();
+                                    }
+                                }
+                            },
+                            new Runnable() {
+                                @Override
+                                public void run() {
+                                    if (onRefresh != null) {
+                                        onRefresh.run();
+                                    }
+                                    if (dc != null && dc.isTextFormat()) {
+                                        dc.restartActivity();
+                                    } else {
+                                        reloadDoc.run();
+                                    }
+                                }
+                            }
+                    );
+                    com.foobnix.pdf.info.view.EditorialReaderSheets.applyEditorialHeaderTheme(HorizontalViewActivity.this);
+                    com.foobnix.pdf.info.view.EditorialReaderSheets.updateEditorialHeaderTitle(HorizontalViewActivity.this, dc, dc.getTitle());
 
                 }
 
@@ -1913,6 +1947,7 @@ public class HorizontalViewActivity extends AdsFragmentActivity {
         showPlaylistClose(true);
         titleTxt.setText(dc.getTitle());
         pannelBookTitle.setText(dc.getTitle());
+        com.foobnix.pdf.info.view.EditorialReaderSheets.updateEditorialHeaderTitle(this, dc, dc.getTitle());
         // The cover of the book now open, drawn into the mark in front of its title.
         if (bookCover != null && dc.getCurrentBook() != null) {
             IMG.getCoverPageWithEffect(this, dc.getCurrentBook().getPath(), null).into(bookCover);
@@ -1980,8 +2015,7 @@ public class HorizontalViewActivity extends AdsFragmentActivity {
 
     private void tinUI() {
         // The bars are painted first: on Ink a mark takes its colour from the surface under it.
-        TintUtil.setTintBgSimple(actionBar, AppState.get().transparencyUI);
-        TintUtil.setTintBgSimple(bottomBar, AppState.get().transparencyUI);
+        com.foobnix.pdf.info.view.EditorialReaderSheets.applyEditorialHeaderTheme(this);
         TxtUtils.updateAllLinks(parentParent);
         // TintUtil.setBackgroundFillColorBottomRight(ttsActive,
         // ColorUtils.setAlphaComponent(TintUtil.color, 230));
@@ -2213,9 +2247,9 @@ public class HorizontalViewActivity extends AdsFragmentActivity {
 
         if (!animated || AppState.get().appTheme == AppState.THEME_INK) {
             actionBar.setVisibility(AppState.get().isEditMode ? View.VISIBLE : View.GONE);
-            bottomBar.setVisibility(AppState.get().isEditMode ? View.VISIBLE : View.GONE);
+            bottomBar.setVisibility(View.GONE);
             if (seekLine != null) {
-                seekLine.setVisibility(AppState.get().isEditMode && AppState.get().isShowBottomSeekBar ? View.VISIBLE : View.GONE);
+                seekLine.setVisibility(View.GONE);
             }
             //adFrame.setVisibility(AppState.get().isEditMode ? View.VISIBLE : View.GONE);
 
@@ -2241,9 +2275,9 @@ public class HorizontalViewActivity extends AdsFragmentActivity {
             DocumentController.turnOnButtons(this);
 
             actionBar.startAnimation(showActoinBar);
-            bottomBar.startAnimation(showBottomBar);
+            bottomBar.setVisibility(View.GONE);
 
-            showBottomBar.setAnimationListener(new AnimationListener() {
+            showActoinBar.setAnimationListener(new AnimationListener() {
 
                 @Override
                 public void onAnimationStart(final Animation animation) {
@@ -2257,9 +2291,9 @@ public class HorizontalViewActivity extends AdsFragmentActivity {
                 public void onAnimationEnd(final Animation animation) {
                     try {
                         actionBar.setVisibility(View.VISIBLE);
-                        bottomBar.setVisibility(View.VISIBLE);
+                        bottomBar.setVisibility(View.GONE);
                         if (seekLine != null) {
-                            seekLine.setVisibility(AppState.get().isShowBottomSeekBar ? View.VISIBLE : View.GONE);
+                            seekLine.setVisibility(View.GONE);
                         }
                         //adFrame.setVisibility(View.VISIBLE);
                         ///adFrame.setTag(null);
@@ -2278,9 +2312,9 @@ public class HorizontalViewActivity extends AdsFragmentActivity {
             DocumentController.turnOffButtons(this);
 
             actionBar.startAnimation(hideActionBar);
-            bottomBar.startAnimation(hideBottomBar);
+            bottomBar.setVisibility(View.GONE);
 
-            hideBottomBar.setAnimationListener(new AnimationListener() {
+            hideActionBar.setAnimationListener(new AnimationListener() {
 
                 @Override
                 public void onAnimationStart(final Animation animation) {

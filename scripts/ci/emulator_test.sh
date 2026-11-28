@@ -69,14 +69,34 @@ if [ "$FATALS" != "0" ]; then
 fi
 
 mkdir -p ui-proof
-adb shell uiautomator dump /sdcard/ui.xml || true
-adb pull /sdcard/ui.xml ui.xml || true
-cp -f ui.xml ui-proof/ui.xml 2>/dev/null || true
+adb shell settings put global hide_error_dialogs 1 || true
+adb shell am force-stop com.google.android.apps.nexuslauncher 2>/dev/null || true
 
 # ---------- UI Automation Helpers ----------
 dump_ui() {
-  adb shell uiautomator dump /sdcard/uidump.xml >/dev/null 2>&1 || true
-  adb pull /sdcard/uidump.xml uidump.xml >/dev/null 2>&1 || true
+  for attempt in 1 2 3; do
+    adb shell uiautomator dump /sdcard/uidump.xml >/dev/null 2>&1 || true
+    adb pull /sdcard/uidump.xml uidump.xml >/dev/null 2>&1 || true
+    if grep -q "aerr_close\|isn't responding\|keeps stopping" uidump.xml 2>/dev/null; then
+      echo "Dismissing system ANR/crash dialog..."
+      python3 - <<'PY'
+import os, re, subprocess
+xml = open('uidump.xml', errors='ignore').read() if os.path.exists('uidump.xml') else ''
+for rid in ('android:id/aerr_close', 'android:id/aerr_wait', 'android:id/button1'):
+    for node in re.findall(r'<node [^>]+>', xml):
+        if f'resource-id="{rid}"' in node:
+            m = re.search(r'bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', node)
+            if m:
+                x = (int(m.group(1)) + int(m.group(3))) // 2
+                y = (int(m.group(2)) + int(m.group(4))) // 2
+                subprocess.run(['adb', 'shell', 'input', 'tap', str(x), str(y)])
+                raise SystemExit(0)
+PY
+      sleep 1
+    else
+      break
+    fi
+  done
 }
 
 tap_id() {
@@ -161,12 +181,16 @@ PY
 
 snap() {
   local name="$1"
+  dump_ui
   adb exec-out screencap -p > "ui-proof/${name}.png" || true
   ls -lh "ui-proof/${name}.png" || true
 }
 
 # ---------- 1a. Library + Popups + Multi-Select + More Tab ----------
 # 01: Clean Library Grid (3 sample EPUBs, search pill, star/series/+ filter by tag, + FAB, flush bottom bar)
+dump_ui
+cp -f uidump.xml ui.xml 2>/dev/null || true
+cp -f uidump.xml ui-proof/ui.xml 2>/dev/null || true
 snap "01_library_grid"
 
 # 02: Sort popup card ("Sort by title (A-Z)", etc.)
@@ -218,14 +242,17 @@ adb shell am start -a android.intent.action.VIEW \
   -t "text/plain" || true
 sleep 20
 adb shell dumpsys activity activities 2>/dev/null | grep -m1 -i "ResumedActivity" || true
-adb shell uiautomator dump /sdcard/ui-reader.xml || true
-adb pull /sdcard/ui-reader.xml ui-reader.xml || true
-cp -f ui-reader.xml ui-proof/ui-reader.xml 2>/dev/null || true
+dump_ui
+cp -f uidump.xml ui-reader.xml 2>/dev/null || true
+cp -f uidump.xml ui-proof/ui-reader.xml 2>/dev/null || true
 
 # Ensure reader chrome (header + TTS dock) is visible; if editorialReaderHeader isn't in ui-reader.xml, tap center once
 if ! grep -q "editorialReaderHeader" ui-reader.xml 2>/dev/null; then
   adb shell input tap 540 1100
   sleep 2
+  dump_ui
+  cp -f uidump.xml ui-reader.xml 2>/dev/null || true
+  cp -f uidump.xml ui-proof/ui-reader.xml 2>/dev/null || true
 fi
 
 # 06: Reader Header + Text Page

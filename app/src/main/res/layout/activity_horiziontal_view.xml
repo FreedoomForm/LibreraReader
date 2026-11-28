@@ -456,7 +456,7 @@
             <include
                 android:id="@+id/showHypenLangPanel"
                 layout="@layout/layout_hypen_panel"
-                android:visibility="visible" />
+                android:visibility="gone" />
 
         </LinearLayout>
 

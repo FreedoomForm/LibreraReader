@@ -28,6 +28,10 @@ public class HypenPanelHelper {
 
     public static void init(View parent, DocumentController dc) {
         View hyphenPanel = parent.findViewById(R.id.showHypenLangPanel);
+        if (hyphenPanel != null && parent.getRootView().findViewById(R.id.editorialReaderHeader) != null) {
+            hyphenPanel.setVisibility(View.GONE);
+            return;
+        }
         // Nothing is painted here. The notice stands inside the action bar, which is already
         // drawn in the chrome's colour and held back by the reader's transparency; a second
         // coat of the same tint over that one only comes out darker than the bar it sits in.

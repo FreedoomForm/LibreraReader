@@ -235,6 +235,27 @@ public abstract class DocumentController {
         return isReader(a) && AppState.get().fullScreenMode != AppState.FULL_SCREEN_NORMAL && AppState.get().isEditMode;
     }
 
+    private static boolean shouldUseLightSystemBars(final Activity a) {
+        if (isReader(a)) {
+            return AppState.get().isDayNotInvert;
+        }
+        return AppState.get().appTheme == AppState.THEME_LIGHT && !AppState.get().tapPositionTop;
+    }
+
+    public static void syncSystemBarIconContrast(final Activity a) {
+        if (a == null) return;
+        try {
+            boolean light = shouldUseLightSystemBars(a);
+            androidx.core.view.WindowInsetsControllerCompat wic =
+                    androidx.core.view.WindowCompat.getInsetsController(a.getWindow(), a.getWindow().getDecorView());
+            if (wic != null) {
+                wic.setAppearanceLightStatusBars(light);
+                wic.setAppearanceLightNavigationBars(light);
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
     private static void runBarsOverPanels(final Activity a) {
         try {
             a.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
@@ -242,9 +263,17 @@ public abstract class DocumentController {
             a.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_TRANSLUCENT_STATUS);
 
             final View decorView = a.getWindow().getDecorView();
-            decorView.setSystemUiVisibility(View.SYSTEM_UI_FLAG_LAYOUT_STABLE
-                                                    | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
-                                                    | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN);
+            int flags = View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                    | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                    | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && shouldUseLightSystemBars(a)) {
+                flags |= View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && shouldUseLightSystemBars(a)) {
+                flags |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+            }
+            decorView.setSystemUiVisibility(flags);
+            syncSystemBarIconContrast(a);
         } catch (Exception e) {
             LOG.e(e);
         }
@@ -279,9 +308,17 @@ public abstract class DocumentController {
             // The bars come back and the page goes on running under them: the flags that put
             // them away are dropped, the ones the page was laid out under them with are kept.
             final View decorView = a.getWindow().getDecorView();
-            decorView.setSystemUiVisibility(View.SYSTEM_UI_FLAG_LAYOUT_STABLE
-                                                    | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
-                                                    | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN);
+            int flags = View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                    | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                    | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && shouldUseLightSystemBars(a)) {
+                flags |= View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && shouldUseLightSystemBars(a)) {
+                flags |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+            }
+            decorView.setSystemUiVisibility(flags);
+            syncSystemBarIconContrast(a);
 
         } catch (Exception e) {
             LOG.e(e);

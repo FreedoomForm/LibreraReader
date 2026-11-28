@@ -1433,6 +1433,7 @@ public final class EditorialReaderSheets {
         } catch (Exception ignored) {
         }
         if (TxtUtils.isNotEmpty(title)) {
+            title = title.replace('_', ' ');
             titleTv.setText(title);
         }
     }
