@@ -79,7 +79,7 @@ public final class TtsPageDiskCache {
             safeText = safeText.substring(0, 9000);
         }
         String safePrompt = customPrompt == null ? "" : customPrompt.trim();
-        String raw = "v2|" + (bookPath == null ? "" : bookPath)
+        String raw = "v3|" + (bookPath == null ? "" : bookPath)
                 + "|p=" + pageNumber
                 + "|t=" + safeText.hashCode() + ":" + safeText.length()
                 + "|pr=" + safePrompt;
@@ -227,7 +227,7 @@ public final class TtsPageDiskCache {
                 : "en-US-AndrewMultilingualNeural";
         int speedKey = Math.round(Math.max(0.25f, Math.min(2.5f, speed)) * 100f);
         int pitchKey = Math.round(Math.max(0.5f, Math.min(2.0f, pitch)) * 100f);
-        String raw = "v1|voice=" + safeVoice
+        String raw = "v2|voice=" + safeVoice
                 + "|spd=" + speedKey
                 + "|pit=" + pitchKey
                 + "|txt=" + (text == null ? "" : text.trim());

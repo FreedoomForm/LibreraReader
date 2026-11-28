@@ -86,10 +86,25 @@ public final class GemmaPageReader {
         return "";
     }
 
-    // Cache only the most recently analyzed page so Pause/Resume on the SAME page is instant.
-    // Never pre-fetches other pages.
-    private static volatile String lastCacheKey = null;
-    private static volatile PageResult lastCacheResult = null;
+    // Small thread-safe LRU cache (current page + prefetched next page) + in-flight deduplication
+    // so if page N+1 prefetch is still in flight when page N finishes, page N+1 joins the existing
+    // call instead of sending a duplicate Gemini request!
+    private static final int MEM_CACHE_MAX = 4;
+    private static final java.util.Map<String, PageResult> memCache =
+            java.util.Collections.synchronizedMap(new java.util.LinkedHashMap<String, PageResult>(8, 0.75f, true) {
+                @Override
+                protected boolean removeEldestEntry(java.util.Map.Entry<String, PageResult> eldest) {
+                    return size() > MEM_CACHE_MAX;
+                }
+            });
+    private static final java.util.concurrent.ConcurrentHashMap<String, InFlightCall> inFlightCalls =
+            new java.util.concurrent.ConcurrentHashMap<String, InFlightCall>();
+
+    private static final class InFlightCall {
+        final java.util.concurrent.CountDownLatch latch = new java.util.concurrent.CountDownLatch(1);
+        volatile PageResult result;
+        volatile IOException error;
+    }
 
     public static final class Segment {
         public final boolean isVisual;
@@ -141,8 +156,7 @@ public final class GemmaPageReader {
     }
 
     public static void clearCache() {
-        lastCacheKey = null;
-        lastCacheResult = null;
+        memCache.clear();
     }
 
     public static boolean isPageCachedOnDisk(
@@ -151,7 +165,7 @@ public final class GemmaPageReader {
             final String rawText,
             final String customPrompt) {
         String diskKey = TtsPageDiskCache.buildGemmaKey(bookPath, pageNumber, rawText, customPrompt);
-        if (diskKey.equals(lastCacheKey) && lastCacheResult != null) {
+        if (memCache.containsKey(diskKey)) {
             return true;
         }
         return TtsPageDiskCache.hasGemmaPage(diskKey);
@@ -166,6 +180,19 @@ public final class GemmaPageReader {
             final String configuredVoice,
             final String customPrompt,
             final EdgeTtsClient.CancelCheck cancel) throws IOException {
+        return analyzePage(apiKey, bookPath, pageNumber, pageJpegBytes, rawText, configuredVoice, customPrompt, "", cancel);
+    }
+
+    public static PageResult analyzePage(
+            final String apiKey,
+            final String bookPath,
+            final int pageNumber,
+            final byte[] pageJpegBytes,
+            final String rawText,
+            final String configuredVoice,
+            final String customPrompt,
+            final String previousPageSpokenSummary,
+            final EdgeTtsClient.CancelCheck cancel) throws IOException {
 
         if (cancel != null && cancel.isCancelled()) {
             throw new CancelledException();
@@ -176,15 +203,15 @@ public final class GemmaPageReader {
         final String safePrompt = customPrompt == null ? "" : customPrompt.trim();
         final String diskKey = TtsPageDiskCache.buildGemmaKey(bookPath, pageNumber, safeText, safePrompt);
 
-        if (diskKey.equals(lastCacheKey) && lastCacheResult != null) {
-            return lastCacheResult;
+        PageResult memHit = memCache.get(diskKey);
+        if (memHit != null && !memHit.segments.isEmpty()) {
+            return memHit;
         }
 
         PageResult diskCached = TtsPageDiskCache.getGemmaPage(diskKey);
         if (diskCached != null && !diskCached.segments.isEmpty()) {
             LOG.d("GemmaPageReader disk cache HIT for page", pageNumber);
-            lastCacheKey = diskKey;
-            lastCacheResult = diskCached;
+            memCache.put(diskKey, diskCached);
             return diskCached;
         }
 
@@ -192,157 +219,224 @@ public final class GemmaPageReader {
             throw new AuthException("Gemini API key is empty");
         }
 
-        final String requestJson = buildRequestJson(pageJpegBytes, safeText, configuredVoice, safePrompt);
-        final String cleanKey = apiKey.trim();
-
-        int attempt = 0;
-        while (true) {
-            if (cancel != null && cancel.isCancelled()) {
-                throw new CancelledException();
-            }
-            attempt++;
-            final AtomicReference<Call> callRef = new AtomicReference<Call>();
-            try {
-                Request req = new Request.Builder()
-                        .url(ENDPOINT)
-                        .header("Content-Type", "application/json")
-                        .header("x-goog-api-key", cleanKey)
-                        .post(RequestBody.create(JSON_MEDIA, requestJson))
-                        .build();
-
-                Call call = HTTP_CLIENT.newCall(req);
-                callRef.set(call);
-
-                // Monitor cancellation while HTTP call is in flight
-                Thread watcher = null;
-                final boolean[] callFinished = new boolean[]{false};
-                if (cancel != null) {
-                    watcher = new Thread(new Runnable() {
-                        @Override
-                        public void run() {
-                            while (!callFinished[0]) {
-                                if (cancel.isCancelled()) {
-                                    Call c = callRef.get();
-                                    if (c != null) {
-                                        c.cancel();
-                                    }
-                                    return;
-                                }
-                                try {
-                                    Thread.sleep(120);
-                                } catch (InterruptedException ignored) {
-                                    return;
-                                }
-                            }
-                        }
-                    }, "gemma-cancel-watch");
-                    watcher.start();
-                }
-
-                int statusCode;
-                String respBody;
-                try (Response resp = call.execute()) {
-                    statusCode = resp.code();
-                    respBody = resp.body() != null ? resp.body().string() : "";
-                } finally {
-                    callFinished[0] = true;
-                }
-
-                if (cancel != null && cancel.isCancelled()) {
-                    throw new CancelledException();
-                }
-
-                if (statusCode >= 200 && statusCode < 300) {
-                    PageResult parsed = parseGeminiResponse(respBody, safePrompt);
-                    if (parsed != null && !parsed.segments.isEmpty()) {
-                        lastCacheKey = diskKey;
-                        lastCacheResult = parsed;
-                        TtsPageDiskCache.putGemmaPage(diskKey, parsed);
-                        return parsed;
-                    }
-                    // Empty/malformed output on 200 - retry cleanly once or twice, otherwise fail over
-                    if (attempt >= 3) {
-                        throw new IOException("Gemma returned empty segments");
-                    }
-                } else if (statusCode == 400 || statusCode == 401 || statusCode == 403 || statusCode == 404) {
-                    throw new AuthException("Gemini API error (" + statusCode + "): " + extractApiError(respBody));
-                } else {
-                    // 503 high demand, 429 rate limit, 500/502/504 transient errors -> retry indefinitely
-                    LOG.d("GemmaPageReader retryable HTTP", statusCode, "attempt", attempt);
-                }
-            } catch (AuthException ae) {
-                throw ae;
-            } catch (CancelledException ce) {
-                throw ce;
-            } catch (IOException ioe) {
-                if (cancel != null && cancel.isCancelled()) {
-                    throw new CancelledException();
-                }
-                LOG.d("GemmaPageReader network/retryable error attempt", attempt, ioe.getMessage());
-            }
-
-            // Exponential backoff capped at 10s (sliced every 150ms for instant pause/stop responsiveness)
-            long delayMs = Math.min(10_000L, 1_500L * (1L << Math.min(attempt - 1, 3)));
-            long end = System.currentTimeMillis() + delayMs;
-            while (System.currentTimeMillis() < end) {
+        // Deduplicate concurrent requests for the exact same page (e.g. background prefetch of page N+1
+        // still in flight when page N finishes reading -> join the in-flight call!)
+        InFlightCall existing = inFlightCalls.get(diskKey);
+        if (existing != null) {
+            LOG.d("GemmaPageReader joining in-flight prefetch for page", pageNumber);
+            while (existing.latch.getCount() > 0) {
                 if (cancel != null && cancel.isCancelled()) {
                     throw new CancelledException();
                 }
                 try {
-                    Thread.sleep(150);
+                    if (existing.latch.await(120, TimeUnit.MILLISECONDS)) {
+                        break;
+                    }
                 } catch (InterruptedException ie) {
                     Thread.currentThread().interrupt();
                     throw new CancelledException();
                 }
             }
+            if (existing.result != null && !existing.result.segments.isEmpty()) {
+                return existing.result;
+            }
+            // If the earlier prefetch was cancelled or failed transiently, fall through and run cleanly
+        }
+
+        final InFlightCall myCall = new InFlightCall();
+        InFlightCall raced = inFlightCalls.putIfAbsent(diskKey, myCall);
+        if (raced != null) {
+            while (raced.latch.getCount() > 0) {
+                if (cancel != null && cancel.isCancelled()) {
+                    throw new CancelledException();
+                }
+                try {
+                    if (raced.latch.await(120, TimeUnit.MILLISECONDS)) {
+                        break;
+                    }
+                } catch (InterruptedException ie) {
+                    Thread.currentThread().interrupt();
+                    throw new CancelledException();
+                }
+            }
+            if (raced.result != null && !raced.result.segments.isEmpty()) {
+                return raced.result;
+            }
+        }
+
+        try {
+            final String requestJson = buildRequestJson(
+                    pageJpegBytes, safeText, configuredVoice, safePrompt, previousPageSpokenSummary);
+            final String cleanKey = apiKey.trim();
+
+            int attempt = 0;
+            while (true) {
+                if (cancel != null && cancel.isCancelled()) {
+                    throw new CancelledException();
+                }
+                attempt++;
+                final AtomicReference<Call> callRef = new AtomicReference<Call>();
+                try {
+                    Request req = new Request.Builder()
+                            .url(ENDPOINT)
+                            .header("Content-Type", "application/json")
+                            .header("x-goog-api-key", cleanKey)
+                            .post(RequestBody.create(JSON_MEDIA, requestJson))
+                            .build();
+
+                    Call call = HTTP_CLIENT.newCall(req);
+                    callRef.set(call);
+
+                    // Monitor cancellation while HTTP call is in flight
+                    Thread watcher = null;
+                    final boolean[] callFinished = new boolean[]{false};
+                    if (cancel != null) {
+                        watcher = new Thread(new Runnable() {
+                            @Override
+                            public void run() {
+                                while (!callFinished[0]) {
+                                    if (cancel.isCancelled()) {
+                                        Call c = callRef.get();
+                                        if (c != null) {
+                                            c.cancel();
+                                        }
+                                        return;
+                                    }
+                                    try {
+                                        Thread.sleep(120);
+                                    } catch (InterruptedException ignored) {
+                                        return;
+                                    }
+                                }
+                            }
+                        }, "gemma-cancel-watch");
+                        watcher.start();
+                    }
+
+                    int statusCode;
+                    String respBody;
+                    try (Response resp = call.execute()) {
+                        statusCode = resp.code();
+                        respBody = resp.body() != null ? resp.body().string() : "";
+                    } finally {
+                        callFinished[0] = true;
+                    }
+
+                    if (cancel != null && cancel.isCancelled()) {
+                        throw new CancelledException();
+                    }
+
+                    if (statusCode >= 200 && statusCode < 300) {
+                        PageResult parsed = parseGeminiResponse(respBody, safePrompt);
+                        if (parsed != null && !parsed.segments.isEmpty()) {
+                            memCache.put(diskKey, parsed);
+                            TtsPageDiskCache.putGemmaPage(diskKey, parsed);
+                            myCall.result = parsed;
+                            return parsed;
+                        }
+                        if (attempt >= 3) {
+                            throw new IOException("Gemma returned empty segments");
+                        }
+                    } else if (statusCode == 400 || statusCode == 401 || statusCode == 403 || statusCode == 404) {
+                        throw new AuthException("Gemini API error (" + statusCode + "): " + extractApiError(respBody));
+                    } else {
+                        LOG.d("GemmaPageReader retryable HTTP", statusCode, "attempt", attempt);
+                    }
+                } catch (AuthException ae) {
+                    myCall.error = ae;
+                    throw ae;
+                } catch (CancelledException ce) {
+                    myCall.error = ce;
+                    throw ce;
+                } catch (IOException ioe) {
+                    if (cancel != null && cancel.isCancelled()) {
+                        CancelledException ce = new CancelledException();
+                        myCall.error = ce;
+                        throw ce;
+                    }
+                    LOG.d("GemmaPageReader network/retryable error attempt", attempt, ioe.getMessage());
+                }
+
+                long delayMs = Math.min(10_000L, 1_500L * (1L << Math.min(attempt - 1, 3)));
+                long end = System.currentTimeMillis() + delayMs;
+                while (System.currentTimeMillis() < end) {
+                    if (cancel != null && cancel.isCancelled()) {
+                        CancelledException ce = new CancelledException();
+                        myCall.error = ce;
+                        throw ce;
+                    }
+                    try {
+                        Thread.sleep(150);
+                    } catch (InterruptedException ie) {
+                        Thread.currentThread().interrupt();
+                        CancelledException ce = new CancelledException();
+                        myCall.error = ce;
+                        throw ce;
+                    }
+                }
+            }
+        } finally {
+            myCall.latch.countDown();
+            inFlightCalls.remove(diskKey, myCall);
         }
     }
 
-    private static String buildRequestJson(byte[] pageJpegBytes, String rawText, String configuredVoice, String customPrompt) {
+    private static String buildRequestJson(
+            byte[] pageJpegBytes,
+            String rawText,
+            String configuredVoice,
+            String customPrompt,
+            String previousPageSpokenSummary) {
         try {
             final boolean hasCustomPrompt = customPrompt != null && !customPrompt.trim().isEmpty();
+            final boolean hasPrevContext = previousPageSpokenSummary != null && !previousPageSpokenSummary.trim().isEmpty();
             StringBuilder prompt = new StringBuilder();
-            prompt.append("You are preparing a SINGLE book/PDF page for natural spoken narration via Microsoft Edge TTS layered with our Real-Time Character Audio DSP Filter.\n")
-                    .append("Inspect both the attached page image (if present) and the extracted OCR/HTML text below.\n\n")
+            prompt.append("You are preparing a SINGLE book/PDF page for natural, human-sounding spoken narration via Microsoft Edge Neural TTS paired with our Physical TD-PSOLA Vocal-Tract & Acoustic Studio Engine.\n")
+                    .append("Inspect the WHOLE page holistically — both the attached page image (illustrations, diagrams, captions, callouts, formulas) and the extracted text below — BEFORE writing any segment, so you understand the big picture and NEVER repeat yourself!\n\n")
                     .append("Tasks:\n")
                     .append("1. Detect the primary language in which this page should be spoken (`languageCode`, e.g. \"ru\", \"en\", \"uk\", \"de\", \"fr\", \"es\"). Match the page's language unless the user's custom instruction below explicitly asks for another language.\n")
                     .append("2. Recommend the best base Edge Neural voice matching that language and persona (`recommendedVoice`, e.g. \"ru-RU-DmitryNeural\", \"en-US-AndrewMultilingualNeural\", \"de-DE-FlorianMultilingualNeural\", \"de-DE-ConradNeural\", \"en-GB-RyanNeural\"). ")
-                    .append("Note: Edge `*MultilingualNeural` voices (such as `de-DE-FlorianMultilingualNeural`, `en-US-AndrewMultilingualNeural`, `fr-FR-RemyMultilingualNeural`) can speak ANY language while carrying subtle native vocal character!");
+                    .append("Note: Edge `*MultilingualNeural` voices (such as `de-DE-FlorianMultilingualNeural`, `en-US-AndrewMultilingualNeural`, `fr-FR-RemyMultilingualNeural`) can speak ANY language naturally while lending subtle native vocal character!");
             if (configuredVoice != null && !configuredVoice.trim().isEmpty()) {
                 prompt.append(" (User preferred base voice: ").append(configuredVoice.trim()).append(").");
             }
             prompt.append("\n")
-                    .append("3. Configure our Real-Time Audio DSP Voice Filter (`voiceFilter`) to sculpt the Edge TTS voice into the requested character or narrator in real time:\n")
-                    .append("   - Edge TTS alone cannot impersonate specific historical figures or character timbres, so our audio engine runs a live PCM DSP filter chain controlled by your `voiceFilter` JSON object:\n")
-                    .append("     * `pitch` (float 0.72..1.30, 1.0 = unchanged): fundamental voice pitch. Use ~0.85-0.90 for older/deeper male voices (e.g. Albert Einstein, wise professor), ~0.78-0.84 for deep dramatic bass, ~1.08-1.20 for younger/lighter voices.\n")
-                    .append("     * `rate` (float 0.78..1.25, 1.0 = unchanged): speaking cadence multiplier. Use ~0.88-0.94 for thoughtful, reflective thinkers like Einstein.\n")
-                    .append("     * `bassDb` (float -8.0..+8.0, 0.0 = flat): 145 Hz low-shelf chest resonance.\n")
-                    .append("     * `midWarmthDb` (float -8.0..+8.0, 0.0 = flat): 420 Hz warm vocal body.\n")
-                    .append("     * `presenceDb` (float -8.0..+8.0, 0.0 = flat): 2650 Hz vocal formant clarity/bite (slightly negative -1.5..-2.5 softens harsh digital edge for older voices).\n")
-                    .append("     * `trebleDb` (float -10.0..+8.0, 0.0 = flat): 5800 Hz air / sibilance roll-off (-3.0..-6.0 gives warm vintage microphone character).\n")
-                    .append("     * `warmthDrive` (float 0.0..0.75, 0.0 = clean): soft analog tube harmonic warmth (0.25..0.40 adds rich organic vocal texture).\n")
-                    .append("     * `breathiness` (float 0.0..0.45, 0.0 = none): subtle aged/airy vocal texture (0.10..0.18 for elder voices).\n")
-                    .append("     * `vibratoDepth` (float 0.0..0.60, 0.0 = none) & `vibratoHz` (float 4.5..6.5, default 5.1): subtle natural vocal-cord micro-tremor (0.20..0.32 at ~5.1 Hz lends realistic older-speaker warmth).\n")
-                    .append("     * `roomMix` (float 0.0..0.40, 0.0 = dry): cozy acoustic study/hall ambience (0.10..0.18 for a warm study room).\n")
-                    .append("     * `presetLabel` (string): short name of the vocal filter you designed (e.g. \"Albert Einstein\", \"Warm Storyteller\", or \"Neutral\" when no persona filter is needed).\n")
-                    .append("   - If there is NO custom persona/voice instruction, keep `voiceFilter` neutral (`pitch`:1.0, `rate`:1.0, 0 dB EQ, 0 effects, `presetLabel`:\"Neutral\"). If the user asks for a character (e.g. Einstein, old wizard, vintage radio, professor, etc.), actively tune `voiceFilter` so the listener genuinely hears that vocal timbre!\n")
-                    .append("4. Output ordered `segments` in top-to-bottom natural reading order for THIS PAGE ONLY:\n");
+                    .append("3. Configure our Physical Vocal-Tract & Neural Prosody Filter (`voiceFilter`) to shape the voice organically WITHOUT any robotic artifacts:\n")
+                    .append("   - `pitch` (float 0.82..1.20, 1.0 = unchanged): passed directly to Edge Neural SSML prosody! Keep subtle & human: ~0.89-0.93 for older/deeper male voices (e.g. Albert Einstein, wise professor), ~0.83-0.88 for deep bass, ~1.06-1.15 for younger voices.\n")
+                    .append("   - `rate` (float 0.84..1.20, 1.0 = unchanged): neural speaking cadence (~0.90-0.95 for thoughtful thinkers like Einstein).\n")
+                    .append("   - `formantScale` (float 0.88..1.12, 1.0 = unchanged): physical Vocal Tract Length (VTL) formant ratio via pitch-synchronous TD-PSOLA! Values <1.0 (e.g. 0.91-0.94) physically lengthen the simulated throat/chest cavity for an older, fuller voice without sounding slowed down; >1.0 (e.g. 1.06-1.10) shortens the vocal tract for a younger voice.\n")
+                    .append("   - `bassDb` (-6..+6), `midWarmthDb` (-6..+6), `presenceDb` (-6..+6), `trebleDb` (-8..+6): gentle acoustic studio EQ in dB (keep subtle, +/-1..4 dB).\n")
+                    .append("   - `warmthDrive` (0.0..0.35): subtle triode harmonic warmth; `breathiness` (0.0..0.15): soft glottal air; `vibratoDepth` (0.0..0.22) & `vibratoHz` (4.5..5.5): delicate stochastic vocal-fold age micro-jitter (keep <=0.20 so it never sounds artificial!); `roomMix` (0.0..0.15): warm wooden study early reflections; `presetLabel`: short name.\n")
+                    .append("   - If there is NO custom persona/voice instruction, keep `voiceFilter` neutral (`pitch`:1.0, `rate`:1.0, `formantScale`:1.0, 0 dB EQ, 0 effects, `presetLabel`:\"Neutral\").\n")
+                    .append("4. CRITICAL ANTI-REPETITION & HOLISTIC FLOW RULES (READ CAREFULLY):\n")
+                    .append("   - Look at the ENTIRE page (image + text + figure captions + callout labels) as ONE unified story before emitting `segments`.\n")
+                    .append("   - NEVER say the same idea twice! Specifically: when a page has an illustration/diagram/chart/photo AND a printed caption, label, or adjacent sentence underneath/beside it that says essentially the same thing as your visual explanation, WEAVE the caption's facts into ONE natural visual explanation (`kind`: \"visual\") and DO NOT read the redundant caption/label verbatim afterward! Likewise, if the body paragraph itself already thoroughly explains what is drawn in a simple figure, do not repeat the exact same explanation a second time — only add non-redundant visual insight or skip the duplicate caption.\n")
+                    .append("   - Skip redundant figure numbers like \"Рис. 1.2\", \"Figure 3:\", standalone axis/callout labels already covered in your explanation, running headers/footers, and page numbers.\n");
+            if (hasPrevContext) {
+                String tail = previousPageSpokenSummary.trim();
+                if (tail.length() > 750) {
+                    tail = tail.substring(tail.length() - 750);
+                }
+                prompt.append("   - CONTINUITY FROM PREVIOUS PAGE (already spoken right before this page — transition seamlessly, do NOT repeat thoughts/sentences already covered here, and do NOT re-introduce yourself):\n")
+                        .append("     \"\"\"").append(tail).append("\"\"\"\n");
+            }
+            prompt.append("5. Output ordered `segments` in top-to-bottom natural reading order for THIS PAGE ONLY:\n");
             if (hasCustomPrompt) {
                 prompt.append("   - USER CUSTOM READING INSTRUCTION / PERSONA (HIGHEST PRIORITY FOR VOICE FILTER, STYLE & CONTENT):\n")
                         .append("     \"\"\"\n")
                         .append(customPrompt.trim()).append("\n")
                         .append("     \"\"\"\n")
-                        .append("   - Follow the user's custom reading instruction faithfully! Adapt BOTH the `voiceFilter` DSP parameters AND the narration persona, tone, explanations, real-life examples, analogies, commentary, and natural pauses (`...`, `—`, or splitting into separate segments where reflective pauses belong) exactly as requested, while covering the content of this page.\n")
-                        .append("   - IMPORTANT FOR TTS: Write `text` purely as spoken words ready to be read aloud (no stage directions in brackets like [pause], no markdown `*` or `#`). To make a natural pause/stop in speech, split into a new segment or use punctuation (`...`, `—`). Include `box`: [ymin, xmin, ymax, xmax] (integers 0..1000) pointing to the relevant paragraph/section on the page.\n");
+                        .append("   - Follow the user's custom reading instruction faithfully! You do NOT need to read every printed word slavishly when the persona asks for teaching/explaining/storytelling, or when a caption repeats an image explanation — synthesize the whole page naturally in character while covering all meaningful ideas on the page without any duplicate explanations.\n")
+                        .append("   - IMPORTANT FOR TTS: Write `text` purely as spoken words ready to be read aloud (no stage directions in brackets like [pause], no markdown `*` or `#`). To make a natural pause in speech, split into a new segment or use punctuation (`...`, `—`). Include `box`: [ymin, xmin, ymax, xmax] (integers 0..1000) pointing to the relevant paragraph/section on the page.\n");
             } else {
-                prompt.append("   - For text blocks (`kind`: \"text\"): rewrite/smooth the text so it sounds completely natural when read aloud by TTS (fix line-break hyphens, merge broken lines, ignore standalone page numbers/running headers/watermarks, expand symbols cleanly), while keeping core vocabulary faithful to the printed words so word highlighting aligns well. Include `box`: [ymin, xmin, ymax, xmax] (integers 0..1000) covering that paragraph/block on the page.\n");
+                prompt.append("   - For text blocks (`kind`: \"text\"): smooth the text for natural spoken delivery (fix line-break hyphens, merge broken lines, expand symbols cleanly), keeping core printed words intact for word highlighting — EXCEPT omit standalone captions/labels whose exact meaning you already explained in an adjacent `visual` segment so nothing is spoken twice! Include `box`: [ymin, xmin, ymax, xmax] (0..1000).\n");
             }
-            prompt.append("   - For meaningful figures, diagrams, charts, tables, equations rendered as graphics, photos, or illustrations (`kind`: \"visual\"): insert them at the exact point in reading order where the narrator should describe or explain them")
-                    .append(hasCustomPrompt ? " (in the same requested persona/style)" : "")
-                    .append(". Set `text` to a clear spoken description in the spoken language, and `box` to the exact normalized bounding box [ymin, xmin, ymax, xmax] (0..1000 integers) around that visual element on the page image.\n")
+            prompt.append("   - For meaningful figures, diagrams, charts, tables, equations rendered as graphics, photos, or illustrations (`kind`: \"visual\"): place them at the exact point in reading order where a human narrator would naturally explain the visual")
+                    .append(hasCustomPrompt ? " (in the requested persona/style)" : "")
+                    .append(", absorbing any short caption underneath/beside it so there is zero repetition. Set `box` to [ymin, xmin, ymax, xmax] (0..1000) around that visual.\n")
                     .append("   - Skip purely decorative page borders or tiny icons.\n\n")
                     .append("Return STRICT JSON ONLY with this schema:\n")
-                    .append("{\"languageCode\":\"...\",\"recommendedVoice\":\"...\",\"voiceFilter\":{\"pitch\":1.0,\"rate\":1.0,\"bassDb\":0.0,\"midWarmthDb\":0.0,\"presenceDb\":0.0,\"trebleDb\":0.0,\"warmthDrive\":0.0,\"breathiness\":0.0,\"vibratoDepth\":0.0,\"vibratoHz\":5.1,\"roomMix\":0.0,\"presetLabel\":\"...\"},\"segments\":[{\"kind\":\"text\"|\"visual\",\"text\":\"...\",\"box\":[ymin,xmin,ymax,xmax]}]}\n\n");
+                    .append("{\"languageCode\":\"...\",\"recommendedVoice\":\"...\",\"voiceFilter\":{\"pitch\":1.0,\"rate\":1.0,\"formantScale\":1.0,\"bassDb\":0.0,\"midWarmthDb\":0.0,\"presenceDb\":0.0,\"trebleDb\":0.0,\"warmthDrive\":0.0,\"breathiness\":0.0,\"vibratoDepth\":0.0,\"vibratoHz\":5.0,\"roomMix\":0.0,\"presetLabel\":\"...\"},\"segments\":[{\"kind\":\"text\"|\"visual\",\"text\":\"...\",\"box\":[ymin,xmin,ymax,xmax]}]}\n\n");
 
             if (!rawText.isEmpty()) {
                 prompt.append("Extracted page text:\n\"\"\"\n").append(rawText).append("\n\"\"\"");
@@ -438,11 +532,101 @@ public final class GemmaPageReader {
                     segments.add(new Segment(isVisual, text, rect));
                 }
             }
+            segments = deduplicateAdjacentCaptionSegments(segments);
             return new PageResult(lang, voice, filterParams, segments);
         } catch (Throwable t) {
             LOG.e(t);
             return null;
         }
+    }
+
+    /**
+     * Safety net against duplicate visual-caption reading: if a {@code text} segment immediately
+     * before or after a {@code visual} segment (or any consecutive segment) is substantially
+     * contained in or near-identical (>=72% normalized word overlap) to the neighbor segment,
+     * drops the shorter redundant caption segment so the listener never hears the same thing twice.
+     */
+    static List<Segment> deduplicateAdjacentCaptionSegments(List<Segment> raw) {
+        if (raw == null || raw.size() <= 1) {
+            return raw;
+        }
+        List<Segment> out = new ArrayList<Segment>(raw.size());
+        for (int i = 0; i < raw.size(); i++) {
+            Segment cur = raw.get(i);
+            if (cur == null || cur.text == null || cur.text.trim().isEmpty()) {
+                continue;
+            }
+            if (!out.isEmpty()) {
+                Segment prev = out.get(out.size() - 1);
+                if (isRedundantDuplicateSegment(prev, cur)) {
+                    // Keep whichever segment carries the richer explanation (preferring visual explanation over short caption)
+                    if (cur.isVisual && !prev.isVisual && cur.text.length() >= prev.text.length() * 0.7f) {
+                        out.set(out.size() - 1, cur);
+                    }
+                    continue;
+                }
+            }
+            out.add(cur);
+        }
+        return out;
+    }
+
+    private static boolean isRedundantDuplicateSegment(Segment a, Segment b) {
+        if (a == null || b == null || a.text == null || b.text == null) {
+            return false;
+        }
+        List<String> wa = extractSignificantTokens(a.text);
+        List<String> wb = extractSignificantTokens(b.text);
+        if (wa.size() < 3 || wb.size() < 3) {
+            String na = normalizeFlatText(a.text);
+            String nb = normalizeFlatText(b.text);
+            return !na.isEmpty() && na.equals(nb);
+        }
+        // Only treat as caption-duplication if at least one is visual OR lengths are caption-like,
+        // or if the two segments are near-verbatim duplicates
+        List<String> shorter = wa.size() <= wb.size() ? wa : wb;
+        List<String> longer = wa.size() <= wb.size() ? wb : wa;
+        java.util.HashSet<String> longerSet = new java.util.HashSet<String>(longer);
+        int hits = 0;
+        for (String tok : shorter) {
+            if (longerSet.contains(tok)) {
+                hits++;
+            }
+        }
+        float containment = hits / (float) shorter.size();
+        if ((a.isVisual != b.isVisual) && shorter.size() <= 35 && containment >= 0.72f) {
+            return true;
+        }
+        return shorter.size() >= 4 && containment >= 0.88f
+                && Math.abs(wa.size() - wb.size()) <= Math.max(3, longer.size() / 4);
+    }
+
+    private static List<String> extractSignificantTokens(String s) {
+        List<String> out = new ArrayList<String>();
+        String norm = normalizeFlatText(s);
+        if (norm.isEmpty()) {
+            return out;
+        }
+        for (String p : norm.split("\\s+")) {
+            if (p.length() >= 3) {
+                out.add(p);
+            }
+        }
+        return out;
+    }
+
+    private static String normalizeFlatText(String s) {
+        if (s == null) return "";
+        StringBuilder sb = new StringBuilder(s.length());
+        for (int i = 0; i < s.length(); i++) {
+            char c = Character.toLowerCase(s.charAt(i));
+            if (Character.isLetterOrDigit(c)) {
+                sb.append(c);
+            } else if (Character.isWhitespace(c) || c == '-' || c == '—') {
+                sb.append(' ');
+            }
+        }
+        return sb.toString().trim();
     }
 
     private static RectF parseBox(JSONArray arr) {

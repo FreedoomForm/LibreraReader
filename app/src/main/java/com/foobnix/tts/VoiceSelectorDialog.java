@@ -381,10 +381,10 @@ public final class VoiceSelectorDialog {
                 if (!inferred.isNeutral()) {
                     String label = inferred.presetLabel.isEmpty() ? "Custom Character" : inferred.presetLabel;
                     dspBadge.setText(String.format(Locale.US,
-                            "✦ AI Voice Filter: %s (pitch %.2fx · warmth %+.1fdB · vibrato %.0f%%)",
-                            label, inferred.pitch, inferred.bassDb, inferred.vibratoDepth * 100f));
+                            "✦ Neural SSML + Vocal-Tract: %s (F0 %+.1fst · tract %.2fx · warmth %+.1fdB)",
+                            label, inferred.pitchSemitones(), inferred.formantScale, inferred.bassDb));
                 } else {
-                    dspBadge.setText("✦ AI Voice Filter: Gemma 4 will design real-time character timbre & EQ");
+                    dspBadge.setText("✦ Neural SSML + TD-PSOLA Vocal-Tract: Gemma 4 tunes F0 & tract resonance");
                 }
             }
         };

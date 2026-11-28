@@ -312,8 +312,17 @@ public final class EdgeTtsClient {
         final String rateAttr = (ratePct >= 0 ? "+" : "") + ratePct + "%";
 
         final float clampedPitch = Math.max(0.5f, Math.min(2.0f, pitch));
-        final int pitchHz = Math.round((clampedPitch - 1.0f) * 50f);
-        final String pitchAttr = (pitchHz >= 0 ? "+" : "") + pitchHz + "Hz";
+        final String pitchAttr;
+        if (Math.abs(clampedPitch - 1.0f) < 0.01f) {
+            pitchAttr = "+0Hz";
+        } else {
+            // Musical/acoustic semitones ("+X.Xst" / "-X.Xst") shift fundamental F0 inside Edge's
+            // neural vocoder proportionally for both low male and high female voices without
+            // robotic phase-vocoder smearing!
+            double semitones = 12.0 * Math.log(clampedPitch) / Math.log(2.0);
+            semitones = Math.max(-9.0, Math.min(9.0, semitones));
+            pitchAttr = String.format(Locale.US, "%+.1fst", semitones);
+        }
 
         final String timestamp = nowTimestamp();
         final String configMsg = "X-Timestamp:" + timestamp

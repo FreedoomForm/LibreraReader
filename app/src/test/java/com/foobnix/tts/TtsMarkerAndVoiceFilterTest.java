@@ -69,9 +69,9 @@ public class TtsMarkerAndVoiceFilterTest {
         String fakeGeminiJson = "{"
                 + "\"candidates\":[{\"content\":{\"parts\":[{\"text\":\""
                 + "{\\\"languageCode\\\":\\\"en\\\",\\\"recommendedVoice\\\":\\\"de-DE-FlorianMultilingualNeural\\\","
-                + "\\\"voiceFilter\\\":{\\\"pitch\\\":0.86,\\\"rate\\\":0.91,\\\"bassDb\\\":4.5,\\\"midWarmthDb\\\":3.2,"
-                + "\\\"presenceDb\\\":-1.8,\\\"trebleDb\\\":-4.0,\\\"warmthDrive\\\":0.34,\\\"breathiness\\\":0.14,"
-                + "\\\"vibratoDepth\\\":0.28,\\\"vibratoHz\\\":5.1,\\\"roomMix\\\":0.15,\\\"presetLabel\\\":\\\"Albert Einstein\\\"},"
+                + "\\\"voiceFilter\\\":{\\\"pitch\\\":0.88,\\\"rate\\\":0.92,\\\"formantScale\\\":0.91,\\\"bassDb\\\":3.2,\\\"midWarmthDb\\\":2.4,"
+                + "\\\"presenceDb\\\":-1.0,\\\"trebleDb\\\":-2.2,\\\"warmthDrive\\\":0.16,\\\"breathiness\\\":0.05,"
+                + "\\\"vibratoDepth\\\":0.14,\\\"vibratoHz\\\":4.8,\\\"roomMix\\\":0.08,\\\"presetLabel\\\":\\\"Albert Einstein\\\"},"
                 + "\\\"segments\\\":[{\\\"kind\\\":\\\"text\\\",\\\"text\\\":\\\"hello relativity\\\",\\\"box\\\":[100,100,250,900]}]}"
                 + "\"}]}}]}";
 
@@ -85,26 +85,109 @@ public class TtsMarkerAndVoiceFilterTest {
 
         assertNotNull(parsed.voiceFilter);
         assertFalse(parsed.voiceFilter.isNeutral());
+        assertFalse(parsed.voiceFilter.isDspNeutral());
         assertEquals("Albert Einstein", parsed.voiceFilter.presetLabel);
-        assertEquals(0.86f, parsed.voiceFilter.pitch, 0.01f);
-        assertEquals(0.91f, parsed.voiceFilter.rate, 0.01f);
-        assertEquals(4.5f, parsed.voiceFilter.bassDb, 0.01f);
-        assertEquals(0.28f, parsed.voiceFilter.vibratoDepth, 0.01f);
+        assertEquals(0.88f, parsed.voiceFilter.pitch, 0.01f);
+        assertEquals(0.92f, parsed.voiceFilter.rate, 0.01f);
+        assertEquals(0.91f, parsed.voiceFilter.formantScale, 0.01f);
+        assertEquals(3.2f, parsed.voiceFilter.bassDb, 0.01f);
+        assertTrue(parsed.voiceFilter.pitchSemitones() < -1.5f);
 
-        // JSON roundtrip for TtsPageDiskCache
+        // JSON roundtrip for TtsPageDiskCache (including formantScale!)
         JSONObject serialized = parsed.voiceFilter.toJson();
         VoiceFilterEngine.Params restored = VoiceFilterEngine.Params.fromJson(serialized);
         assertNotNull(restored);
         assertEquals(parsed.voiceFilter.pitch, restored.pitch, 0.001f);
+        assertEquals(parsed.voiceFilter.formantScale, restored.formantScale, 0.001f);
         assertEquals(parsed.voiceFilter.vibratoDepth, restored.vibratoDepth, 0.001f);
         assertEquals("Albert Einstein", restored.presetLabel);
 
         // Prompt fallback when offline or Gemma omits voiceFilter
         VoiceFilterEngine.Params fallback = VoiceFilterEngine.Params.inferFromPrompt("Читай как Альберт Эйнштейн");
         assertFalse(fallback.isNeutral());
-        assertTrue(fallback.pitch < 0.92f);
+        assertTrue(fallback.pitch < 0.94f);
+        assertTrue(fallback.formantScale < 0.96f);
         assertTrue(fallback.bassDb > 2.0f);
-        assertTrue(fallback.vibratoDepth > 0.15f);
+    }
+
+    @Test
+    public void tdPsolaFormantProcessor_warpsVoicedVowelsWhilePassingUnvoicedFricativesCleanly() {
+        int sr = 24000;
+        // Test 1: Unvoiced high-frequency sibilant ("s"/"sh" consonant burst) -> must pass 100% untouched
+        // (delayed cleanly by the exact lookahead latency with zero formant distortion)!
+        VoiceFilterEngine.TdPsolaFormantProcessor psolaUnvoiced =
+                new VoiceFilterEngine.TdPsolaFormantProcessor(sr, 0.88f, 0.0f, 5.0f);
+        int lookahead = psolaUnvoiced.getLookaheadSamples();
+        int len = 3600; // 150 ms
+        float[] unvoicedIn = new float[len];
+        float[] unvoicedOut = new float[len];
+        java.util.Random rng = new java.util.Random(42L);
+        float prev = 0f;
+        for (int i = 0; i < len; i++) {
+            float white = (rng.nextFloat() * 2f - 1f) * 0.25f;
+            unvoicedIn[i] = white - 0.85f * prev; // high-pass fricative
+            unvoicedOut[i] = unvoicedIn[i];
+            prev = white;
+        }
+        psolaUnvoiced.processBlock(unvoicedOut, len);
+        for (int i = lookahead; i < len; i++) {
+            assertEquals("Unvoiced fricative must bypass TD-PSOLA untouched at sample " + i,
+                    unvoicedIn[i - lookahead], unvoicedOut[i], 1e-5f);
+        }
+
+        // Test 2: Periodic voiced vowel (F0 = 125 Hz, formant around 750 Hz) -> TD-PSOLA detects voiced pitch
+        // period T0 = 192 samples and shifts vocal-tract formant envelope while keeping exact 1:1 length!
+        VoiceFilterEngine.TdPsolaFormantProcessor psolaVoiced =
+                new VoiceFilterEngine.TdPsolaFormantProcessor(sr, 0.88f, 0.12f, 4.8f);
+        int vLookahead = psolaVoiced.getLookaheadSamples();
+        int vLen = 7200; // 300 ms
+        float[] voicedOrig = new float[vLen];
+        float[] voicedWarped = new float[vLen];
+        int period = sr / 125; // 192 samples (F0 = 125 Hz)
+        for (int i = 0; i < vLen; i++) {
+            double phaseInPeriod = (i % period) / (double) period;
+            // Periodic glottal pulse + harmonics 6*F0 (750 Hz) & 13*F0 (1625 Hz) so waveform is strictly periodic at T0!
+            double env = Math.exp(-3.5 * phaseInPeriod);
+            double sig = env * (0.55 * Math.sin(2.0 * Math.PI * 6.0 * phaseInPeriod)
+                    + 0.30 * Math.sin(2.0 * Math.PI * 13.0 * phaseInPeriod));
+            voicedOrig[i] = (float) sig;
+            voicedWarped[i] = (float) sig;
+        }
+        psolaVoiced.processBlock(voicedWarped, vLen);
+
+        double diffEnergy = 0.0;
+        double outEnergy = 0.0;
+        for (int i = vLookahead + 400; i < vLen; i++) {
+            assertFalse("TD-PSOLA output must never be NaN", Float.isNaN(voicedWarped[i]));
+            double d = voicedWarped[i] - voicedOrig[i - vLookahead];
+            diffEnergy += d * d;
+            outEnergy += (double) voicedWarped[i] * voicedWarped[i];
+        }
+        assertTrue("TD-PSOLA voiced output must preserve strong speech energy", outEnergy > 20.0);
+        assertTrue("TD-PSOLA formantScale=0.88 must measurably warp vocal-tract envelope", diffEnergy > 0.5);
+    }
+
+    @Test
+    public void deduplicateAdjacentCaptionSegments_dropsRedundantFigureCaptionAfterVisualWalkthrough() {
+        List<GemmaPageReader.Segment> raw = Arrays.asList(
+                new GemmaPageReader.Segment(false,
+                        "In classical electrodynamics, moving charges create magnetic fields in space.",
+                        null),
+                new GemmaPageReader.Segment(true,
+                        "Looking at the diagram here, Figure one point two shows a moving positive charge Q generating circular magnetic field lines around the velocity vector V.",
+                        null),
+                new GemmaPageReader.Segment(false,
+                        "Figure 1.2: Moving positive charge q generating circular magnetic field lines around velocity vector v.",
+                        null),
+                new GemmaPageReader.Segment(false,
+                        "Let us now compute the Lorentz force acting on a second test particle.",
+                        null));
+
+        List<GemmaPageReader.Segment> cleaned = GemmaPageReader.deduplicateAdjacentCaptionSegments(raw);
+        assertEquals("Redundant caption segment right after visual explanation must be dropped", 3, cleaned.size());
+        assertFalse(cleaned.get(0).isVisual);
+        assertTrue(cleaned.get(1).isVisual);
+        assertTrue(cleaned.get(2).text.startsWith("Let us now compute"));
     }
 
     @Test
