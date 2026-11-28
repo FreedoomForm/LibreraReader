@@ -419,6 +419,8 @@ public class PageImaveView extends View {
             } else {
                 List<TextWord> selectedWords = PageImageState.get().getSelectedWords(pageNumber);
                 if (selectedWords != null) {
+                    paintWrods.setColor(AppState.get().isDayNotInvert ? Color.parseColor("#B46973") : Color.parseColor("#ECA8B2"));
+                    paintWrods.setAlpha(65);
                     for (TextWord tw : selectedWords) {
                         drawWord(canvas, tw);
                     }
@@ -431,8 +433,8 @@ public class PageImaveView extends View {
 
             if (!AppSP.get().isCut && isCropMappable(0)) {
 
-                paintWrods.setColor(AppState.get().isDayNotInvert ? Color.BLUE : Color.YELLOW);
-                paintWrods.setAlpha(60);
+                paintWrods.setColor(AppState.get().isDayNotInvert ? Color.parseColor("#B46973") : Color.parseColor("#ECA8B2"));
+                paintWrods.setAlpha(90);
 
                 if (!BookCSS.get().isTextFormat()) {
                     if (AppSP.get().isDouble) {
@@ -571,10 +573,10 @@ public class PageImaveView extends View {
             wordFillColor = Color.parseColor("#88D48791");
             wordAccentColor = Color.parseColor("#B46973");
         } else {
-            // ElevenLabs sky-blue dual highlight (Screenshot 09-10-41)
-            sentenceFillColor = Color.parseColor("#7CDCF1FA");
-            wordFillColor = Color.parseColor("#AD74D4F7");
-            wordAccentColor = Color.parseColor("#3BA8D8");
+            // Warm Editorial Rose dual highlight on crisp white pages
+            sentenceFillColor = Color.parseColor("#3BE5B8BF");
+            wordFillColor = Color.parseColor("#8AD48791");
+            wordAccentColor = Color.parseColor("#B46973");
         }
 
         if (underlineOnly) {

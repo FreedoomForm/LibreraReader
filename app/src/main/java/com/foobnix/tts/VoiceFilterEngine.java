@@ -268,9 +268,27 @@ public final class VoiceFilterEngine {
                         0.08f,   // subtle wooden study early reflections
                         "Albert Einstein");
             }
-            if (low.contains("old") || low.contains("elder") || low.contains("wise")
+            if (low.contains("feynman") || low.contains("фейнман")) {
+                return new Params(0.98f, 1.02f, 0.99f, 1.4f, 1.2f, 2.2f, 0.8f, 0.08f, 0.02f, 0.03f, 5.1f, 0.05f, "Richard Feynman");
+            }
+            if (low.contains("sagan") || low.contains("саган")) {
+                return new Params(0.93f, 0.92f, 0.95f, 3.0f, 2.0f, 1.0f, -1.0f, 0.15f, 0.04f, 0.05f, 4.9f, 0.09f, "Carl Sagan");
+            }
+            if (low.contains("sherlock") || low.contains("шерлок")) {
+                return new Params(0.95f, 0.98f, 0.96f, 1.6f, 1.2f, 2.4f, 0.6f, 0.09f, 0.02f, 0.03f, 5.0f, 0.06f, "Sherlock Holmes");
+            }
+            if (low.contains("fireside") || low.contains("камин") || low.contains("бархат")) {
+                return new Params(0.97f, 0.94f, 0.98f, 2.4f, 2.2f, 0.8f, -1.5f, 0.16f, 0.06f, 0.04f, 4.9f, 0.09f, "Velvet Fireside");
+            }
+            if (low.contains("sleep") || low.contains("mindfulness") || low.contains("сон") || low.contains("перед сном")) {
+                return new Params(0.95f, 0.88f, 0.97f, 2.2f, 1.8f, -1.0f, -3.5f, 0.14f, 0.07f, 0.04f, 4.7f, 0.08f, "Calm Sleep");
+            }
+            if (low.contains("enchanted") || low.contains("fairy") || low.contains("сказочниц") || low.contains("сказк")) {
+                return new Params(1.04f, 0.94f, 1.03f, 0.5f, 1.6f, 1.8f, 1.0f, 0.10f, 0.05f, 0.04f, 5.2f, 0.07f, "Enchanted Story");
+            }
+            if (low.contains("old") || low.contains("elder") || low.contains("wise") || low.contains("socrates")
                     || low.contains("grandfather") || low.contains("старик") || low.contains("мудрец")
-                    || low.contains("дедушк")) {
+                    || low.contains("сократ") || low.contains("дедушк")) {
                 return new Params(0.89f, 0.91f, 0.92f, 3.0f, 2.2f, -1.2f, -3.0f, 0.18f, 0.08f, 0.18f, 4.7f, 0.08f, "Wise Elder");
             }
             if (low.contains("physic") || low.contains("professor") || low.contains("teacher")
@@ -954,7 +972,9 @@ public final class VoiceFilterEngine {
                                 }
                             }
 
-                            TTSEngine.get().setEdgeAudioTrack(sessionToken, audioTrack);
+                            if (sessionToken > 0) {
+                                TTSEngine.get().setEdgeAudioTrack(sessionToken, audioTrack);
+                            }
                             audioTrack.play();
                             started = true;
                             if (onStarted != null) {
@@ -1036,7 +1056,9 @@ public final class VoiceFilterEngine {
             return false;
         } finally {
             if (audioTrack != null) {
-                TTSEngine.get().clearEdgeAudioTrack(audioTrack);
+                if (sessionToken > 0) {
+                    TTSEngine.get().clearEdgeAudioTrack(audioTrack);
+                }
                 try {
                     audioTrack.pause();
                     audioTrack.flush();

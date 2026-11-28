@@ -97,18 +97,18 @@ public class AppState {
     public static final int DEFAULT_STYLE_COLOR = 0;
     public static final List<String> STYLE_COLORS = Arrays.asList(//
             "#B46973", // Warm editorial dusty rose
-            "#1B2A4A", // Oxford navy - the leather-bound blue
-            "#3949AB", // indigo - the blue Librera wore before the redesign
-            "#6B2131", // oxblood
-            "#7A5230", // bronze
-            "#231F20" // deep editorial ink
+            "#8C4A54", // Deep vintage rosewood
+            "#96535C", // Dusty burgundy rose
+            "#6B2131", // Oxblood
+            "#7A5230", // Warm bronze
+            "#231F20" // Deep editorial ink
 
                                                                  );
     public static final List<String> ACCENT_COLORS = Arrays.asList(//
             "#B46973", //
             "#EA5964", //
-            "#00897B", //
-            "#E3C800", //
+            "#96535C", //
+            "#D97706", //
             "#231F20");
     public final static String OPDS_DEFAULT = "" + //
 
@@ -323,7 +323,7 @@ public class AppState {
     public String tabsOrder9 = DEFAULTS_TABS_ORDER;
     public int tintThemeColor = Color.parseColor(STYLE_COLORS.get(DEFAULT_STYLE_COLOR));
     public boolean isUiTextColor = false;
-    public int uiTextColor = Color.BLUE;
+    public int uiTextColor = Color.parseColor("#B46973");
     public int uiTextColorUser = Color.MAGENTA;
     public int statusBarColorDay = Color.parseColor(TEXT_COLOR_DAY);
     public int statusBarColorNight = Color.parseColor(TEXT_COLOR_NIGHT);
@@ -441,6 +441,8 @@ public class AppState {
     public volatile boolean ttsUseGemma = true;
     public volatile String ttsGemmaPrompt = "";
     public volatile String ttsEdgeVoice = "";
+    public volatile String ttsActivePersonaId = "";
+    public volatile String ttsCustomPersonasJson = "[]";
     public volatile String geminiApiKey = "";
     @IgnoreHashCode public boolean isEnalbeTTSReplacements = true;
     public boolean isReferenceMode = false;
@@ -755,6 +757,19 @@ public class AppState {
             defaults(a);
 
             load(a);
+            // Migrate legacy pre-editorial blue/teal persisted tint colors to Warm Editorial Rose
+            if (tintThemeColor == Color.parseColor("#3949AB")
+                    || tintThemeColor == Color.parseColor("#1B2A4A")
+                    || tintThemeColor == Color.parseColor("#03A9F4")
+                    || tintThemeColor == Color.parseColor("#2196F3")
+                    || tintThemeColor == Color.parseColor("#009688")
+                    || tintThemeColor == Color.parseColor("#00897B")
+                    || tintThemeColor == Color.BLUE) {
+                tintThemeColor = Color.parseColor("#B46973");
+            }
+            if (uiTextColor == Color.BLUE || uiTextColor == Color.parseColor("#03A9F4")) {
+                uiTextColor = Color.parseColor("#B46973");
+            }
             if (AppState.get().isShowPanelBookNameBookMode && AppState.get().statusBarPosition == com.foobnix.model.AppState.STATUSBAR_POSITION_TOP) {
                 AppState.get().isShowPanelBookNameBookMode = false;
             }

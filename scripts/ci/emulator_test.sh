@@ -362,10 +362,16 @@ snap "14b_voice_selector_gemma_studio"
 tap_text "Design your own narrator"
 sleep 1
 
-# Scroll down Deck 1 to capture Voice Collections pastel cards (15)
+# Scroll down Deck 1 to capture Voice Collections cards (15) AND tap a Collection card to verify Deck 3 drill-down!
 adb shell input swipe 540 1650 540 700 400
 sleep 2
 snap "15_voice_selector_collections"
+
+tap_text "Great Minds"
+sleep 2
+snap "15b_voice_collection_great_minds"
+tap_desc "Back from collection"
+sleep 1
 
 # 16: Voice Search Deck 2 + Filters Deck 3
 tap_desc "Search voices"

@@ -224,8 +224,8 @@ public class EventDraw implements IEvent {
             return;
         }
 
-        paintWrods.setColor(AppState.get().isDayNotInvert ? Color.BLUE : Color.YELLOW);
-        paintWrods.setAlpha(60);
+        paintWrods.setColor(AppState.get().isDayNotInvert ? Color.parseColor("#B46973") : Color.parseColor("#ECA8B2"));
+        paintWrods.setAlpha(90);
 
         for (final PageLink link : page.links) {
             final RectF rect = page.getLinkSourceRect(pageBounds, link);
@@ -249,8 +249,8 @@ public class EventDraw implements IEvent {
 
     private void drawSelectedText(final Page page) {
         final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
-        p.setColor(AppState.get().isDayNotInvert ? Color.BLUE : Color.YELLOW);
-        p.setAlpha(60);
+        p.setColor(AppState.get().isDayNotInvert ? Color.parseColor("#B46973") : Color.parseColor("#ECA8B2"));
+        p.setAlpha(65);
 
         if (page.selectionAnnotion != null) {
             final RectF rect = page.getPageRegion(pageBounds, new RectF(page.selectionAnnotion));

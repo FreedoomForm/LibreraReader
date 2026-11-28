@@ -265,4 +265,79 @@ public class TtsMarkerAndVoiceFilterTest {
         assertTrue("Filtered PCM must have non-zero output energy", outEnergy > 1_000_000L);
         assertTrue("Einstein DSP filter must audibly transform waveform samples", diffEnergy > 1_000_000L);
     }
+
+    @Test
+    public void gemmaVoicePersona_builtInScenariosAndCollectionsArePopulatedAndAutoSelectVoice() {
+        com.foobnix.model.AppState.get().ttsCustomPersonasJson = "[]";
+        com.foobnix.model.AppState.get().ttsActivePersonaId = "";
+        com.foobnix.model.AppState.get().ttsGemmaPrompt = "";
+        com.foobnix.model.AppState.get().ttsEdgeVoice = "en-US-JennyNeural"; // legacy manual voice
+
+        List<GemmaVoicePersona> builtIns = GemmaVoicePersona.getBuiltInPersonas();
+        assertTrue("Must provide rich built-in Gemma persona scenarios", builtIns.size() >= 12);
+
+        List<GemmaVoicePersona.VoiceCollection> collections = GemmaVoicePersona.getCollections();
+        assertEquals(5, collections.size());
+        for (GemmaVoicePersona.VoiceCollection col : collections) {
+            List<GemmaVoicePersona> items = GemmaVoicePersona.getPersonasForCollection(col.id);
+            assertFalse("Every Voice Collection must contain curated scenarios: " + col.id, items.isEmpty());
+        }
+
+        // Selecting a persona MUST clear ttsEdgeVoice ("") so Gemma dynamically picks recommendedVoice + voiceFilter!
+        GemmaVoicePersona einstein = null;
+        for (GemmaVoicePersona p : builtIns) {
+            if ("builtin_einstein".equals(p.id)) {
+                einstein = p;
+                break;
+            }
+        }
+        assertNotNull(einstein);
+        GemmaVoicePersona.applyPersona(null, einstein);
+        assertEquals("Selecting a Gemma persona must let Gemma auto-pick the voice", "", com.foobnix.model.AppState.get().ttsEdgeVoice);
+        assertTrue(com.foobnix.model.AppState.get().ttsUseEdgeAi);
+        assertTrue(com.foobnix.model.AppState.get().ttsUseGemma);
+        assertEquals("builtin_einstein", com.foobnix.model.AppState.get().ttsActivePersonaId);
+        assertFalse(com.foobnix.model.AppState.get().ttsGemmaPrompt.isEmpty());
+        assertEquals("builtin_einstein", GemmaVoicePersona.resolveActivePersona(null).id);
+    }
+
+    @Test
+    public void gemmaVoicePersona_customUserScenarioSavesEditsPersistsAndDeletesCleanly() {
+        com.foobnix.model.AppState.get().ttsCustomPersonasJson = "[]";
+        com.foobnix.model.AppState.get().ttsActivePersonaId = "";
+
+        // 1. User writes a custom scenario and saves it as a new Voice
+        GemmaVoicePersona saved = GemmaVoicePersona.saveCustomPersona(
+                null,
+                null,
+                "Никола Тесла",
+                "Читай в образе изобретателя Николы Теслы: вдохновенный баритон и яркое объяснение схем.");
+        assertNotNull(saved);
+        assertTrue(saved.isCustom);
+        assertEquals("НТ", saved.avatarInitials);
+
+        List<GemmaVoicePersona> customs = GemmaVoicePersona.getCustomPersonas();
+        assertEquals(1, customs.size());
+        assertEquals("Никола Тесла", customs.get(0).getName(true));
+
+        // 2. Apply & verify active resolution
+        GemmaVoicePersona.applyPersona(null, saved);
+        assertEquals(saved.id, GemmaVoicePersona.resolveActivePersona(null).id);
+        assertEquals("", com.foobnix.model.AppState.get().ttsEdgeVoice);
+
+        // 3. Edit the saved custom voice in-place
+        GemmaVoicePersona edited = GemmaVoicePersona.saveCustomPersona(
+                null,
+                saved.id,
+                "Никола Тесла (Лаборатория)",
+                "Читай как Никола Тесла в своей лаборатории в Колорадо-Спрингс.");
+        assertEquals(saved.id, edited.id);
+        assertEquals(1, GemmaVoicePersona.getCustomPersonas().size());
+        assertEquals("Никола Тесла (Лаборатория)", GemmaVoicePersona.getCustomPersonas().get(0).getName(true));
+
+        // 4. Delete custom voice -> falls back cleanly to Natural Book Narrator
+        assertTrue(GemmaVoicePersona.deleteCustomPersona(null, saved.id));
+        assertTrue(GemmaVoicePersona.getCustomPersonas().isEmpty());
+        assertEquals(GemmaVoicePersona.ID_CLASSIC_BOOK, GemmaVoicePersona.resolveActivePersona(null).id);
+    }
 }

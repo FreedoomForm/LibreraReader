@@ -954,6 +954,26 @@ public class DragingDialogs {
                     }
                 };
 
+                final Runnable syncFromVoiceStudio = new Runnable() {
+                    @Override public void run() {
+                        refreshVoiceSummary.run();
+                        ttsEdgeAiSwitch.setChecked(AppState.get().ttsUseEdgeAi);
+                        ttsGemmaSwitch.setChecked(AppState.get().ttsUseGemma);
+                        String promptNow = AppState.get().ttsGemmaPrompt == null ? "" : AppState.get().ttsGemmaPrompt;
+                        if (!promptNow.equals(ttsGemmaPromptInput.getText().toString())) {
+                            ttsGemmaPromptInput.setText(promptNow);
+                        }
+                        updateEdgeGemmaVisibility.run();
+                    }
+                };
+                if (ttsOpenVoiceStudioBtn != null) {
+                    ttsOpenVoiceStudioBtn.setOnClickListener(new OnClickListener() {
+                        @Override public void onClick(View v) {
+                            com.foobnix.tts.VoiceSelectorDialog.show(activity, controller, syncFromVoiceStudio);
+                        }
+                    });
+                }
+
                 ttsEdgeAiSwitch.setChecked(AppState.get().ttsUseEdgeAi);
                 tintTtsSwitch(ttsEdgeAiSwitch);
                 ttsGemmaSwitch.setChecked(AppState.get().ttsUseGemma);
@@ -1242,10 +1262,13 @@ public class DragingDialogs {
                                                                   AppState.get().ttsSpeed = (float) 1.0;
                                                                   AppState.get().ttsUseEdgeAi = true;
                                                                   AppState.get().ttsUseGemma = true;
+                                                                  AppState.get().ttsEdgeVoice = "";
+                                                                  AppState.get().ttsActivePersonaId = com.foobnix.tts.GemmaVoicePersona.ID_CLASSIC_BOOK;
                                                                   AppState.get().ttsGemmaPrompt = "";
                                                                   ttsEdgeAiSwitch.setChecked(true);
                                                                   ttsGemmaSwitch.setChecked(true);
                                                                   ttsGemmaPromptInput.setText("");
+                                                                  refreshVoiceSummary.run();
                                                                   updateEdgeGemmaVisibility.run();
                                                                   com.foobnix.tts.GemmaPageReader.clearCache();
                                                                   AppState.get().save(activity);
