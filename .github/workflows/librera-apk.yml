@@ -105,10 +105,12 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          BODY_TXT=$(grep -E "error:|Execution failed|AAPT|Caused by:|What went wrong" -A 4 -B 1 gradle-build.log | tail -c 80000 || tail -c 80000 gradle-build.log)
-          python3 - "$BODY_TXT" <<'PY'
+          TEST_XML=$(cat app/build/test-results/testFdroidDebugUnitTest/*.xml 2>/dev/null || true)
+          BODY_TXT=$(grep -E "error:|Execution failed|AAPT|Caused by:|What went wrong" -A 4 -B 1 gradle-build.log | tail -c 60000 || tail -c 60000 gradle-build.log)
+          python3 - "$BODY_TXT" "$TEST_XML" <<'PY'
           import json, os, sys, urllib.request
-          body = "```\n" + sys.argv[1][-90000:] + "\n```"
+          combined = sys.argv[1][-60000:] + ("\n\nTEST_XML:\n" + sys.argv[2][-25000:] if sys.argv[2] else "")
+          body = "```\n" + combined[-85000:] + "\n```"
           repo = "FreedoomForm/LibreraReader"
           tag = "librera-ui-proof"
           H = {"Authorization": "token " + os.environ["GITHUB_TOKEN"], "Content-Type": "application/json", "User-Agent": "ci"}

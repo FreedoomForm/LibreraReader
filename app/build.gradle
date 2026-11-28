@@ -351,6 +351,7 @@ dependencies {
     testImplementation(libs.junit)
     testImplementation(libs.mockito.core)
     testImplementation(libs.kxml2)
+    testImplementation("org.json:json:20231013")
     androidTestImplementation(libs.runner)
     androidTestImplementation(libs.androidx.junit)
 
