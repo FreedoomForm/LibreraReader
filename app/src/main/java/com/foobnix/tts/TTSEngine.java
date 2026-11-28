@@ -786,8 +786,13 @@ public class TTSEngine {
 
             // 1. Tight local window [ptr, ptr + 4): normal word-by-word sequential progression
             //    (handles joined hyphenations, punctuation tokens, and 1-2 word OCR splits).
-            int localMatch = matchWordInList(src, norm, ptr, 4);
-            if (localMatch >= 0) {
+            //    Note: When `allowCaptionSkip` is true (the very first words of a paragraph right after
+            //    a `visual` segment where a figure caption at `ptr` may have been skipped), any jump of
+            //    >= 1 word (or any match inside a caption that starts with "Рис." / "Fig.") MUST still
+            //    pass phrase lookahead so a stray word inside the skipped caption never traps `ptr`!
+            int localWindow = allowCaptionSkip ? 1 : 4;
+            int localMatch = matchWordInList(src, norm, ptr, localWindow);
+            if (localMatch >= 0 && (!allowCaptionSkip || isCorroboratedByLookahead(src, norms, i, localMatch))) {
                 // Guard against a short common word ("и", "в", "the") at offset 2..3 stealing a match
                 // when the NEXT spoken token actually matches right at ptr or ptr + 1 (e.g. "1905" skipped)!
                 if (localMatch > ptr + 1 && norm.length() <= 3 && i + 1 < n && !norms[i + 1].isEmpty()) {
@@ -807,10 +812,11 @@ public class TTSEngine {
             //    - Right after a `visual` illustration segment: up to 48 words ahead so an intentionally
             //      skipped figure caption ("Рис. 1.2: ...") is cleanly stepped over ONLY when the next
             //      paragraph's opening phrase genuinely matches!
+            final int scanStart = allowCaptionSkip ? ptr : (ptr + 4);
             final int maxWindow = allowCaptionSkip ? 48 : 14;
             final int searchEnd = Math.min(src.size(), ptr + maxWindow);
             int verifiedMatch = -1;
-            for (int cand = ptr + 4; cand < searchEnd; cand++) {
+            for (int cand = scanStart; cand < searchEnd; cand++) {
                 org.ebookdroid.droids.mupdf.codec.TextWord tw = src.get(cand);
                 if (tw == null) continue;
                 String wn = normalizeWord(tw.getWord());
