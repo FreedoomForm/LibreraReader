@@ -206,8 +206,8 @@ public final class VoiceSelectorDialog {
                                     -1L,
                                     res.audioFile,
                                     0L,
-                                    filter,
                                     1.0f,
+                                    filter,
                                     null,
                                     null,
                                     cancel);
@@ -756,7 +756,7 @@ public final class VoiceSelectorDialog {
 
         // Optional Gemini API key link inside Studio
         TextView apiKeyLink = new TextView(activity);
-        boolean hasKey = !GemmaPageReader.resolveApiKey().isEmpty();
+        boolean hasKey = !GemmaPageReader.getEffectiveApiKey().isEmpty();
         apiKeyLink.setText(ru
                 ? (hasKey ? "✓ Ключ Gemini API подключён (изменить)" : "⚙ Указать свой ключ Gemini API (необязательно)")
                 : (hasKey ? "✓ Gemini API Key active (change)" : "⚙ Set custom Gemini API key (optional)"));
@@ -981,11 +981,9 @@ public final class VoiceSelectorDialog {
                     GemmaVoicePersona.applyPersona(activity, chosen);
                 }
                 GemmaPageReader.clearCache();
-                if (TTSEngine.get().isPlaying()) {
+                if (TTSEngine.get().isPlaying() && dc != null) {
                     TTSEngine.get().stop();
-                    if (dc != null) {
-                        TTSService.playPageSystem(dc.getCurentPageFirst1() - 1, activity, null);
-                    }
+                    TTSService.playPause(activity, dc);
                 }
                 if (onSaved != null) {
                     onSaved.run();
@@ -1040,7 +1038,7 @@ public final class VoiceSelectorDialog {
         searchTop.setGravity(Gravity.CENTER_VERTICAL);
         searchTop.setPadding(Dips.dpToPx(16), Dips.dpToPx(14), Dips.dpToPx(16), Dips.dpToPx(12));
 
-        ImageView backFromSearch = createCircleButton(activity, R.drawable.glyphicons_217_arrow_left, SURFACE_WARM_PILL, INK_PRIMARY);
+        ImageView backFromSearch = createCircleButton(activity, R.drawable.ic_editorial_arrow_back, SURFACE_WARM_PILL, INK_PRIMARY);
         backFromSearch.setContentDescription("Back from search");
         backFromSearch.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
@@ -1068,7 +1066,7 @@ public final class VoiceSelectorDialog {
         sInLp.rightMargin = Dips.dpToPx(10);
         searchTop.addView(searchInput, sInLp);
 
-        ImageView filterBtn = createCircleButton(activity, R.drawable.glyphicons_31_pencil, SURFACE_WARM_PILL, ROSE_DARK);
+        ImageView filterBtn = createCircleButton(activity, R.drawable.ic_editorial_sliders, SURFACE_WARM_PILL, ROSE_DARK);
         filterBtn.setContentDescription("Voice filters");
         filterBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
@@ -1109,7 +1107,7 @@ public final class VoiceSelectorDialog {
         filterTop.setGravity(Gravity.CENTER_VERTICAL);
         filterTop.setPadding(Dips.dpToPx(16), Dips.dpToPx(14), Dips.dpToPx(20), Dips.dpToPx(12));
 
-        ImageView closeFilterBtn = createCircleButton(activity, R.drawable.glyphicons_599_menu_close, SURFACE_WARM_PILL, INK_PRIMARY);
+        ImageView closeFilterBtn = createCircleButton(activity, R.drawable.ic_editorial_close, SURFACE_WARM_PILL, INK_PRIMARY);
         closeFilterBtn.setContentDescription("Close voice filters");
         closeFilterBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
@@ -1237,7 +1235,7 @@ public final class VoiceSelectorDialog {
         colTop.setGravity(Gravity.CENTER_VERTICAL);
         colTop.setPadding(Dips.dpToPx(16), Dips.dpToPx(16), Dips.dpToPx(16), Dips.dpToPx(12));
 
-        ImageView backFromCol = createCircleButton(activity, R.drawable.glyphicons_217_arrow_left, SURFACE_WARM_PILL, INK_PRIMARY);
+        ImageView backFromCol = createCircleButton(activity, R.drawable.ic_editorial_arrow_back, SURFACE_WARM_PILL, INK_PRIMARY);
         backFromCol.setContentDescription("Back from collection");
         backFromCol.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
