@@ -231,10 +231,14 @@ jobs:
           if-no-files-found: ignore
 
       - name: Publish emulator UI proof screenshots (api.github.com blobs + manifest)
-        if: always() && hashFiles('emulator-screenshots.tar.gz') != ''
+        if: always()
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          if [ ! -d ui-proof ]; then
+            echo "No ui-proof directory produced"
+            exit 0
+          fi
           python3 - <<'PY'
           import base64, glob, json, os, urllib.request
           repo = "FreedoomForm/LibreraReader"
@@ -244,7 +248,7 @@ jobs:
               data = json.dumps(payload).encode() if payload is not None else None
               return json.load(urllib.request.urlopen(urllib.request.Request(f"https://api.github.com/repos/{repo}{path}", data=data, headers=H, method=method)))
           manifest = {}
-          for p in sorted(glob.glob("ui-proof/*.png")) + ["ui-proof/ui.xml", "ui-proof/ui-reader.xml"]:
+          for p in sorted(glob.glob("ui-proof/*.png")) + ["ui-proof/ui.xml", "ui-proof/ui-reader.xml", "ui-proof/logcat.txt", "ui-proof/logcat-tts.txt"]:
               if not os.path.isfile(p): continue
               b64 = base64.b64encode(open(p, "rb").read()).decode()
               blob = api("POST", "/git/blobs", {"content": b64, "encoding": "base64"})
