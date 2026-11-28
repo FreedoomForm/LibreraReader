@@ -226,11 +226,16 @@ sleep 2
 # ---------- 1b. Open a real multi-paragraph text book in Reader ----------
 cat > ttsbook.txt <<'EOF'
 
+
+
+
 On the 24th of February, 1815, the look-out at Notre-Dame de la Garde signalled the three-masted ship, the Pharaon, from Smyrna, Trieste, and Naples.
 
 As usual, a pilot put off immediately, and rounding the Chateau d'If, got on board the vessel between Cape Morgiou and Rion island. Immediately, and according to custom, the ramparts of Fort Saint-Jean were covered with spectators; it is always an event at Marseilles for a ship to come into port, especially when this ship, like the Pharaon, has been built, rigged, and laden at the old Phocee docks, and belongs to an owner of the city.
 
 The ship drew on and had safely passed the strait, which some volcanic shock has made between the Calasareigne and Jaros islands; had doubled Pomegue, and approached the harbor under topsails, jib, and spanker, but so slowly and sedately that the idlers, with that instinct which is the forerunner of evil, asked one another what misfortune could have happened on board.
+
+However, those experienced in navigation saw plainly that if any accident had occurred, it was not to the vessel herself, for she bore down with all the evidence of being skilfully handled, the anchor a-cockbill, the jib-boom guys already eased off, and standing by the side of the pilot, who was steering the Pharaon towards the narrow entrance of the inner port, was a young man, who, with activity and vigilant eye, watched every motion of the ship, and repeated each direction of the pilot.
 EOF
 adb shell mkdir -p /storage/emulated/0/Android/data/$PKG/files
 adb push ttsbook.txt /storage/emulated/0/Android/data/$PKG/files/Monte_Cristo_Chapter_1.txt
@@ -295,7 +300,15 @@ adb shell am start-foreground-service -n "$PKG/com.foobnix.tts.TTSService" \
   --ei INT 0 \
   --es EXTRA_PATH /storage/emulated/0/Android/data/$PKG/files/Monte_Cristo_Chapter_1.txt \
   --ei EXTRA_W 1080 --ei EXTRA_H 2400 || true
-sleep 18
+
+for w in $(seq 1 30); do
+  if adb logcat -d 2>/dev/null | grep -q "tts word DRAW"; then
+    echo "Active TTS word DRAW detected after ${w}s!"
+    sleep 2
+    break
+  fi
+  sleep 1
+done
 
 # 12: Active TTS Dual Highlight (Sky-blue paragraph block + bright cyan active word + 4-row Editorial Audio Dock)
 snap "12_tts_dual_highlight_and_dock"

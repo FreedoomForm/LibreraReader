@@ -1017,6 +1017,29 @@ public class FileMetaAdapter extends AppRecycleAdapter<FileMeta, RecyclerView.Vi
             }
         }
 
+        if (holder.editorialSelectBorder != null && holder.editorialSelectCheck != null) {
+            boolean isSelected = multiSelectMode && fileMeta != null && selectedPaths.contains(fileMeta.getPath());
+            if (isSelected) {
+                android.graphics.drawable.GradientDrawable ring = new android.graphics.drawable.GradientDrawable();
+                ring.setColor(Color.parseColor("#26B46973"));
+                ring.setCornerRadius(Dips.dpToPx(10));
+                ring.setStroke(Dips.dpToPx(2), TintUtil.color);
+                holder.editorialSelectBorder.setBackground(ring);
+                holder.editorialSelectBorder.setVisibility(View.VISIBLE);
+
+                android.graphics.drawable.GradientDrawable badge = new android.graphics.drawable.GradientDrawable();
+                badge.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+                badge.setColor(TintUtil.color);
+                badge.setStroke(Dips.DP_1, Color.WHITE);
+                holder.editorialSelectCheck.setBackground(badge);
+                TintUtil.setTintImageNoAlpha(holder.editorialSelectCheck, Color.WHITE);
+                holder.editorialSelectCheck.setVisibility(View.VISIBLE);
+            } else {
+                holder.editorialSelectBorder.setVisibility(View.GONE);
+                holder.editorialSelectCheck.setVisibility(View.GONE);
+            }
+        }
+
         holder.menu.setOnClickListener(new OnClickListener() {
 
             @Override

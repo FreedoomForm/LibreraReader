@@ -2848,13 +2848,17 @@ public class PrefFragment2 extends UIFragment {
         if (panelRecent != null && getId() == R.id.pager && AppState.get().appTheme == AppState.THEME_LIGHT) {
             panelRecent.setVisibility(View.GONE);
             final View scroll = inflate.findViewById(R.id.scroll);
+            final View moreRoot = inflate.findViewById(R.id.editorialMoreRoot);
             if (scroll != null) {
                 scroll.post(() -> {
                     androidx.core.view.WindowInsetsCompat insets = androidx.core.view.ViewCompat.getRootWindowInsets(scroll);
-                    int top = DocumentController.keptClearOf(getActivity(), insets).top;
+                    int top = Math.max(Dips.dpToPx(32), DocumentController.keptClearOf(getActivity(), insets).top);
                     int bottom = com.foobnix.pdf.SlidingTabLayout.floatingSpace()
                             + DocumentController.keptClearOf(getActivity(), insets).bottom;
-                    scroll.setPadding(scroll.getPaddingLeft(), top, scroll.getPaddingRight(), bottom);
+                    if (moreRoot != null) {
+                        moreRoot.setPadding(Dips.dpToPx(20), top + Dips.dpToPx(14), Dips.dpToPx(20), Dips.dpToPx(24));
+                    }
+                    scroll.setPadding(scroll.getPaddingLeft(), 0, scroll.getPaddingRight(), bottom);
                     ((ViewGroup) scroll).setClipToPadding(false);
                 });
             }
