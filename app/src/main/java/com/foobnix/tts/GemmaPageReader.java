@@ -389,14 +389,13 @@ public final class GemmaPageReader {
             String previousPageSpokenSummary) {
         try {
             final boolean hasCustomPrompt = customPrompt != null && !customPrompt.trim().isEmpty();
-            final boolean hasPrevContext = previousPageSpokenSummary != null && !previousPageSpokenSummary.trim().isEmpty();
             StringBuilder prompt = new StringBuilder();
-            prompt.append("You are preparing a SINGLE book/PDF page for natural, human-sounding spoken narration via Microsoft Edge Neural TTS paired with our Physical TD-PSOLA Vocal-Tract & Acoustic Studio Engine.\n")
-                    .append("Inspect the WHOLE page holistically — both the attached page image (illustrations, diagrams, captions, callouts, formulas) and the extracted text below — BEFORE writing any segment, so you understand the big picture and NEVER repeat yourself!\n\n")
+            prompt.append("You are preparing a SINGLE book/PDF page for natural spoken narration via Microsoft Edge Neural TTS paired with our Physical TD-PSOLA Vocal-Tract & Acoustic Studio Engine.\n")
+                    .append("Inspect both the attached page image (if present) and the extracted OCR/HTML text below.\n\n")
                     .append("Tasks:\n")
                     .append("1. Detect the primary language in which this page should be spoken (`languageCode`, e.g. \"ru\", \"en\", \"uk\", \"de\", \"fr\", \"es\"). Match the page's language unless the user's custom instruction below explicitly asks for another language.\n")
                     .append("2. Recommend the best base Edge Neural voice matching that language and persona (`recommendedVoice`, e.g. \"ru-RU-DmitryNeural\", \"en-US-AndrewMultilingualNeural\", \"de-DE-FlorianMultilingualNeural\", \"de-DE-ConradNeural\", \"en-GB-RyanNeural\"). ")
-                    .append("Note: Edge `*MultilingualNeural` voices (such as `de-DE-FlorianMultilingualNeural`, `en-US-AndrewMultilingualNeural`, `fr-FR-RemyMultilingualNeural`) can speak ANY language naturally while lending subtle native vocal character!");
+                    .append("Note: Edge `*MultilingualNeural` voices (such as `de-DE-FlorianMultilingualNeural`, `en-US-AndrewMultilingualNeural`, `fr-FR-RemyMultilingualNeural`) can speak ANY language while carrying subtle native vocal character!");
             if (configuredVoice != null && !configuredVoice.trim().isEmpty()) {
                 prompt.append(" (User preferred base voice: ").append(configuredVoice.trim()).append(").");
             }
@@ -408,32 +407,22 @@ public final class GemmaPageReader {
                     .append("   - `bassDb` (-6..+6), `midWarmthDb` (-6..+6), `presenceDb` (-6..+6), `trebleDb` (-8..+6): gentle acoustic studio EQ in dB (keep subtle, +/-1..4 dB).\n")
                     .append("   - `warmthDrive` (0.0..0.35): subtle triode harmonic warmth; `breathiness` (0.0..0.15): soft glottal air; `vibratoDepth` (0.0..0.22) & `vibratoHz` (4.5..5.5): delicate stochastic vocal-fold age micro-jitter (keep <=0.20 so it never sounds artificial!); `roomMix` (0.0..0.15): warm wooden study early reflections; `presetLabel`: short name.\n")
                     .append("   - If there is NO custom persona/voice instruction, keep `voiceFilter` neutral (`pitch`:1.0, `rate`:1.0, `formantScale`:1.0, 0 dB EQ, 0 effects, `presetLabel`:\"Neutral\").\n")
-                    .append("4. CRITICAL ANTI-REPETITION & HOLISTIC FLOW RULES (READ CAREFULLY):\n")
-                    .append("   - Look at the ENTIRE page (image + text + figure captions + callout labels) as ONE unified story before emitting `segments`.\n")
-                    .append("   - NEVER say the same idea twice! Specifically: when a page has an illustration/diagram/chart/photo AND a printed caption, label, or adjacent sentence underneath/beside it that says essentially the same thing as your visual explanation, WEAVE the caption's facts into ONE natural visual explanation (`kind`: \"visual\") and DO NOT read the redundant caption/label verbatim afterward! Likewise, if the body paragraph itself already thoroughly explains what is drawn in a simple figure, do not repeat the exact same explanation a second time — only add non-redundant visual insight or skip the duplicate caption.\n")
-                    .append("   - Skip redundant figure numbers like \"Рис. 1.2\", \"Figure 3:\", standalone axis/callout labels already covered in your explanation, running headers/footers, and page numbers.\n");
-            if (hasPrevContext) {
-                String tail = previousPageSpokenSummary.trim();
-                if (tail.length() > 750) {
-                    tail = tail.substring(tail.length() - 750);
-                }
-                prompt.append("   - CONTINUITY FROM PREVIOUS PAGE (already spoken right before this page — transition seamlessly, do NOT repeat thoughts/sentences already covered here, and do NOT re-introduce yourself):\n")
-                        .append("     \"\"\"").append(tail).append("\"\"\"\n");
-            }
-            prompt.append("5. Output ordered `segments` in top-to-bottom natural reading order for THIS PAGE ONLY:\n");
+                    .append("4. Output ordered `segments` in top-to-bottom natural reading order for THIS PAGE ONLY:\n")
+                    .append("   - STRICT VERBATIM BOOK TEXT FOR WORD-BY-WORD HIGHLIGHTING (`kind`: \"text\"): For ALL body paragraphs, headings, and book sentences, read the EXACT printed words on the page faithfully word-for-word in order! Do NOT paraphrase, summarize, skip sentences, or rewrite the book's body text — only join hyphenated line-breaks, merge wrapped lines, expand standalone symbols cleanly, and ignore page numbers / running headers / watermarks. Our reader highlights EVERY spoken word directly on the book page as you read, so `kind`: \"text\" MUST match the printed book words!\n");
             if (hasCustomPrompt) {
-                prompt.append("   - USER CUSTOM READING INSTRUCTION / PERSONA (HIGHEST PRIORITY FOR VOICE FILTER, STYLE & CONTENT):\n")
+                prompt.append("   - USER CUSTOM READING INSTRUCTION / PERSONA (HIGHEST PRIORITY FOR VOICE FILTER & EXTRA COMMENTARY):\n")
                         .append("     \"\"\"\n")
                         .append(customPrompt.trim()).append("\n")
                         .append("     \"\"\"\n")
-                        .append("   - Follow the user's custom reading instruction faithfully! You do NOT need to read every printed word slavishly when the persona asks for teaching/explaining/storytelling, or when a caption repeats an image explanation — synthesize the whole page naturally in character while covering all meaningful ideas on the page without any duplicate explanations.\n")
-                        .append("   - IMPORTANT FOR TTS: Write `text` purely as spoken words ready to be read aloud (no stage directions in brackets like [pause], no markdown `*` or `#`). To make a natural pause in speech, split into a new segment or use punctuation (`...`, `—`). Include `box`: [ymin, xmin, ymax, xmax] (integers 0..1000) pointing to the relevant paragraph/section on the page.\n");
+                        .append("   - Follow the user's custom reading instruction! Adapt `voiceFilter` and `recommendedVoice` to the requested persona. Keep the printed book paragraphs (`kind`: \"text\") word-for-word faithful to the printed book so every read word highlights accurately on screen; whenever the persona adds its own real-life examples, analogies, thought experiments, or explanations of illustrations/photos (e.g. \"Посмотрите на эту фотографию...\"), emit those additions as `kind`: \"visual\" segments (pointing `box` to the relevant illustration or paragraph) so word-by-word book tracking never loses sync!\n")
+                        .append("   - IMPORTANT FOR TTS: Write `text` purely as spoken words ready to be read aloud (no stage directions in brackets like [pause], no markdown `*` or `#`). To make a natural pause/stop in speech, split into a new segment or use punctuation (`...`, `—`). Include `box`: [ymin, xmin, ymax, xmax] (integers 0..1000) covering that paragraph/block on the page.\n");
             } else {
-                prompt.append("   - For text blocks (`kind`: \"text\"): smooth the text for natural spoken delivery (fix line-break hyphens, merge broken lines, expand symbols cleanly), keeping core printed words intact for word highlighting — EXCEPT omit standalone captions/labels whose exact meaning you already explained in an adjacent `visual` segment so nothing is spoken twice! Include `box`: [ymin, xmin, ymax, xmax] (0..1000).\n");
+                prompt.append("   - For every `kind`: \"text\" block, include `box`: [ymin, xmin, ymax, xmax] (integers 0..1000) covering that exact paragraph/block on the page.\n");
             }
-            prompt.append("   - For meaningful figures, diagrams, charts, tables, equations rendered as graphics, photos, or illustrations (`kind`: \"visual\"): place them at the exact point in reading order where a human narrator would naturally explain the visual")
-                    .append(hasCustomPrompt ? " (in the requested persona/style)" : "")
-                    .append(", absorbing any short caption underneath/beside it so there is zero repetition. Set `box` to [ymin, xmin, ymax, xmax] (0..1000) around that visual.\n")
+            prompt.append("   - For meaningful figures, diagrams, charts, tables, equations rendered as graphics, photos, or illustrations (`kind`: \"visual\"): insert them at the exact point in reading order where the narrator should point to and describe/explain the visual")
+                    .append(hasCustomPrompt ? " (in the requested persona/style, e.g. \"Look at this photo/diagram...\")" : " (naturally inviting the listener to look at the illustration/diagram and explaining what it shows)")
+                    .append(". Set `box` to the exact normalized bounding box [ymin, xmin, ymax, xmax] (0..1000 integers) around ONLY that visual element on the page image so the highlight glow frames that exact picture/diagram while you speak about it!\n")
+                    .append("   - CAPTION RULE (ONLY SKIP REDUNDANT PICTURE CAPTIONS): Often right underneath or beside a photo/figure/diagram there is a short printed caption (e.g. \"Рис. 1.2 ...\", \"Fig. 3: ...\", or a 1-sentence photo label) that says essentially the same thing you ALREADY explained in your `kind`: \"visual\" segment. Do NOT read that redundant caption a second time after describing the image — simply omit that short caption! Do NOT skip any normal body text of the book.\n")
                     .append("   - Skip purely decorative page borders or tiny icons.\n\n")
                     .append("Return STRICT JSON ONLY with this schema:\n")
                     .append("{\"languageCode\":\"...\",\"recommendedVoice\":\"...\",\"voiceFilter\":{\"pitch\":1.0,\"rate\":1.0,\"formantScale\":1.0,\"bassDb\":0.0,\"midWarmthDb\":0.0,\"presenceDb\":0.0,\"trebleDb\":0.0,\"warmthDrive\":0.0,\"breathiness\":0.0,\"vibratoDepth\":0.0,\"vibratoHz\":5.0,\"roomMix\":0.0,\"presetLabel\":\"...\"},\"segments\":[{\"kind\":\"text\"|\"visual\",\"text\":\"...\",\"box\":[ymin,xmin,ymax,xmax]}]}\n\n");
@@ -462,7 +451,7 @@ public final class GemmaPageReader {
             content.put("parts", parts);
 
             JSONObject genCfg = new JSONObject();
-            genCfg.put("temperature", hasCustomPrompt ? 0.5 : 0.2);
+            genCfg.put("temperature", hasCustomPrompt ? 0.35 : 0.15);
             genCfg.put("responseMimeType", "application/json");
 
             JSONObject root = new JSONObject();
@@ -546,6 +535,13 @@ public final class GemmaPageReader {
      * contained in or near-identical (>=72% normalized word overlap) to the neighbor segment,
      * drops the shorter redundant caption segment so the listener never hears the same thing twice.
      */
+    /**
+     * Safety net strictly for figure captions right underneath/beside a {@code visual} segment:
+     * ONLY when {@code prev} is {@code visual} and {@code cur} is a short caption-like {@code text}
+     * segment (or {@code cur} is {@code visual} right after a short caption {@code prev}) whose
+     * words are already >=72% contained in the visual description, drops that short caption so
+     * normal body paragraphs of the book are NEVER removed!
+     */
     static List<Segment> deduplicateAdjacentCaptionSegments(List<Segment> raw) {
         if (raw == null || raw.size() <= 1) {
             return raw;
@@ -558,11 +554,13 @@ public final class GemmaPageReader {
             }
             if (!out.isEmpty()) {
                 Segment prev = out.get(out.size() - 1);
-                if (isRedundantDuplicateSegment(prev, cur)) {
-                    // Keep whichever segment carries the richer explanation (preferring visual explanation over short caption)
-                    if (cur.isVisual && !prev.isVisual && cur.text.length() >= prev.text.length() * 0.7f) {
-                        out.set(out.size() - 1, cur);
-                    }
+                if (prev.isVisual && !cur.isVisual && isShortCaptionCoveredByVisual(cur, prev)) {
+                    // Drop the redundant figure caption right below the visual!
+                    continue;
+                }
+                if (!prev.isVisual && cur.isVisual && isShortCaptionCoveredByVisual(prev, cur)) {
+                    // Replace a short pre-caption right above the visual with the visual itself
+                    out.set(out.size() - 1, cur);
                     continue;
                 }
             }
@@ -571,34 +569,37 @@ public final class GemmaPageReader {
         return out;
     }
 
-    private static boolean isRedundantDuplicateSegment(Segment a, Segment b) {
-        if (a == null || b == null || a.text == null || b.text == null) {
+    private static boolean isShortCaptionCoveredByVisual(Segment captionCandidate, Segment visualSeg) {
+        if (captionCandidate == null || visualSeg == null
+                || captionCandidate.text == null || visualSeg.text == null) {
             return false;
         }
-        List<String> wa = extractSignificantTokens(a.text);
-        List<String> wb = extractSignificantTokens(b.text);
-        if (wa.size() < 3 || wb.size() < 3) {
-            String na = normalizeFlatText(a.text);
-            String nb = normalizeFlatText(b.text);
-            return !na.isEmpty() && na.equals(nb);
+        // A real book paragraph is longer; figure captions are short labels/1-sentence descriptions
+        if (captionCandidate.text.length() > 220) {
+            return false;
         }
-        // Only treat as caption-duplication if at least one is visual OR lengths are caption-like,
-        // or if the two segments are near-verbatim duplicates
-        List<String> shorter = wa.size() <= wb.size() ? wa : wb;
-        List<String> longer = wa.size() <= wb.size() ? wb : wa;
-        java.util.HashSet<String> longerSet = new java.util.HashSet<String>(longer);
+        // If both have vertical boxes, ensure the caption is spatially adjacent to the visual (not far away)
+        if (captionCandidate.box != null && visualSeg.box != null) {
+            float gapAbove = visualSeg.box.top - captionCandidate.box.bottom;
+            float gapBelow = captionCandidate.box.top - visualSeg.box.bottom;
+            if (gapAbove > 0.12f || gapBelow > 0.12f) {
+                return false;
+            }
+        }
+        List<String> capTokens = extractSignificantTokens(captionCandidate.text);
+        List<String> visTokens = extractSignificantTokens(visualSeg.text);
+        if (capTokens.isEmpty() || capTokens.size() > 28 || visTokens.isEmpty()) {
+            return false;
+        }
+        java.util.HashSet<String> visSet = new java.util.HashSet<String>(visTokens);
         int hits = 0;
-        for (String tok : shorter) {
-            if (longerSet.contains(tok)) {
+        for (String tok : capTokens) {
+            if (visSet.contains(tok)) {
                 hits++;
             }
         }
-        float containment = hits / (float) shorter.size();
-        if ((a.isVisual != b.isVisual) && shorter.size() <= 35 && containment >= 0.72f) {
-            return true;
-        }
-        return shorter.size() >= 4 && containment >= 0.88f
-                && Math.abs(wa.size() - wb.size()) <= Math.max(3, longer.size() / 4);
+        float containment = hits / (float) capTokens.size();
+        return containment >= 0.72f;
     }
 
     private static List<String> extractSignificantTokens(String s) {

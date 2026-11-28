@@ -723,6 +723,34 @@ public class TTSEngine {
     }
 
     /**
+     * Finds the first word index in {@code ttsSourceWords} at or after {@code minPtr} whose vertical
+     * center lies inside {@code [box.top - margin, box.bottom + margin]} (normalized 0..1 page coordinates).
+     * Used when transitioning from a skipped figure caption (after a {@code visual} segment) to the next
+     * real printed paragraph so word-by-word highlighting re-locks immediately onto the book text!
+     */
+    public int findFirstWordInBox(final android.graphics.RectF box, final int minPtr) {
+        final java.util.List<org.ebookdroid.droids.mupdf.codec.TextWord> src = ttsSourceWords;
+        if (src == null || box == null || src.isEmpty()) {
+            return -1;
+        }
+        final int start = Math.max(0, minPtr);
+        final float top = box.top - 0.025f;
+        final float bottom = box.bottom + 0.025f;
+        final float left = box.left - 0.05f;
+        final float right = box.right + 0.05f;
+        for (int k = start; k < src.size(); k++) {
+            org.ebookdroid.droids.mupdf.codec.TextWord tw = src.get(k);
+            if (tw == null) continue;
+            float cy = (tw.top + tw.bottom) * 0.5f;
+            float cx = (tw.left + tw.right) * 0.5f;
+            if (cy >= top && cy <= bottom && cx >= left && cx <= right) {
+                return k;
+            }
+        }
+        return -1;
+    }
+
+    /**
      * Finds the page word matching the spoken token starting at {@code ptr}.
      * Tolerant matching (punctuation/case stripped, hyphenated line breaks
      * joined by MuPdf on one side only). Returns -1 when nothing matches.

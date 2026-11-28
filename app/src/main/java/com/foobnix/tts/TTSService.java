@@ -1920,11 +1920,19 @@ import java.util.concurrent.Future;
                 }
                 String[] toks = cand.text.split("\\s+");
                 int wordOrd = 0;
+                boolean segReanchored = false;
                 for (String tok : toks) {
                     if (TxtUtils.isEmpty(tok) || TTSEngine.normalizeWordToken(tok).isEmpty()) {
                         continue;
                     }
-                    int m = TTSEngine.get().matchWordFrom(tok, walkPtr, 20);
+                    int m = TTSEngine.get().matchWordFrom(tok, walkPtr, 25);
+                    if (m < 0 && !segReanchored && cand.box != null) {
+                        segReanchored = true;
+                        int boxAnchor = TTSEngine.get().findFirstWordInBox(cand.box, walkPtr);
+                        if (boxAnchor >= 0) {
+                            m = TTSEngine.get().matchWordFrom(tok, boxAnchor, 35);
+                        }
+                    }
                     if (m >= 0) {
                         if (m >= resumeWordIdx) {
                             tmpStartIdx = sIdx;
@@ -2217,6 +2225,8 @@ import java.util.concurrent.Future;
             }
         };
 
+        final boolean[] reanchoredToSegBox = new boolean[]{false};
+
         final VoiceFilterEngine.PositionCallback onPosition = new VoiceFilterEngine.PositionCallback() {
             @Override
             public void onPositionMs(long posMs) {
@@ -2228,7 +2238,17 @@ import java.util.concurrent.Future;
                     int curWbIdx = wbIdxHolder[0]++;
                     edgeResumeBoundaryIdx = curWbIdx;
                     EdgeTtsClient.WordBoundary wb = boundaries.get(curWbIdx);
-                    int match = TTSEngine.get().matchWordFrom(wb.text, alignPtr[0], 20);
+                    int match = TTSEngine.get().matchWordFrom(wb.text, alignPtr[0], 25);
+                    if (match < 0 && !reanchoredToSegBox[0] && seg.box != null) {
+                        // If a figure caption (>25 words) was intentionally skipped right before this text
+                        // segment, advance the search anchor to the first word inside this segment's box
+                        // so exact word-by-word highlighting re-locks onto the book text immediately!
+                        reanchoredToSegBox[0] = true;
+                        int boxAnchor = TTSEngine.get().findFirstWordInBox(seg.box, alignPtr[0]);
+                        if (boxAnchor >= 0) {
+                            match = TTSEngine.get().matchWordFrom(wb.text, boxAnchor, 35);
+                        }
+                    }
                     if (match >= 0) {
                         alignPtr[0] = match + 1;
                         if (AppState.get().ttsWordHighlight) {

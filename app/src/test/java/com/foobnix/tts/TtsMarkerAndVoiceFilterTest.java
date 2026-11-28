@@ -23,7 +23,10 @@ public class TtsMarkerAndVoiceFilterTest {
     private static TextWord word(String w, float left, float top, float right, float bottom) {
         TextWord tw = new TextWord();
         tw.w = w;
-        tw.set(left, top, right, bottom);
+        tw.left = left;
+        tw.top = top;
+        tw.right = right;
+        tw.bottom = bottom;
         return tw;
     }
 
@@ -188,6 +191,48 @@ public class TtsMarkerAndVoiceFilterTest {
         assertFalse(cleaned.get(0).isVisual);
         assertTrue(cleaned.get(1).isVisual);
         assertTrue(cleaned.get(2).text.startsWith("Let us now compute"));
+
+        // Ensure two normal text paragraphs are NEVER dropped even if they repeat words!
+        List<GemmaPageReader.Segment> twoTextParagraphs = Arrays.asList(
+                new GemmaPageReader.Segment(false,
+                        "Energy equals mass times the speed of light squared in relativistic physics.",
+                        null),
+                new GemmaPageReader.Segment(false,
+                        "Energy equals mass times the speed of light squared.",
+                        null));
+        assertEquals("Normal text-to-text book paragraphs must NEVER be dropped",
+                2, GemmaPageReader.deduplicateAdjacentCaptionSegments(twoTextParagraphs).size());
+    }
+
+    @Test
+    public void findFirstWordInBox_reanchorsWordHighlightAfterLongSkippedFigureCaption() {
+        List<TextWord> pageWords = new ArrayList<TextWord>();
+        // Paragraph 1 above figure (y = 0.10 .. 0.14)
+        pageWords.add(word("Look", 0.10f, 0.10f, 0.18f, 0.14f));
+        pageWords.add(word("below:", 0.19f, 0.10f, 0.28f, 0.14f));
+        // Long 30-word figure caption under photo (y = 0.52 .. 0.58) that Gemma skipped after visual walkthrough
+        for (int i = 0; i < 30; i++) {
+            pageWords.add(word("captionword" + i, 0.10f + (i % 6) * 0.12f, 0.52f, 0.20f + (i % 6) * 0.12f, 0.58f));
+        }
+        // Paragraph 2 resuming real book text below caption (y = 0.68 .. 0.72)
+        int para2StartIdx = pageWords.size();
+        pageWords.add(word("Meanwhile", 0.10f, 0.68f, 0.24f, 0.72f));
+        pageWords.add(word("Einstein", 0.25f, 0.68f, 0.38f, 0.72f));
+        pageWords.add(word("continued", 0.39f, 0.68f, 0.52f, 0.72f));
+
+        TTSEngine.get().setTTSSourceWords(pageWords, 0, 0);
+        // Plain window=25 from ptr=2 cannot reach para2StartIdx=32 because of the 30-word skipped caption:
+        assertEquals(-1, TTSEngine.get().matchWordFrom("Meanwhile", 2, 25));
+
+        // Re-anchoring via Paragraph 2's bounding box [0.10, 0.67, 0.90, 0.75] finds exact word 32!
+        android.graphics.RectF para2Box = new android.graphics.RectF();
+        para2Box.left = 0.10f;
+        para2Box.top = 0.67f;
+        para2Box.right = 0.90f;
+        para2Box.bottom = 0.75f;
+        int boxAnchor = TTSEngine.get().findFirstWordInBox(para2Box, 2);
+        assertEquals(para2StartIdx, boxAnchor);
+        assertEquals(para2StartIdx, TTSEngine.get().matchWordFrom("Meanwhile", boxAnchor, 35));
     }
 
     @Test
