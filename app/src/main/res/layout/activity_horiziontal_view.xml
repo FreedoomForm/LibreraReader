@@ -229,18 +229,20 @@
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:ellipsize="end"
+                        android:fontFamily="serif"
                         android:gravity="center"
                         android:singleLine="true"
                         android:text="@string/msg_loading"
                         android:textColor="#ffffff"
                         android:textSize="16sp"
-                        android:textStyle="normal"></TextView>
+                        android:textStyle="bold"></TextView>
 
                     <TextView
                         android:id="@+id/chapter"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:ellipsize="end"
+                        android:fontFamily="serif"
                         android:gravity="center"
                         android:singleLine="true"
                         android:text="@string/msg_loading"
@@ -465,15 +467,6 @@
             android:tint="@color/white"
             android:visibility="gone" />
 
-        <com.foobnix.tts.TTSControlsView
-            android:id="@+id/ttsActive"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_above="@+id/bottomBar"
-            android:layout_alignParentBottom="true"
-            android:layout_centerHorizontal="true"
-            android:layout_marginBottom="15dip" />
-
         <FrameLayout
             android:id="@+id/bottomBar"
             android:layout_width="match_parent"
@@ -483,6 +476,18 @@
 
             <include layout="@layout/document_footer" />
         </FrameLayout>
+
+        <com.foobnix.tts.TTSControlsView
+            android:id="@+id/ttsActive"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_alignParentBottom="true"
+            android:layout_centerHorizontal="true"
+            android:layout_marginLeft="8dip"
+            android:layout_marginRight="8dip"
+            android:layout_marginBottom="8dip"
+            android:elevation="12dp"
+            android:tag="no_tint" />
 
 
         <FrameLayout

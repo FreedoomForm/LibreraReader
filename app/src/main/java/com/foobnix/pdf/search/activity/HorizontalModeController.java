@@ -529,10 +529,17 @@ public abstract class HorizontalModeController extends DocumentController {
      * boxes the TTS aligns against); the index is only a fallback.
      */
     @Override public void highlightTTSWord(final int page, final int wordIndex, final android.graphics.RectF rect) {
+        highlightTTSWord(page, wordIndex, rect, null);
+    }
+
+    @Override public void highlightTTSWord(final int page, final int wordIndex, final android.graphics.RectF rect,
+                                           final java.util.List<android.graphics.RectF> sentenceRects) {
         try {
             if (wordIndex < 0) {
                 PageImageState.get()
                               .putWords(page, null);
+                PageImageState.get()
+                              .clearTtsHighlight();
                 EventBus.getDefault()
                         .post(new InvalidateMessage());
                 return;
@@ -573,6 +580,8 @@ public abstract class HorizontalModeController extends DocumentController {
             one.add(found);
             PageImageState.get()
                           .putWords(page, one);
+            PageImageState.get()
+                          .setTtsHighlight(page, found, sentenceRects);
             EventBus.getDefault()
                     .post(new InvalidateMessage());
             android.util.Log.i("TtsDiag",

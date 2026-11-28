@@ -5,6 +5,11 @@
     <style name="StyledIndicatorsWhite" parent="@android:style/Theme.Light.NoTitleBar">
         <item name="android:windowNoTitle">true</item>
         <item name="android:windowDisablePreview">true</item>
+        <item name="android:windowBackground">@color/editorial_bg_cream</item>
+        <item name="android:colorBackground">@color/editorial_bg_cream</item>
+        <item name="android:textColorPrimary">@color/editorial_ink_primary</item>
+        <item name="android:textColorSecondary">@color/editorial_ink_secondary</item>
+        <item name="android:textColorLink">@color/editorial_rose_primary</item>
         <item name="android:popupMenuStyle">@style/PopupMenuRound</item>
         <item name="android:actionOverflowMenuStyle">@style/PopupMenuRoundOverflow</item>
         <item name="android:listPopupWindowStyle">@style/ListPopupWindowRound</item>

@@ -454,6 +454,74 @@ public class TTSEngine {
     }
 
     /**
+     * Computes merged line rectangles for the active sentence containing {@code flat},
+     * enabling dual-layer TTS highlighting (soft sentence wash + active word pill).
+     */
+    public java.util.List<android.graphics.RectF> getTTSSentenceLineRects(final int flat) {
+        final java.util.List<org.ebookdroid.droids.mupdf.codec.TextWord> src = ttsSourceWords;
+        final java.util.List<android.graphics.RectF> lines = new java.util.ArrayList<android.graphics.RectF>();
+        if (src == null || flat < 0 || flat >= src.size()) {
+            return lines;
+        }
+        int start = flat;
+        int minStart = Math.max(0, flat - 45);
+        while (start > minStart) {
+            String prev = src.get(start - 1).getWord();
+            if (endsSentenceToken(prev)) {
+                break;
+            }
+            start--;
+        }
+        int end = flat;
+        int maxEnd = Math.min(src.size() - 1, flat + 45);
+        while (end < maxEnd) {
+            String cur = src.get(end).getWord();
+            if (endsSentenceToken(cur)) {
+                break;
+            }
+            end++;
+        }
+        android.graphics.RectF curLine = null;
+        for (int i = start; i <= end; i++) {
+            org.ebookdroid.droids.mupdf.codec.TextWord w = src.get(i);
+            if (w == null || w.width() <= 0 || w.height() <= 0) {
+                continue;
+            }
+            if (curLine == null) {
+                curLine = new android.graphics.RectF(w);
+            } else {
+                float midY = (w.top + w.bottom) * 0.5f;
+                float lineH = Math.max(curLine.height(), w.height());
+                float curMidY = (curLine.top + curLine.bottom) * 0.5f;
+                if (Math.abs(midY - curMidY) <= lineH * 0.65f && w.left >= curLine.left - lineH * 2f) {
+                    curLine.union(w);
+                } else {
+                    lines.add(curLine);
+                    curLine = new android.graphics.RectF(w);
+                }
+            }
+        }
+        if (curLine != null) {
+            lines.add(curLine);
+        }
+        return lines;
+    }
+
+    private static boolean endsSentenceToken(String word) {
+        if (word == null || word.isEmpty()) {
+            return false;
+        }
+        for (int i = word.length() - 1; i >= 0; i--) {
+            char c = word.charAt(i);
+            if (c == '"' || c == '\'' || c == '”' || c == '»' || c == ')' || c == ']') {
+                continue;
+            }
+            return c == '.' || c == '!' || c == '?' || c == '…' || c == ';' || c == '\n';
+        }
+        return false;
+    }
+
+    /**
      * Finds the page word matching the spoken token starting at {@code ptr}.
      * Tolerant matching (punctuation/case stripped, hyphenated line breaks
      * joined by MuPdf on one side only). Returns -1 when nothing matches.

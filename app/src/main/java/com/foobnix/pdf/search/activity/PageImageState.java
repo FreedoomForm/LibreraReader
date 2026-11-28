@@ -20,6 +20,8 @@ public class PageImageState {
     private final static PageImageState instance = new PageImageState();
 
     private SparseArray<List<TextWord>> selectedWords = new SparseArray<List<TextWord>>();
+    private final SparseArray<List<RectF>> ttsSentenceRects = new SparseArray<List<RectF>>();
+    private final SparseArray<RectF> ttsActiveWordRects = new SparseArray<RectF>();
     public final SparseArray<TextWord[][]> pagesText = new SparseArray<TextWord[][]>();
     public final SparseArray<List<PageLink>> pagesLinks = new SparseArray<List<PageLink>>();
     public final SparseArray<List<Annotation>> pagesAnnotation = new SparseArray<List<Annotation>>();
@@ -45,6 +47,8 @@ public class PageImageState {
 
     public void clearResouces() {
         selectedWords.clear();
+        ttsSentenceRects.clear();
+        ttsActiveWordRects.clear();
         pagesText.clear();
         pagesLinks.clear();
         pagesCrop.clear();
@@ -85,6 +89,36 @@ public class PageImageState {
 
     public void cleanSelectedWords() {
         selectedWords.clear();
+        ttsSentenceRects.clear();
+        ttsActiveWordRects.clear();
+    }
+
+    public void setTtsHighlight(int page, RectF wordRect, List<RectF> sentenceLines) {
+        ttsSentenceRects.clear();
+        ttsActiveWordRects.clear();
+        if (wordRect != null) {
+            ttsActiveWordRects.put(page, new RectF(wordRect));
+        }
+        if (sentenceLines != null && !sentenceLines.isEmpty()) {
+            List<RectF> copy = new ArrayList<RectF>(sentenceLines.size());
+            for (RectF r : sentenceLines) {
+                if (r != null) copy.add(new RectF(r));
+            }
+            ttsSentenceRects.put(page, copy);
+        }
+    }
+
+    public void clearTtsHighlight() {
+        ttsSentenceRects.clear();
+        ttsActiveWordRects.clear();
+    }
+
+    public RectF getTtsActiveWordRect(int page) {
+        return ttsActiveWordRects.get(page);
+    }
+
+    public List<RectF> getTtsSentenceRects(int page) {
+        return ttsSentenceRects.get(page);
     }
 
     public boolean hasSelectedWords() {

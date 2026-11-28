@@ -93,22 +93,23 @@ public class AppState {
      * books reads as noise. Each of these clears 7:1 against the white the labels are set
      * in, with room to spare once the page lightens them.
      */
-    /** The theme colour a fresh install starts with: the indigo, second in STYLE_COLORS. */
-    public static final int DEFAULT_STYLE_COLOR = 1;
+    /** The theme colour a fresh install starts with: warm dusty rose (#B46973). */
+    public static final int DEFAULT_STYLE_COLOR = 0;
     public static final List<String> STYLE_COLORS = Arrays.asList(//
+            "#B46973", // Warm editorial dusty rose
             "#1B2A4A", // Oxford navy - the leather-bound blue
             "#3949AB", // indigo - the blue Librera wore before the redesign
             "#6B2131", // oxblood
             "#7A5230", // bronze
-            "#000000" //
+            "#231F20" // deep editorial ink
 
                                                                  );
     public static final List<String> ACCENT_COLORS = Arrays.asList(//
-            "#E3C800", //
+            "#B46973", //
             "#EA5964", //
             "#00897B", //
-            "#FFFFFF", //
-            "#000000");
+            "#E3C800", //
+            "#231F20");
     public final static String OPDS_DEFAULT = "" + //
 
             //"https://www.feedbooks.com/catalog.atom,Feedbooks,Free ebooks,assets://opds/feedbooks.ico;" + //
@@ -124,15 +125,19 @@ public class AppState {
             // end
             ;
     public final static String READ_COLORS_DEAFAUL =
-            // (name),(bg),(text),(0-day 1-nigth)
+            // (name),(bg),(text),(0-day 1-nigth) — Warm Editorial & AI Reader Theme Presets
             "" + //
-                    "1,#ffffff,#000000,0;" + //
-                    "2,#f2f0e9,#383226,0;" + //
-                    "3,#f9f5e8,#333333,0;" + //
+                    "Rose,#FAF7F7,#231F20,0;" + //
+                    "Paper,#F6F1E7,#352E24,0;" + //
+                    "Sepia,#F4ECD8,#433422,0;" + //
+                    "Mist,#EEF4F8,#1F2D3A,0;" + //
+                    "Sage,#EFF4EE,#233127,0;" + //
+                    "Light,#FFFFFF,#141416,0;" + //
                     //
-                    "A,#3a3a3a,#c8c8c8,1;" + //
-                    "B,#000000,#8cffb5,1;" + //
-                    "C,#000000,#ffffff,1;"; //
+                    "Dark,#1E1E22,#D8D5D7,1;" + //
+                    "Midnight,#131B2E,#CBD5E1,1;" + //
+                    "Forest,#16211B,#C8D9CE,1;" + //
+                    "OLED,#000000,#E5E5E5,1;"; //
     public static final String TTS_REPLACEMENTS =
 
             "{'*[()\"«»*”“/\\\\[\\\\]]':' ' , " +//
@@ -681,6 +686,8 @@ public class AppState {
         musicText = a.getString(R.string.musician);
 
         displayPath = AppProfile.DOWNLOADS_DIR.getPath();
+        tapPositionTop = false;
+        coverRadius = 3;
 
         appTheme = Dips.isDarkThemeOn() ? AppState.THEME_DARK : com.foobnix.model.AppState.THEME_LIGHT;
         if (Dips.isEInk()) {

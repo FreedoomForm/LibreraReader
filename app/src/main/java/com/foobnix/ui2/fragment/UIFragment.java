@@ -172,7 +172,13 @@ public abstract class UIFragment<T> extends Fragment {
         // The head of a page is chrome, in the main screen and in a dialog alike: it is drawn
         // in the theme colour rather than left to show whatever is behind it, and it runs the
         // full width, with no margin to break it away from the bar above it.
-        if (floatingHeader.getBackground() == null) {
+        boolean editorialLightHeader = (this instanceof SearchFragment2)
+                && AppState.get().appTheme == AppState.THEME_LIGHT
+                && SlidingTabLayout.isFloating();
+        if (editorialLightHeader) {
+            floatingHeader.setBackgroundColor(android.graphics.Color.parseColor("#F5FAF7F7"));
+            headerPainted = true;
+        } else if (floatingHeader.getBackground() == null) {
             floatingHeader.setBackgroundColor(TintUtil.color);
             headerPainted = true;
         }
@@ -185,7 +191,7 @@ public abstract class UIFragment<T> extends Fragment {
         // Over a page the bar is held back the same amount the tabs are, so the two read as
         // one surface with the books showing faintly through. In a dialog there is no page
         // under it to show through, and a held-back bar only looks unlike the one above it.
-        if (getActivity() instanceof MainTabs2) {
+        if (getActivity() instanceof MainTabs2 && !editorialLightHeader) {
             floatingHeader.getBackground()
                           .setAlpha(AppsConfig.APP_TRANSPARENCY);
         }
@@ -306,11 +312,18 @@ public abstract class UIFragment<T> extends Fragment {
         if (floatingHeader == null) {
             return;
         }
-        if (headerPainted) {
-            floatingHeader.setBackgroundColor(TintUtil.color);
-        }
-        if (floatingHeader.getBackground() != null) {
-            floatingHeader.getBackground().setAlpha(AppsConfig.APP_TRANSPARENCY);
+        boolean editorialLightHeader = (this instanceof SearchFragment2)
+                && AppState.get().appTheme == AppState.THEME_LIGHT
+                && SlidingTabLayout.isFloating();
+        if (editorialLightHeader) {
+            floatingHeader.setBackgroundColor(android.graphics.Color.parseColor("#F5FAF7F7"));
+        } else {
+            if (headerPainted) {
+                floatingHeader.setBackgroundColor(TintUtil.color);
+            }
+            if (floatingHeader.getBackground() != null) {
+                floatingHeader.getBackground().setAlpha(AppsConfig.APP_TRANSPARENCY);
+            }
         }
         headerSquared = false;
         floatingHeader.requestLayout();

@@ -433,7 +433,7 @@ public class DocumentWrapperUI {
     public void onTTSWord(MessageTTSWord event) {
         try {
             if (dc != null) {
-                dc.highlightTTSWord(event.getPage(), event.getWordIndex(), event.getRect());
+                dc.highlightTTSWord(event.getPage(), event.getWordIndex(), event.getRect(), event.getSentenceRects());
             }
         } catch (Exception e) {
             LOG.e(e);
@@ -1235,8 +1235,6 @@ public class DocumentWrapperUI {
 
         ttsActive = a.findViewById(R.id.ttsActive);
         ttsActive.setDC(dc);
-        ttsActive.hideStop();
-        moveTtsControlsIntoPanel();
         ttsActive.addOnDialogRunnable(new Runnable() {
 
             @Override
@@ -1828,35 +1826,28 @@ public class DocumentWrapperUI {
 
     }
 
-    /**
-     * Puts the reading controls in the slot the recent panel keeps for them, on the middle of
-     * the row it names itself in - where the page-at-a-time screen stands them. They were a
-     * sheet of their own floating over the page.
-     */
     private void moveTtsControlsIntoPanel() {
-        final View slot = a.findViewById(R.id.ttsControlsSlot);
-        if (ttsActive == null || !(slot instanceof ViewGroup) || ttsActive.getParent() == slot) {
-            return;
-        }
-        if (ttsActive.getParent() instanceof ViewGroup) {
-            ((ViewGroup) ttsActive.getParent()).removeView(ttsActive);
-        }
-        final FrameLayout.LayoutParams lp =
-                new FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT,
-                                             FrameLayout.LayoutParams.WRAP_CONTENT);
-        lp.gravity = Gravity.CENTER;
-        ((ViewGroup) slot).addView(ttsActive, lp);
+        // Hybrid AI Audio Player dock remains anchored at the bottom of the reader screen.
     }
 
-    /**
-     * The reading controls stand with the panels, not over the page. They were shown for as
-     * long as speech was running, which left them lying across the words being read.
-     */
     private void showTtsControls() {
         if (ttsActive == null) {
             return;
         }
-        ttsActive.setVisibility(TxtUtils.visibleIf(!TTSEngine.get().isShutdown() && AppState.get().isEditMode));
+        boolean ttsRunning = !TTSEngine.get().isShutdown();
+        if (ttsActive.getLayoutParams() instanceof android.widget.RelativeLayout.LayoutParams) {
+            android.widget.RelativeLayout.LayoutParams lp =
+                    (android.widget.RelativeLayout.LayoutParams) ttsActive.getLayoutParams();
+            if (AppState.get().isEditMode && bottomBar != null && bottomBar.getVisibility() == View.VISIBLE) {
+                lp.addRule(android.widget.RelativeLayout.ALIGN_PARENT_BOTTOM, 0);
+                lp.addRule(android.widget.RelativeLayout.ABOVE, R.id.bottomBar1);
+            } else {
+                lp.addRule(android.widget.RelativeLayout.ABOVE, 0);
+                lp.addRule(android.widget.RelativeLayout.ALIGN_PARENT_BOTTOM);
+            }
+            ttsActive.setLayoutParams(lp);
+        }
+        ttsActive.setVisibility(TxtUtils.visibleIf(ttsRunning));
     }
 
     public void hide() {

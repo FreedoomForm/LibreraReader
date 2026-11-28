@@ -248,7 +248,7 @@ public class EventDraw implements IEvent {
     }
 
     private void drawSelectedText(final Page page) {
-        final Paint p = new Paint();
+        final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
         p.setColor(AppState.get().isDayNotInvert ? Color.BLUE : Color.YELLOW);
         p.setAlpha(60);
 
@@ -256,6 +256,46 @@ public class EventDraw implements IEvent {
             final RectF rect = page.getPageRegion(pageBounds, new RectF(page.selectionAnnotion));
             rect.offset(-viewState.viewBase.x, -viewState.viewBase.y);
             canvas.drawRect(rect, p);
+        }
+
+        // Dual-layer Editorial Rose TTS Highlight (Sentence wash + Active Word pill)
+        if ((page.ttsSentenceRects != null && !page.ttsSentenceRects.isEmpty()) || page.ttsActiveWordRect != null) {
+            final boolean day = AppState.get().isDayNotInvert;
+            final Paint sentencePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+            sentencePaint.setStyle(Style.FILL);
+            sentencePaint.setColor(day ? Color.parseColor("#38E5B8BF") : Color.parseColor("#3896525C"));
+            final float sentenceRadius = Dips.dpToPx(4);
+            final float padX = Dips.dpToPx(2);
+            final float padY = Dips.dpToPx(1);
+
+            if (page.ttsSentenceRects != null) {
+                for (RectF sRect : page.ttsSentenceRects) {
+                    if (sRect == null) continue;
+                    final RectF rect = page.getPageRegion(pageBounds, new RectF(sRect));
+                    rect.offset(-viewState.viewBase.x, -viewState.viewBase.y);
+                    rect.inset(-padX, -padY);
+                    canvas.drawRoundRect(rect, sentenceRadius, sentenceRadius, sentencePaint);
+                }
+            }
+
+            if (page.ttsActiveWordRect != null) {
+                final RectF wRect = page.getPageRegion(pageBounds, new RectF(page.ttsActiveWordRect));
+                wRect.offset(-viewState.viewBase.x, -viewState.viewBase.y);
+                wRect.inset(-Dips.dpToPx(3), -Dips.dpToPx(1));
+
+                final Paint wordFill = new Paint(Paint.ANTI_ALIAS_FLAG);
+                wordFill.setStyle(Style.FILL);
+                wordFill.setColor(day ? Color.parseColor("#88D48791") : Color.parseColor("#99B46973"));
+                final float wordRadius = Dips.dpToPx(5);
+                canvas.drawRoundRect(wRect, wordRadius, wordRadius, wordFill);
+
+                final Paint wordStroke = new Paint(Paint.ANTI_ALIAS_FLAG);
+                wordStroke.setStyle(Style.STROKE);
+                wordStroke.setStrokeWidth(Dips.dpToPx(1));
+                wordStroke.setColor(day ? Color.parseColor("#AA96525C") : Color.parseColor("#CCECA8B2"));
+                canvas.drawRoundRect(wRect, wordRadius, wordRadius, wordStroke);
+            }
+            return;
         }
 
         if (page.selectedText.isEmpty()) {

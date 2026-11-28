@@ -167,10 +167,16 @@ public class SlidingTabLayout extends HorizontalScrollView {
             return;
         }
         boolean ink = AppState.get().appTheme == AppState.THEME_INK;
+        boolean editorialLight = isEditorialLightBar();
         floatingPill = new GradientDrawable();
-        floatingPill.setColor(ink ? pageColor() : setColorAlpha(color, AppsConfig.APP_TRANSPARENCY));
         if (ink) {
+            floatingPill.setColor(pageColor());
             floatingPill.setStroke(Dips.DP_1, TintUtil.color);
+        } else if (editorialLight) {
+            floatingPill.setColor(Color.WHITE);
+            floatingPill.setStroke(Dips.DP_1, Color.parseColor("#E8E0E2"));
+        } else {
+            floatingPill.setColor(setColorAlpha(color, AppsConfig.APP_TRANSPARENCY));
         }
         setBackground(floatingPill);
         setClipToOutline(true);
@@ -293,6 +299,11 @@ public class SlidingTabLayout extends HorizontalScrollView {
         return AppState.get().appTheme == AppState.THEME_INK && !tabsOnTint;
     }
 
+    /** Warm editorial light mode: clean white bottom tab bar with dusty-rose active tab & serif labels. */
+    private boolean isEditorialLightBar() {
+        return isFloating() && AppState.get().appTheme == AppState.THEME_LIGHT && !tabsOnTint;
+    }
+
     private void setTabPatch(View tab, boolean isSelected) {
         if (!isFloating()) {
             return;
@@ -307,7 +318,10 @@ public class SlidingTabLayout extends HorizontalScrollView {
             }
             Drawable patch = ((RippleDrawable) tab.getBackground()).getDrawable(0);
             boolean ink = AppState.get().appTheme == AppState.THEME_INK;
-            int color = setColorAlpha(ink ? TintUtil.color : Color.WHITE, PATCH_ALPHA);
+            boolean editorialLight = isEditorialLightBar();
+            int color = editorialLight
+                    ? setColorAlpha(TintUtil.color, 32)
+                    : setColorAlpha(ink ? TintUtil.color : Color.WHITE, PATCH_ALPHA);
             ((GradientDrawable) patch).setColor(isSelected ? color : Color.TRANSPARENT);
         } catch (Exception e) {
             LOG.e(e);
@@ -483,10 +497,10 @@ public class SlidingTabLayout extends HorizontalScrollView {
 
         int padding = (int) (TAB_VIEW_PADDING_DIPS * getResources().getDisplayMetrics().density);
         if (isFloating()) {
-            // Inside the pill the tab is drawn tight: the name in bold right under the icon,
+            // Inside the pill the tab is drawn tight: warm literary serif in light mode,
             // and only as much air above and below as keeps the patch off the pill's edge.
-            // The patch wraps the whole tab, so that air has to be even at both ends.
-            textView.setTypeface(Typeface.DEFAULT_BOLD);
+            textView.setTypeface(isEditorialLightBar() ? Typeface.SERIF : Typeface.DEFAULT_BOLD,
+                                 isEditorialLightBar() ? Typeface.NORMAL : Typeface.BOLD);
             int air = isIconsAlone() ? Dips.DP_3 : Dips.DP_4;
             textView.setPadding(padding, air, padding, air);
             if (isIconsAlone()) {
@@ -651,9 +665,17 @@ public class SlidingTabLayout extends HorizontalScrollView {
     }
 
     public void updateIcons(int position) {
+        boolean editorialLight = isEditorialLightBar();
+        int inactiveEditorial = Color.parseColor("#8A8183");
         for (int i = 0; i < getmTabStrip().getChildCount(); i++) {
             TextView childAt = (TextView) getmTabStrip().getChildAt(i);
-            int myColor = i == position ? Color.WHITE : TintUtil.colorSecondTab;
+            int myColor;
+            if (editorialLight) {
+                myColor = i == position ? TintUtil.color : inactiveEditorial;
+                childAt.setTypeface(Typeface.SERIF, i == position ? Typeface.BOLD : Typeface.NORMAL);
+            } else {
+                myColor = i == position ? Color.WHITE : TintUtil.colorSecondTab;
+            }
 
 
             Drawable drawable;

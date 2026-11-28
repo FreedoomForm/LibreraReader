@@ -610,13 +610,9 @@ public class FileMetaAdapter extends AppRecycleAdapter<FileMeta, RecyclerView.Vi
         }
 
         if (TxtUtils.isEmpty(fileMeta.getAuthor())) {
-            if (adapterType == ADAPTER_GRID) {
-                holder.author.setVisibility(View.INVISIBLE);
-            } else {
-                holder.author.setVisibility(View.GONE);
-            }
+            holder.author.setVisibility(View.GONE);
         } else {
-            holder.author.setVisibility(View.VISIBLE);
+            holder.author.setVisibility(adapterType == ADAPTER_GRID ? View.GONE : View.VISIBLE);
         }
 
         if (holder.series != null && onSeriesClickListener != null) {
@@ -754,15 +750,13 @@ public class FileMetaAdapter extends AppRecycleAdapter<FileMeta, RecyclerView.Vi
         }
 
         if (adapterType == ADAPTER_GRID && recentProgress > 0f) {
-            holder.idPercentText.setText("" + (int) (100 * recentProgress) + "%");
-            if (AppState.get().coverBigSize < IMG.TWO_LINE_COVER_SIZE) {
-                holder.browserExt.setVisibility(View.GONE);
-            } else {
-                holder.browserExt.setVisibility(View.VISIBLE);
-            }
+            holder.idPercentText.setText("");
+            holder.idPercentText.setVisibility(View.GONE);
+            holder.browserExt.setVisibility(TxtUtils.isEmpty(bookExt) ? View.GONE : View.VISIBLE);
         } else if (adapterType == ADAPTER_GRID) {
             holder.idPercentText.setText("");
-            holder.browserExt.setVisibility(View.VISIBLE);
+            holder.idPercentText.setVisibility(View.GONE);
+            holder.browserExt.setVisibility(TxtUtils.isEmpty(bookExt) ? View.GONE : View.VISIBLE);
         }
 
 
@@ -798,7 +792,7 @@ public class FileMetaAdapter extends AppRecycleAdapter<FileMeta, RecyclerView.Vi
                 }
             });
         }
-        holder.star.setVisibility(ExtUtils.isExteralSD(fileMeta.getPath()) ? View.GONE : View.VISIBLE);
+        holder.star.setVisibility(adapterType == ADAPTER_GRID || ExtUtils.isExteralSD(fileMeta.getPath()) ? View.GONE : View.VISIBLE);
 
         if (holder.signIcon != null) {
             holder.signIcon.setOnClickListener(new OnClickListener() {
@@ -925,8 +919,9 @@ public class FileMetaAdapter extends AppRecycleAdapter<FileMeta, RecyclerView.Vi
             // image is backed by would show wherever the cover does not fill it.
             if (holder.parent instanceof CardView) {
                 CardView card = (CardView) holder.parent;
-                card.setCardBackgroundColor(coversOnly ? Color.TRANSPARENT : holder.cardColor);
-                card.setCardElevation(coversOnly ? 0 : holder.cardElevation);
+                boolean transparentTile = coversOnly || adapterType == ADAPTER_GRID;
+                card.setCardBackgroundColor(transparentTile ? Color.TRANSPARENT : holder.cardColor);
+                card.setCardElevation(transparentTile ? 0 : holder.cardElevation);
             }
         }
 
@@ -949,7 +944,11 @@ public class FileMetaAdapter extends AppRecycleAdapter<FileMeta, RecyclerView.Vi
             }
         }
 
-        TintUtil.setTintImageWithAlpha(holder.menu, holder.parent.getContext() instanceof MainTabs2 ? TintUtil.getColorInDayNighth() : TintUtil.getColorInDayNighthBook());
+        if (adapterType == ADAPTER_GRID || adapterType == ADAPTER_COVERS) {
+            TintUtil.setTintImageWithAlpha(holder.menu, Color.WHITE, 230);
+        } else {
+            TintUtil.setTintImageWithAlpha(holder.menu, holder.parent.getContext() instanceof MainTabs2 ? TintUtil.getColorInDayNighth() : TintUtil.getColorInDayNighthBook());
+        }
 
         if (holder.remove != null) {
             // The cross that drops a book takes the same day/night colour as the heart beside it,

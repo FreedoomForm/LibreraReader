@@ -6,8 +6,8 @@
     android:layout_height="wrap_content"
     android:layout_margin="2dip"
     android:background="?android:attr/colorBackground"
-    android:elevation="4dp"
-    card_view:cardCornerRadius="@dimen/radius"
+    android:elevation="8dp"
+    card_view:cardCornerRadius="@dimen/popup_radius"
     card_view:cardUseCompatPadding="true" >
 
     <RelativeLayout
@@ -66,12 +66,13 @@
                 android:layout_width="match_parent"
                 android:layout_height="match_parent"
                 android:layout_weight="1"
+                android:fontFamily="serif"
                 android:gravity="center_vertical"
                 android:paddingLeft="10dip"
                 android:singleLine="true"
                 android:text="Search"
-                android:textAllCaps="true"
                 android:textColor="@color/white"
+                android:textSize="16sp"
                 android:textStyle="bold" >
             </TextView>
 

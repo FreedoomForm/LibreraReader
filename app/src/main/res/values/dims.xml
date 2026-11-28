@@ -30,13 +30,12 @@
      <dimen name="speed_size_padding">14dip</dimen>
     
     <dimen name="dv">4dip</dimen>
-    <!-- The rounding every card is cut to, as LibreraX draws them, and the tighter one for
-         the thumbnail that sits beside a line of text. -->
-    <dimen name="radius">10dp</dimen>
-    <dimen name="cover_radius_small">6dp</dimen>
-    <!-- The round a menu sheet is cut to: smaller than a card, so a popup reads as something
-         laid over the screen rather than another card on it. -->
-    <dimen name="popup_radius">8dp</dimen>
+    <!-- Warm Editorial + AI Reader generous rounded geometry -->
+    <dimen name="radius">14dp</dimen>
+    <dimen name="cover_radius_small">8dp</dimen>
+    <dimen name="popup_radius">14dp</dimen>
+    <dimen name="sheet_radius">24dp</dimen>
+    <dimen name="pill_radius">24dp</dimen>
     
     <dimen name="brigtness">15dip</dimen>
     <dimen name="progress">2dip</dimen>

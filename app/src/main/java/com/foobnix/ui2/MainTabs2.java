@@ -397,8 +397,10 @@ public class MainTabs2 extends AdsFragmentActivity {
         // runs the whole height of the screen and they are drawn over it.
         // The page runs the whole height of the screen either way: the chrome floats over
         // it, at the head or at the foot, and carries the status bar itself.
-        DocumentController.applyEdgeToEdge(this, true,
-                                           SlidingTabLayout.floatingTint(TintUtil.color));
+        int statusTint = (AppState.get().appTheme == AppState.THEME_LIGHT && SlidingTabLayout.isFloating())
+                ? Color.parseColor("#FAF7F7")
+                : SlidingTabLayout.floatingTint(TintUtil.color);
+        DocumentController.applyEdgeToEdge(this, true, statusTint);
 
         imageMenu = findViewById(R.id.imageMenu1);
         imageMenuParent = findViewById(R.id.imageParent1);

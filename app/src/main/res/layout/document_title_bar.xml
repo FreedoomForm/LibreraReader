@@ -60,6 +60,7 @@
                 android:layout_height="wrap_content"
                 android:layout_marginLeft="15dip"
                 android:layout_weight="1"
+                android:fontFamily="serif"
                 android:gravity="center_vertical"
                 android:singleLine="true"
                 android:text="Book Name.pdf"

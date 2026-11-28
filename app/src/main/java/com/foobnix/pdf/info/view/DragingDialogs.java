@@ -883,6 +883,28 @@ public class DragingDialogs {
 
                 final TextView ttsPage = view.findViewById(R.id.ttsPage);
 
+                final View ttsOpenVoiceStudioBtn = view.findViewById(R.id.ttsOpenVoiceStudioBtn);
+                final TextView ttsCurrentVoiceSummary = view.findViewById(R.id.ttsCurrentVoiceSummary);
+                final Runnable refreshVoiceSummary = new Runnable() {
+                    @Override public void run() {
+                        if (ttsCurrentVoiceSummary != null) {
+                            ttsCurrentVoiceSummary.setText(com.foobnix.tts.VoiceSelectorDialog.currentPersonaLabel(activity));
+                        }
+                    }
+                };
+                refreshVoiceSummary.run();
+                if (ttsOpenVoiceStudioBtn != null) {
+                    ttsOpenVoiceStudioBtn.setOnClickListener(new OnClickListener() {
+                        @Override public void onClick(View v) {
+                            com.foobnix.tts.VoiceSelectorDialog.show(activity, new Runnable() {
+                                @Override public void run() {
+                                    refreshVoiceSummary.run();
+                                }
+                            });
+                        }
+                    });
+                }
+
                 final androidx.appcompat.widget.SwitchCompat ttsWordHighlightSwitch = view
                         .findViewById(R.id.ttsWordHighlightSwitch);
                 ttsWordHighlightSwitch.setChecked(AppState.get().ttsWordHighlight);

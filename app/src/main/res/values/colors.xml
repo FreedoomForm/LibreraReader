@@ -46,8 +46,28 @@
     <color name="title_text_color">#000000</color>
     <color name="details_text_color">#000000</color>
 
-    <color name="link_color">#07c</color>
-    <color name="ic_color">#478c53</color>
+    <color name="link_color">#B46973</color>
+    <color name="ic_color">#B46973</color>
+
+    <!-- Unified Warm Editorial Rose & Modern AI Reader Palette -->
+    <color name="editorial_bg_cream">#FAF7F7</color>
+    <color name="editorial_surface_white">#FFFFFF</color>
+    <color name="editorial_rose_primary">#B46973</color>
+    <color name="editorial_rose_dark">#96535C</color>
+    <color name="editorial_rose_soft">#F4E4E7</color>
+    <color name="editorial_rose_card_bg">#F7ECEE</color>
+    <color name="editorial_rose_card_stroke">#DFC3C7</color>
+    <color name="editorial_ink_primary">#231F20</color>
+    <color name="editorial_ink_secondary">#736B6D</color>
+    <color name="editorial_ink_hint">#9E9496</color>
+    <color name="editorial_divider">#E8E0E2</color>
+    <color name="editorial_track_inactive">#D5CDD0</color>
+    <color name="ai_pill_bg">#F2F3F5</color>
+    <color name="ai_pill_active">#141416</color>
+    <color name="ai_highlight_sentence">#336FCBFB</color>
+    <color name="ai_highlight_word">#6638BDF8</color>
+    <color name="ai_highlight_rose_box">#30B46973</color>
+    <color name="ai_highlight_rose_word">#5AB46973</color>
     
     
     

@@ -1070,8 +1070,9 @@ import java.util.concurrent.Future;
             return;
         }
         final RectF wordRect = TTSEngine.get().getTTSWordRect(idx);
+        final List<RectF> sentenceRects = TTSEngine.get().getTTSSentenceLineRects(idx);
         EventBus.getDefault()
-                .post(new MessageTTSWord(AppSP.get().lastBookPage, idx, wordRect));
+                .post(new MessageTTSWord(AppSP.get().lastBookPage, idx, wordRect, sentenceRects));
         android.util.Log.i(TTS_DIAG,
                 "tts word event: page=" + AppSP.get().lastBookPage
                         + " idx=" + idx + " rect=" + (wordRect != null));

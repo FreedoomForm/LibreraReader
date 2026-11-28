@@ -26,6 +26,7 @@ import androidx.activity.ComponentActivity;
 import androidx.activity.EdgeToEdge;
 import androidx.activity.SystemBarStyle;
 import androidx.core.content.ContextCompat;
+import androidx.core.graphics.ColorUtils;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
@@ -441,14 +442,15 @@ public abstract class DocumentController {
      */
     public static void applyEdgeToEdge(final Activity a, final boolean underStatusBar, final int barColor) {
         if (a instanceof ComponentActivity) {
-            // Both bars clear, with the light icons they always had: the app paints the status
-            // bar's strip itself, and the buttons at the foot get the system's dark scrim
-            // wherever the system draws one.
+            boolean lightStatusBar = ColorUtils.calculateLuminance(barColor) > 0.6;
+            SystemBarStyle statusStyle = lightStatusBar
+                    ? SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
+                    : SystemBarStyle.dark(Color.TRANSPARENT);
             EdgeToEdge.enable((ComponentActivity) a,
-                              SystemBarStyle.dark(Color.TRANSPARENT),
+                              statusStyle,
                               SystemBarStyle.auto(EdgeToEdge.getDefaultLightScrim(),
                                                   EdgeToEdge.getDefaultDarkScrim(),
-                                                  resources -> true));
+                                                  resources -> !lightStatusBar));
         }
         View parentParent = a.findViewById(R.id.parentParent);
         View statusBarHack = a.findViewById(R.id.systemBarHack);
@@ -716,6 +718,11 @@ public abstract class DocumentController {
      *                  the index is used to find the word)
      */
     public void highlightTTSWord(final int page, final int wordIndex, final android.graphics.RectF rect) {
+        highlightTTSWord(page, wordIndex, rect, null);
+    }
+
+    public void highlightTTSWord(final int page, final int wordIndex, final android.graphics.RectF rect,
+                                 final java.util.List<android.graphics.RectF> sentenceRects) {
     }
 
     public String getBookmarkText() {

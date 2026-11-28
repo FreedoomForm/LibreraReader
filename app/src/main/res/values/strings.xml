@@ -743,4 +743,20 @@
     <string name="tts_clear">Clear</string>
     <string name="tts_clear_page_cache">Clear AI &amp; TTS page cache</string>
     <string name="tts_page_cache_cleared">Cached AI &amp; TTS pages cleared</string>
+    <string name="editorial_search_books_hint">Search books\u2026</string>
+    <string name="editorial_filter_by_tag">+ filter by tag</string>
+    <string name="editorial_empty_library_title">Your library is empty</string>
+    <string name="editorial_empty_library_subtitle">Tap the + button below to import your first epub / pdf / txt file.</string>
+    <string name="ai_select_voice_title">Select a voice &amp; narrator</string>
+    <string name="ai_search_voices_hint">Search voices, languages, styles\u2026</string>
+    <string name="ai_filter_all">Explore</string>
+    <string name="ai_filter_female">Female</string>
+    <string name="ai_filter_male">Male</string>
+    <string name="ai_filter_multilingual">Multilingual</string>
+    <string name="ai_design_narrator_title">Design your own narrator (Gemma AI)</string>
+    <string name="ai_design_narrator_subtitle">Customize persona, tone, real-life examples &amp; pauses</string>
+    <string name="ai_trending_voices_title">Neural Voices</string>
+    <string name="ai_reset">Reset</string>
+    <string name="ai_apply_save">Save</string>
+    <string name="ai_sleep_timer_off">Sleep timer: Off</string>
 </resources>

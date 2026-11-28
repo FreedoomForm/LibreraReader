@@ -671,7 +671,6 @@ public class HorizontalViewActivity extends AdsFragmentActivity {
             return true;
         });
         ttsActive = findViewById(R.id.ttsActive);
-        moveTtsControlsIntoPanel();
 
         // ttsActive.setOnClickListener(new View.OnClickListener() {
         //
@@ -1193,7 +1192,6 @@ public class HorizontalViewActivity extends AdsFragmentActivity {
                     onCrop.invalidate();
 
                     ttsActive.setDC(dc);
-                    ttsActive.hideStop();
                     ttsActive.addOnDialogRunnable(new Runnable() {
 
                         @Override
@@ -1416,7 +1414,7 @@ public class HorizontalViewActivity extends AdsFragmentActivity {
     public void onTTSWord(MessageTTSWord event) {
         try {
             if (dc != null) {
-                dc.highlightTTSWord(event.getPage(), event.getWordIndex(), event.getRect());
+                dc.highlightTTSWord(event.getPage(), event.getWordIndex(), event.getRect(), event.getSentenceRects());
             }
         } catch (Exception e) {
             LOG.e(e);
@@ -2336,13 +2334,13 @@ public class HorizontalViewActivity extends AdsFragmentActivity {
     }
 
     private void ttsFixPosition() {
-        // Only where the controls still float over the page do they need placing against its
-        // foot; in the panel the row they stand in decides where they are.
-        if (ttsActive.getLayoutParams() instanceof RelativeLayout.LayoutParams) {
+        if (ttsActive != null && ttsActive.getLayoutParams() instanceof RelativeLayout.LayoutParams) {
             RelativeLayout.LayoutParams layoutParams = (RelativeLayout.LayoutParams) ttsActive.getLayoutParams();
-            if (AppState.get().isEditMode) {
+            if (AppState.get().isEditMode && bottomBar != null && bottomBar.getVisibility() == View.VISIBLE) {
                 layoutParams.addRule(RelativeLayout.ALIGN_PARENT_BOTTOM, 0);
+                layoutParams.addRule(RelativeLayout.ABOVE, R.id.bottomBar);
             } else {
+                layoutParams.addRule(RelativeLayout.ABOVE, 0);
                 layoutParams.addRule(RelativeLayout.ALIGN_PARENT_BOTTOM);
             }
             ttsActive.setLayoutParams(layoutParams);
@@ -2350,35 +2348,15 @@ public class HorizontalViewActivity extends AdsFragmentActivity {
         showTtsControls();
     }
 
-    /**
-     * Puts the reading controls in the slot the recent panel keeps for them, on the middle of
-     * the row it names itself in. They were a sheet of their own floating over the page; there
-     * is a row of chrome already there to stand in.
-     */
     private void moveTtsControlsIntoPanel() {
-        final View slot = findViewById(R.id.ttsControlsSlot);
-        if (ttsActive == null || !(slot instanceof ViewGroup) || ttsActive.getParent() == slot) {
-            return;
-        }
-        if (ttsActive.getParent() instanceof ViewGroup) {
-            ((ViewGroup) ttsActive.getParent()).removeView(ttsActive);
-        }
-        final FrameLayout.LayoutParams lp =
-                new FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT,
-                                             FrameLayout.LayoutParams.WRAP_CONTENT);
-        lp.gravity = Gravity.CENTER;
-        ((ViewGroup) slot).addView(ttsActive, lp);
+        // Hybrid AI Audio Player dock remains anchored at the bottom of the reader screen.
     }
 
-    /**
-     * The reading controls stand with the panels, not over the page. They were shown for as
-     * long as speech was running, which left them lying across the words being read.
-     */
     private void showTtsControls() {
         if (ttsActive == null) {
             return;
         }
-        ttsActive.setVisibility(TxtUtils.visibleIf(!TTSEngine.get().isShutdown() && AppState.get().isEditMode));
+        ttsActive.setVisibility(TxtUtils.visibleIf(!TTSEngine.get().isShutdown()));
     }
 
     @Override

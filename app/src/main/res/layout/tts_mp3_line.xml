@@ -1,31 +1,46 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/ttsHybridRoot"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:gravity="center_horizontal"
-
-    android:padding="0dip"
+    android:background="@drawable/bg_tts_player_sheet"
     android:clickable="true"
-    android:orientation="vertical" >
+    android:elevation="10dp"
+    android:gravity="center_horizontal"
+    android:orientation="vertical"
+    android:paddingLeft="16dip"
+    android:paddingTop="8dip"
+    android:paddingRight="16dip"
+    android:paddingBottom="12dip">
 
+    <!-- Subtle sheet drag pill -->
+    <View
+        android:id="@+id/ttsSheetHandle"
+        android:layout_width="36dip"
+        android:layout_height="4dip"
+        android:layout_marginBottom="6dip"
+        android:background="@color/editorial_track_inactive" />
+
+    <!-- Optional MP3 track row (kept intact for MP3 audiobook attachments) -->
     <TextView
-
         android:id="@+id/trackName"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:padding="8dip"
-        android:singleLine="true"
-        android:layout_gravity="center"
+        android:fontFamily="serif"
         android:gravity="center"
+        android:padding="4dip"
+        android:singleLine="true"
         android:text="1 Track.mp3"
-        android:textStyle="bold" />
+        android:textStyle="bold"
+        android:visibility="gone" />
 
     <LinearLayout
         android:id="@+id/layoutMp3"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:gravity="center_vertical"
-        android:orientation="horizontal" >
+        android:orientation="horizontal"
+        android:visibility="gone">
 
         <TextView
             android:id="@+id/seekCurrent"
@@ -33,13 +48,12 @@
             android:layout_height="wrap_content"
             android:layout_marginLeft="4dip"
             android:layout_marginRight="4dip"
-            android:layout_weight="0"
             android:text="00:10"
             android:textSize="@dimen/text_subtitle" />
 
         <SeekBar
             android:id="@+id/seekMp3"
-            android:layout_width="match_parent"
+            android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1" />
 
@@ -49,16 +63,250 @@
             android:layout_height="wrap_content"
             android:layout_marginLeft="4dip"
             android:layout_marginRight="4dip"
-            android:layout_weight="0"
             android:text="5:45"
             android:textSize="@dimen/text_subtitle" />
+
+        <ImageView
+            android:id="@+id/ttsPrevTrack"
+            android:layout_width="30dip"
+            android:layout_height="30dip"
+            android:background="@drawable/bg_round_press"
+            android:contentDescription="@string/next_track"
+            android:padding="4dp"
+            android:src="@drawable/glyphicons_172_skip_to_start"
+            android:visibility="gone" />
+
+        <ImageView
+            android:id="@+id/ttsNextTrack"
+            android:layout_width="30dip"
+            android:layout_height="30dip"
+            android:background="@drawable/bg_round_press"
+            android:contentDescription="@string/previous_track"
+            android:padding="4dp"
+            android:src="@drawable/glyphicons_178_skip_to_end"
+            android:visibility="gone" />
     </LinearLayout>
 
-    <FrameLayout
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content">
+    <!-- Book Page Scrubber + Page Status Row (App A + App B Fusion) -->
+    <LinearLayout
+        android:id="@+id/ttsBookProgressSection"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical">
 
-        <include layout="@layout/tts_line" />
-    </FrameLayout>
+        <SeekBar
+            android:id="@+id/ttsPageSeek"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:maxHeight="4dip"
+            android:minHeight="4dip"
+            android:paddingLeft="4dip"
+            android:paddingRight="4dip" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="-2dip"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingLeft="4dip"
+            android:paddingRight="4dip">
+
+            <TextView
+                android:id="@+id/ttsPageCounterText"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:fontFamily="serif"
+                android:text="1 / 1"
+                android:textColor="@color/editorial_ink_secondary"
+                android:textSize="12sp" />
+
+            <TextView
+                android:id="@+id/ttsTimerStatusText"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:fontFamily="serif"
+                android:gravity="center"
+                android:singleLine="true"
+                android:text=""
+                android:textColor="@color/editorial_rose_primary"
+                android:textSize="11.5sp" />
+
+            <TextView
+                android:id="@+id/ttsPercentText"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:fontFamily="serif"
+                android:text="[0%]"
+                android:textColor="@color/editorial_ink_secondary"
+                android:textSize="12sp" />
+        </LinearLayout>
+    </LinearLayout>
+
+    <!-- Primary 5-Button Transport Row: Sleep Moon | Prev | Large Circle Play/Pause | Next | Speed 1x -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="6dip"
+        android:gravity="center"
+        android:orientation="horizontal">
+
+        <ImageView
+            android:id="@+id/ttsSleepButton"
+            android:layout_width="40dip"
+            android:layout_height="40dip"
+            android:layout_weight="1"
+            android:background="?android:attr/selectableItemBackground"
+            android:contentDescription="@string/stop_reading_timer_"
+            android:padding="9dip"
+            android:scaleType="centerInside"
+            android:src="@drawable/glyphicons_231_moon"
+            android:tint="@color/editorial_ink_primary" />
+
+        <ImageView
+            android:id="@+id/ttsPrev"
+            android:layout_width="42dip"
+            android:layout_height="42dip"
+            android:layout_weight="1"
+            android:background="?android:attr/selectableItemBackground"
+            android:contentDescription="@string/previous_page"
+            android:padding="8dip"
+            android:scaleType="centerInside"
+            android:src="@drawable/glyphicons_81_skip_to_previous"
+            android:tint="@color/editorial_ink_primary" />
+
+        <FrameLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1.3"
+            android:gravity="center">
+
+            <ImageView
+                android:id="@+id/ttsPlay"
+                android:layout_width="54dip"
+                android:layout_height="54dip"
+                android:layout_gravity="center"
+                android:background="@drawable/bg_tts_play_circle"
+                android:contentDescription="@string/play_pause"
+                android:elevation="3dp"
+                android:padding="15dip"
+                android:scaleType="centerInside"
+                android:src="@drawable/glyphicons_175_play"
+                android:tint="@color/white" />
+        </FrameLayout>
+
+        <ImageView
+            android:id="@+id/ttsNext"
+            android:layout_width="42dip"
+            android:layout_height="42dip"
+            android:layout_weight="1"
+            android:background="?android:attr/selectableItemBackground"
+            android:contentDescription="@string/next_page"
+            android:padding="8dip"
+            android:scaleType="centerInside"
+            android:src="@drawable/glyphicons_89_skip_to_next"
+            android:tint="@color/editorial_ink_primary" />
+
+        <TextView
+            android:id="@+id/ttsSpeedPill"
+            android:layout_width="0dp"
+            android:layout_height="38dip"
+            android:layout_weight="1"
+            android:background="?android:attr/selectableItemBackground"
+            android:gravity="center"
+            android:singleLine="true"
+            android:text="1.0x"
+            android:textColor="@color/editorial_ink_primary"
+            android:textSize="14sp"
+            android:textStyle="bold" />
+    </LinearLayout>
+
+    <!-- Bottom Narrator & Persona Row (ElevenLabs App B Signature + App A Rose Accent) -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dip"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <!-- Left: Audio & AI Settings (Sparkle + Headphones) -->
+        <ImageView
+            android:id="@+id/ttsDialog"
+            android:layout_width="38dip"
+            android:layout_height="38dip"
+            android:background="?android:attr/selectableItemBackground"
+            android:contentDescription="@string/settings"
+            android:padding="7dip"
+            android:src="@drawable/ic_ai_sparkle"
+            android:tint="@color/editorial_rose_primary" />
+
+        <!-- Center: Interactive Narrator / Persona Pill (Avatar + Voice/Persona Name) -->
+        <LinearLayout
+            android:id="@+id/ttsPersonaPill"
+            android:layout_width="0dp"
+            android:layout_height="38dip"
+            android:layout_marginLeft="10dip"
+            android:layout_marginRight="10dip"
+            android:layout_weight="1"
+            android:background="@drawable/bg_persona_pill"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingLeft="6dip"
+            android:paddingRight="12dip">
+
+            <TextView
+                android:id="@+id/ttsPersonaAvatar"
+                android:layout_width="26dip"
+                android:layout_height="26dip"
+                android:background="@drawable/bg_voice_avatar_gradient"
+                android:gravity="center"
+                android:singleLine="true"
+                android:text="AI"
+                android:textColor="@color/white"
+                android:textSize="11sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/ttsPersonaName"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginLeft="8dip"
+                android:layout_weight="1"
+                android:ellipsize="end"
+                android:fontFamily="serif"
+                android:gravity="center"
+                android:singleLine="true"
+                android:text="Edge Neural AI"
+                android:textColor="@color/editorial_ink_primary"
+                android:textSize="13sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+
+        <!-- Quick Bookmark -->
+        <ImageView
+            android:id="@+id/ttsQuickBookmark"
+            android:layout_width="36dip"
+            android:layout_height="36dip"
+            android:background="?android:attr/selectableItemBackground"
+            android:contentDescription="@string/bookmarks"
+            android:padding="7dip"
+            android:src="@drawable/glyphicons_73_bookmark"
+            android:tint="@color/editorial_ink_primary" />
+
+        <!-- Stop / Dismiss Player -->
+        <ImageView
+            android:id="@+id/ttsStop"
+            android:layout_width="36dip"
+            android:layout_height="36dip"
+            android:layout_marginLeft="2dip"
+            android:background="?android:attr/selectableItemBackground"
+            android:contentDescription="@string/close"
+            android:padding="8dip"
+            android:src="@drawable/glyphicons_599_menu_close"
+            android:tint="@color/editorial_ink_secondary" />
+    </LinearLayout>
 
 </LinearLayout>

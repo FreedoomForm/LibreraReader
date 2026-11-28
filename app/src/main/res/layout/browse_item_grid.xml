@@ -1,42 +1,103 @@
 <?xml version="1.0" encoding="utf-8"?>
-<androidx.cardview.widget.CardView xmlns:card_view="http://schemas.android.com/apk/res-auto"
-    xmlns:android="http://schemas.android.com/apk/res/android"
+<androidx.cardview.widget.CardView xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:card_view="http://schemas.android.com/apk/res-auto"
     android:id="@+id/card_view"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:layout_margin="@dimen/dv"
+    android:layout_margin="5dip"
     android:background="?android:attr/selectableItemBackground"
+    card_view:cardBackgroundColor="@color/transparent"
     card_view:cardCornerRadius="@dimen/radius"
-    card_view:cardElevation="@dimen/dv" >
+    card_view:cardElevation="0dp">
 
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:background="?android:attr/selectableItemBackground"
-        android:orientation="vertical" >
+        android:gravity="center_horizontal"
+        android:orientation="vertical"
+        android:padding="2dip">
 
+        <!-- Rounded Book Cover with Overlaid Format Pill ("PDF" / "EPUB") and subtle menu/star -->
         <androidx.cardview.widget.CardView
             android:id="@+id/imageParent"
             android:layout_width="wrap_content"
-            android:layout_height="150dip"
+            android:layout_height="155dip"
             android:layout_gravity="center"
             android:padding="0dip"
-            card_view:cardBackgroundColor="@color/transparent"
-            card_view:cardCornerRadius="0dp"
-            card_view:cardElevation="0dp"
-            card_view:cardPreventCornerOverlap="true" >
+            card_view:cardBackgroundColor="@color/editorial_surface_white"
+            card_view:cardCornerRadius="12dp"
+            card_view:cardElevation="2dp"
+            card_view:cardPreventCornerOverlap="true">
 
-            <ImageView
-                android:id="@+id/browserItemIcon"
+            <FrameLayout
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_gravity="center"
-                android:layout_margin="0dip"
-                android:adjustViewBounds="true"
-                android:background="@color/transparent"
-                android:cropToPadding="true"
-                android:padding="0dip" />
+                android:layout_gravity="center">
+
+                <ImageView
+                    android:id="@+id/browserItemIcon"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_gravity="center"
+                    android:adjustViewBounds="true"
+                    android:background="@color/transparent"
+                    android:cropToPadding="true"
+                    android:padding="0dip" />
+
+                <!-- Bottom-left Format Pill Badge (App A Reference: dark pill "PDF") -->
+                <TextView
+                    android:id="@+id/browserExt"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_gravity="bottom|start"
+                    android:layout_marginLeft="6dip"
+                    android:layout_marginBottom="6dip"
+                    android:background="@drawable/bg_cover_ext_badge"
+                    android:paddingLeft="7dip"
+                    android:paddingTop="2dip"
+                    android:paddingRight="7dip"
+                    android:paddingBottom="2dip"
+                    android:singleLine="true"
+                    android:text="PDF"
+                    android:textAllCaps="true"
+                    android:textColor="@color/white"
+                    android:textSize="9sp"
+                    android:textStyle="bold" />
+
+                <!-- Top-right subtle 3-dot menu on cover -->
+                <ImageView
+                    android:id="@+id/itemMenu"
+                    android:layout_width="24dip"
+                    android:layout_height="24dip"
+                    android:layout_gravity="top|end"
+                    android:layout_marginTop="3dip"
+                    android:layout_marginRight="2dip"
+                    android:background="@drawable/bg_round_press"
+                    android:contentDescription="@string/book_menu"
+                    android:padding="3dip"
+                    android:src="@drawable/glyphicons_498_more_vertical"
+                    android:tint="@color/white" />
+            </FrameLayout>
         </androidx.cardview.widget.CardView>
+
+        <!-- Slim Dusty-Rose Reading Progress Bar directly beneath the cover -->
+        <LinearLayout
+            android:id="@+id/progresLayout"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginLeft="4dip"
+            android:layout_marginTop="5dip"
+            android:layout_marginRight="4dip"
+            android:orientation="horizontal"
+            android:visibility="invisible">
+
+            <View
+                android:id="@+id/idProgressBg"
+                android:layout_width="match_parent"
+                android:layout_height="3.5dip"
+                android:background="@color/editorial_track_inactive" />
+        </LinearLayout>
 
         <FrameLayout
             android:id="@+id/title2Parent"
@@ -47,20 +108,26 @@
             android:id="@+id/layoutBootom"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
+            android:gravity="center_horizontal"
             android:orientation="vertical"
-            android:padding="2dip" >
+            android:paddingLeft="3dip"
+            android:paddingTop="4dip"
+            android:paddingRight="3dip"
+            android:paddingBottom="2dip">
 
+            <!-- Centered Editorial Serif Book Title -->
             <TextView
                 android:id="@+id/title1"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_weight="1"
                 android:ellipsize="end"
-                android:gravity="top"
-                android:lineSpacingExtra="4dip"
-                android:singleLine="true"
-                android:text="In the dark"
-                android:textSize="14sp" />
+                android:fontFamily="serif"
+                android:gravity="center_horizontal"
+                android:lineSpacingExtra="2dip"
+                android:maxLines="2"
+                android:singleLine="false"
+                android:text="Book Title"
+                android:textSize="13.5sp" />
 
             <TextView
                 android:id="@+id/title2"
@@ -68,79 +135,57 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:ellipsize="end"
-                android:gravity="center_vertical"
+                android:fontFamily="serif"
+                android:gravity="center_horizontal"
                 android:padding="0dip"
                 android:singleLine="true"
-                android:text="Bom Marley"
-                android:textSize="12sp" />
+                android:text=""
+                android:textSize="11.5sp"
+                android:visibility="gone" />
 
+            <!-- Secondary row kept with all required IDs for adapter safety -->
             <LinearLayout
                 android:id="@+id/infoLayout"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_gravity="bottom"
-                android:gravity="bottom"
-                android:weightSum="2"
-                android:orientation="horizontal" >
-
-                <TextView
-                    android:id="@+id/browserExt"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginBottom="2dip"
-                    android:layout_marginLeft="1dip"
-                    android:layout_marginRight="2dip"
-                    android:layout_weight="1"
-                    android:singleLine="true"
-                    android:text="PDF"
-                    android:textAllCaps="true"
-                    android:textSize="@dimen/text_subtitle"
-                    android:textStyle="normal" />
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingTop="1dip">
 
                 <TextView
                     android:id="@+id/idPercentText"
-                    android:layout_width="wrap_content"
+                    android:layout_width="0dp"
                     android:layout_height="wrap_content"
-                    android:layout_marginBottom="2dip"
-                    android:layout_marginLeft="2dip"
                     android:layout_weight="1"
                     android:ellipsize="end"
+                    android:fontFamily="serif"
+                    android:gravity="center"
                     android:singleLine="true"
-                    android:text="20%"
-                    android:textSize="@dimen/text_subtitle"
-                    android:textStyle="italic" />
+                    android:text=""
+                    android:textColor="@color/editorial_rose_primary"
+                    android:textSize="11sp" />
 
                 <ImageView
                     android:id="@+id/cloudImage"
-                    android:layout_width="@dimen/wh_button_small"
-                    android:layout_height="@dimen/wh_button_small"
-                    android:padding="3dip"
+                    android:layout_width="18dip"
+                    android:layout_height="18dip"
                     android:layout_weight="0"
-                    android:src="@drawable/dropbox" />
+                    android:padding="2dip"
+                    android:src="@drawable/dropbox"
+                    android:visibility="gone" />
 
                 <ImageView
                     android:id="@+id/starIcon"
                     style="@style/buttonWhite"
-                    android:layout_width="@dimen/wh_button_small"
-                    android:layout_height="@dimen/wh_button_small"
+                    android:layout_width="20dip"
+                    android:layout_height="20dip"
                     android:layout_weight="0"
                     android:background="@drawable/bg_round_press"
-                    android:padding="2dip"
                     android:contentDescription="@string/add_to_favorites"
-                    android:src="@drawable/glyphicons_9_heart_empty"
-                    android:tint="@color/tint_gray" />
-
-
-                <ImageView
-                    android:id="@+id/itemMenu"
-                    android:layout_width="@dimen/wh_button_small"
-                    android:layout_height="@dimen/wh_button_small"
-                    android:layout_weight="0"
-                    android:background="@drawable/bg_round_press"
                     android:padding="2dip"
-                    android:contentDescription="@string/book_menu"
-                    android:src="@drawable/glyphicons_498_more_vertical"
-                    android:tint="@color/tint_gray" />
+                    android:src="@drawable/glyphicons_9_heart_empty"
+                    android:tint="@color/editorial_ink_hint"
+                    android:visibility="gone" />
             </LinearLayout>
         </LinearLayout>
     </LinearLayout>

@@ -735,4 +735,20 @@
     <string name="tts_gemma_preset_storyteller_prompt">Читай как выразительный диктор аудиокниги с живой интонацией, смысловыми паузами и наглядным описанием иллюстраций.</string>
     <string name="tts_clear_page_cache">Очистить кэш озвученных страниц (Gemma + Edge TTS)</string>
     <string name="tts_page_cache_cleared">Кэш озвученных страниц очищен</string>
+    <string name="editorial_search_books_hint">Поиск книг\u2026</string>
+    <string name="editorial_filter_by_tag">+ фильтр по тегам</string>
+    <string name="editorial_empty_library_title">Ваша библиотека пуста</string>
+    <string name="editorial_empty_library_subtitle">Нажмите кнопку + внизу, чтобы открыть epub / pdf / fb2 / txt книгу.</string>
+    <string name="ai_select_voice_title">Выбор голоса и диктора</string>
+    <string name="ai_search_voices_hint">Поиск голоса, языка или стиля\u2026</string>
+    <string name="ai_filter_all">Все</string>
+    <string name="ai_filter_female">Женские</string>
+    <string name="ai_filter_male">Мужские</string>
+    <string name="ai_filter_multilingual">Мультиязычные</string>
+    <string name="ai_design_narrator_title">Создать своего рассказчика (Gemma AI)</string>
+    <string name="ai_design_narrator_subtitle">Образ диктора, живые примеры, интонация и паузы</string>
+    <string name="ai_trending_voices_title">Нейроголоса Edge AI</string>
+    <string name="ai_reset">Сбросить</string>
+    <string name="ai_apply_save">Сохранить</string>
+    <string name="ai_sleep_timer_off">Таймер сна: Выкл</string>
 </resources>

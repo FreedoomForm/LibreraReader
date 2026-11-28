@@ -411,10 +411,16 @@ public class PageImaveView extends View {
                 canvas.drawLine(offset, 0, offset, drawableHeight, paintWrods);
             }
 
-            List<TextWord> selectedWords = PageImageState.get().getSelectedWords(pageNumber);
-            if (selectedWords != null) {
-                for (TextWord tw : selectedWords) {
-                    drawWord(canvas, tw);
+            RectF ttsActiveWord = PageImageState.get().getTtsActiveWordRect(pageNumber);
+            List<RectF> ttsSentenceLines = PageImageState.get().getTtsSentenceRects(pageNumber);
+            if (ttsActiveWord != null || (ttsSentenceLines != null && !ttsSentenceLines.isEmpty())) {
+                drawDualTtsHighlight(canvas, ttsActiveWord, ttsSentenceLines);
+            } else {
+                List<TextWord> selectedWords = PageImageState.get().getSelectedWords(pageNumber);
+                if (selectedWords != null) {
+                    for (TextWord tw : selectedWords) {
+                        drawWord(canvas, tw);
+                    }
                 }
             }
 
