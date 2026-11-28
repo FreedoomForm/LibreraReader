@@ -468,4 +468,44 @@ public class TtsMarkerAndVoiceFilterTest {
         assertEquals(para2Start + 3, aligned[3]);
         assertEquals(para2Start + 4, aligned[4]);
     }
+
+    @Test
+    public void gemmaDefaultPrompt_enforcesNaturalUnitsAndStrictBookLanguageWithExplicitOverrideOnly() {
+        String reqDefault = GemmaPageReader.buildRequestJson(
+                null, "Длина стержня составляет 5.0 m при 20 °C.", "", "", "");
+        assertTrue(reqDefault.contains("5.0 m"));
+        assertTrue("Default Gemma prompt must forbid awkward 'пять точка ноль м' reading and teach '5 метров' / '5 meters'",
+                reqDefault.contains("5 метров") && reqDefault.contains("пять точка ноль м"));
+        assertTrue("Default Gemma prompt must enforce reading everything in the book's own language unless explicitly overridden",
+                reqDefault.contains("STRICT BOOK LANGUAGE RULE") && reqDefault.contains("THE ONLY EXCEPTION"));
+
+        // Verify word-by-word highlighter tracks "5.0" -> "5" and "m" -> "метров" / "meters" seamlessly!
+        List<TextWord> unitWords = Arrays.asList(
+                word("Длина", 0.10f, 0.10f, 0.22f, 0.14f),
+                word("стержня", 0.23f, 0.10f, 0.38f, 0.14f),
+                word("5.0", 0.39f, 0.10f, 0.45f, 0.14f),
+                word("м", 0.46f, 0.10f, 0.49f, 0.14f),
+                word("ровно.", 0.50f, 0.10f, 0.62f, 0.14f));
+        List<EdgeTtsClient.WordBoundary> spokenUnits = Arrays.asList(
+                new EdgeTtsClient.WordBoundary(0L, 180L, "Длина"),
+                new EdgeTtsClient.WordBoundary(190L, 210L, "стержня"),
+                new EdgeTtsClient.WordBoundary(410L, 150L, "5"),
+                new EdgeTtsClient.WordBoundary(570L, 220L, "метров"),
+                new EdgeTtsClient.WordBoundary(800L, 200L, "ровно"));
+        int[] aligned = TTSEngine.preAlignSegmentBoundaries(unitWords, spokenUnits, 0, false, null);
+        assertEquals(0, aligned[0]); // "Длина"
+        assertEquals(1, aligned[1]); // "стержня"
+        assertEquals(2, aligned[2]); // "5" matches printed "5.0"
+        assertEquals(3, aligned[3]); // "метров" matches printed "м"
+        assertEquals(4, aligned[4]); // "ровно"
+
+        // Verify Edge SSML xml:lang follows the spoken text language for Multilingual voices
+        // so numbers like "5" are synthesized in Russian ("пять") on Russian books and English ("five") on English books!
+        assertEquals("ru-RU", EdgeTtsClient.resolveSsmlXmlLang(
+                "de-DE-FlorianMultilingualNeural", "Длина стержня 5 метров ровно."));
+        assertEquals("en-US", EdgeTtsClient.resolveSsmlXmlLang(
+                "de-DE-FlorianMultilingualNeural", "The rod length is 5 meters."));
+        assertEquals("ru-RU", EdgeTtsClient.resolveSsmlXmlLang(
+                "ru-RU-DmitryNeural", "5 метров"));
+    }
 }

@@ -331,8 +331,9 @@ public final class EdgeTtsClient {
                 + "{\"context\":{\"synthesis\":{\"audio\":{\"metadataoptions\":{\"sentenceBoundaryEnabled\":true,\"wordBoundaryEnabled\":true},\"outputFormat\":\""
                 + OUTPUT_FORMAT + "\"}}}}";
 
+        final String ssmlXmlLang = resolveSsmlXmlLang(safeVoice, text);
         final String ssml = "<speak version=\"1.0\" xmlns=\"http://www.w3.org/2001/10/synthesis\" "
-                + "xmlns:mstts=\"https://www.w3.org/2001/mstts\" xml:lang=\"en-US\">"
+                + "xmlns:mstts=\"https://www.w3.org/2001/mstts\" xml:lang=\"" + escapeXml(ssmlXmlLang) + "\">"
                 + "<voice name=\"" + escapeXml(safeVoice) + "\">"
                 + "<prosody pitch=\"" + pitchAttr + "\" rate=\"" + rateAttr + "\" volume=\"+0%\">"
                 + escapeXml(text)
@@ -634,6 +635,44 @@ public final class EdgeTtsClient {
         int under = l.indexOf('_');
         if (under > 0) l = l.substring(0, under);
         return l;
+    }
+
+    static String resolveSsmlXmlLang(String voiceName, String text) {
+        // For non-Multilingual voices (e.g. "ru-RU-DmitryNeural", "de-DE-ConradNeural"), use the voice's own locale.
+        if (voiceName != null && !voiceName.contains("Multilingual")) {
+            String v = voiceName.trim();
+            int firstDash = v.indexOf('-');
+            if (firstDash > 0) {
+                int secondDash = v.indexOf('-', firstDash + 1);
+                if (secondDash > firstDash + 1) {
+                    return v.substring(0, secondDash);
+                }
+            }
+        }
+        // For *MultilingualNeural voices (or unknown voice), derive xml:lang from the spoken text script
+        // so numbers & symbols (e.g. "5") are read in the book's language ("ru-RU" -> "пять", not "five")!
+        String detected = detectLanguageFromText(text);
+        switch (detected) {
+            case "ru": return "ru-RU";
+            case "uk": return "uk-UA";
+            case "ja": return "ja-JP";
+            case "ko": return "ko-KR";
+            case "zh": return "zh-CN";
+            case "ar": return "ar-EG";
+            case "he": return "he-IL";
+            default:
+                if (voiceName != null) {
+                    String v = voiceName.trim();
+                    int firstDash = v.indexOf('-');
+                    if (firstDash > 0) {
+                        int secondDash = v.indexOf('-', firstDash + 1);
+                        if (secondDash > firstDash + 1) {
+                            return v.substring(0, secondDash);
+                        }
+                    }
+                }
+                return "en-US";
+        }
     }
 
     private static String detectLanguageFromText(String text) {

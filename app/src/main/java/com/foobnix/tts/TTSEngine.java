@@ -714,6 +714,12 @@ public class TTSEngine {
         if (spokenNorm.equals(sourceNorm)) {
             return true;
         }
+        // Decimal integer equivalence (e.g. Gemma normalizes printed "5.0" / "5,0" -> spoken "5")
+        if (offset <= 2 && spokenNorm.length() < sourceNorm.length()
+                && isAllDigits(spokenNorm) && isAllDigits(sourceNorm)
+                && sourceNorm.startsWith(spokenNorm) && isAllZerosFrom(sourceNorm, spokenNorm.length())) {
+            return true;
+        }
         final int minLen = Math.min(spokenNorm.length(), sourceNorm.length());
         if (offset <= 2) {
             // Immediate neighbor: allow >=3-char prefix (or 2-char hyphen fragment when the other half isn't huge)
@@ -724,10 +730,34 @@ public class TTSEngine {
                     && (spokenNorm.startsWith(sourceNorm) || sourceNorm.startsWith(spokenNorm))) {
                 return true;
             }
+            // Single-letter unit symbol expansion right at the unit position (e.g. "m" -> "meters",
+            // "м" -> "метров", "s" -> "seconds", "с" -> "секунд", "g" -> "grams")
+            if (minLen == 1 && sourceNorm.length() == 1 && spokenNorm.length() >= 4
+                    && Character.isLetter(sourceNorm.charAt(0))
+                    && spokenNorm.charAt(0) == sourceNorm.charAt(0)) {
+                return true;
+            }
             return false;
         }
         // Beyond immediate neighbor (offset > 2): require substantial >=4-char shared stem to avoid jumping!
         return minLen >= 4 && (spokenNorm.startsWith(sourceNorm) || sourceNorm.startsWith(spokenNorm));
+    }
+
+    private static boolean isAllDigits(final String s) {
+        if (s == null || s.isEmpty()) return false;
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (c < '0' || c > '9') return false;
+        }
+        return true;
+    }
+
+    private static boolean isAllZerosFrom(final String s, final int fromIdx) {
+        if (fromIdx >= s.length()) return false;
+        for (int i = fromIdx; i < s.length(); i++) {
+            if (s.charAt(i) != '0') return false;
+        }
+        return true;
     }
 
     /**
