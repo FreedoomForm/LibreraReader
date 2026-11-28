@@ -888,7 +888,7 @@ public class DragingDialogs {
                 final Runnable refreshVoiceSummary = new Runnable() {
                     @Override public void run() {
                         if (ttsCurrentVoiceSummary != null) {
-                            ttsCurrentVoiceSummary.setText(com.foobnix.tts.VoiceSelectorDialog.currentPersonaLabel(activity));
+                            ttsCurrentVoiceSummary.setText(com.foobnix.tts.VoiceSelectorDialog.getActivePersonaLabel(activity));
                         }
                     }
                 };
@@ -896,7 +896,7 @@ public class DragingDialogs {
                 if (ttsOpenVoiceStudioBtn != null) {
                     ttsOpenVoiceStudioBtn.setOnClickListener(new OnClickListener() {
                         @Override public void onClick(View v) {
-                            com.foobnix.tts.VoiceSelectorDialog.show(activity, new Runnable() {
+                            com.foobnix.tts.VoiceSelectorDialog.show(activity, controller, new Runnable() {
                                 @Override public void run() {
                                     refreshVoiceSummary.run();
                                 }
