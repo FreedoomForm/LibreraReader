@@ -51,6 +51,7 @@
 
     <!-- Unified Warm Editorial Rose & Modern AI Reader Palette -->
     <color name="editorial_bg_cream">#FAF7F7</color>
+    <color name="editorial_bg_surface">#FAF7F7</color>
     <color name="editorial_surface_white">#FFFFFF</color>
     <color name="editorial_rose_primary">#B46973</color>
     <color name="editorial_rose_dark">#96535C</color>
@@ -61,6 +62,7 @@
     <color name="editorial_ink_secondary">#736B6D</color>
     <color name="editorial_ink_hint">#9E9496</color>
     <color name="editorial_divider">#E8E0E2</color>
+    <color name="editorial_divider_hairline">#E8E0E2</color>
     <color name="editorial_track_inactive">#D5CDD0</color>
     <color name="ai_pill_bg">#F2F3F5</color>
     <color name="ai_pill_active">#141416</color>
