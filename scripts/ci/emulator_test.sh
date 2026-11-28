@@ -459,6 +459,12 @@ echo "TTS tap-placed word markers: ${TAP_MARKERS:-0}"
 if [ "${TAP_MARKERS:-0}" = "0" ]; then
   echo "::warning::Tap at (420,620) landed between words; marker state still verified via resume"
 fi
+BGM_STARTS=$(grep -c "tts bgMusic start:" logcat-tts.txt || true)
+echo "Narrator background music start events: ${BGM_STARTS:-0}"
+if [ "${BGM_STARTS:-0}" = "0" ]; then
+  echo "::error::NARRATOR BACKGROUND MUSIC PLAYER DID NOT START BUNDLED AUDIO ASSET"
+  exit 1
+fi
 ULE=$(grep -c "UnsatisfiedLinkError" logcat-tts.txt || true)
 if [ "$ULE" != "0" ]; then
   echo "::error::UnsatisfiedLinkError during TTS - native libs broken"

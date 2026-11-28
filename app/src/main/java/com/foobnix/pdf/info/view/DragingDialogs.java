@@ -1189,6 +1189,42 @@ public class DragingDialogs {
                 ttsPage.setVisibility(View.GONE);
                 timerStart.setVisibility(View.GONE);
 
+                final androidx.appcompat.widget.SwitchCompat ttsBgMusicSwitch =
+                        view.findViewById(R.id.ttsBgMusicSwitch);
+                final CustomSeek seekBgMusicVolume = view.findViewById(R.id.seekBgMusicVolume);
+                if (ttsBgMusicSwitch != null) {
+                    ttsBgMusicSwitch.setChecked(AppState.get().ttsBgMusicEnabled);
+                    tintTtsSwitch(ttsBgMusicSwitch);
+                    if (seekBgMusicVolume != null) {
+                        seekBgMusicVolume.setVisibility(AppState.get().ttsBgMusicEnabled ? View.VISIBLE : View.GONE);
+                    }
+                    ttsBgMusicSwitch.setOnCheckedChangeListener(new android.widget.CompoundButton.OnCheckedChangeListener() {
+                        @Override public void onCheckedChanged(android.widget.CompoundButton buttonView, boolean isChecked) {
+                            AppState.get().ttsBgMusicEnabled = isChecked;
+                            if (isChecked && com.foobnix.tts.NarratorMusicCatalog.MODE_OFF.equalsIgnoreCase(AppState.get().ttsBgMusicMode)) {
+                                AppState.get().ttsBgMusicMode = com.foobnix.tts.NarratorMusicCatalog.MODE_AUTO;
+                            }
+                            if (seekBgMusicVolume != null) {
+                                seekBgMusicVolume.setVisibility(isChecked ? View.VISIBLE : View.GONE);
+                            }
+                            com.foobnix.tts.NarratorMusicCatalog.Player.get().refreshFromSettings();
+                            AppState.get().save(activity);
+                        }
+                    });
+                }
+                if (seekBgMusicVolume != null) {
+                    seekBgMusicVolume.init(5, 100, Math.max(5, Math.min(100, Math.round(AppState.get().ttsBgMusicVolume * 100f))));
+                    seekBgMusicVolume.setStep(5);
+                    seekBgMusicVolume.setOnSeekChanged(new IntegerResponse() {
+                        @Override public boolean onResultRecive(int result) {
+                            AppState.get().ttsBgMusicVolume = Math.max(5, Math.min(100, result)) / 100f;
+                            com.foobnix.tts.NarratorMusicCatalog.Player.get().refreshFromSettings();
+                            AppState.get().save(activity);
+                            return false;
+                        }
+                    });
+                }
+
                 final CustomSeek seekBarSpeed = view.findViewById(R.id.seekBarSpeed);
                 seekBarSpeed.init(0, 600, (int) (AppState.get().ttsSpeed * 100));
                 seekBarSpeed.setStep(10);
@@ -1268,8 +1304,18 @@ public class DragingDialogs {
                                                                   AppState.get().ttsEdgeVoice = "";
                                                                   AppState.get().ttsActivePersonaId = com.foobnix.tts.GemmaVoicePersona.ID_CLASSIC_BOOK;
                                                                   AppState.get().ttsGemmaPrompt = "";
+                                                                  AppState.get().ttsBgMusicEnabled = true;
+                                                                  AppState.get().ttsBgMusicMode = com.foobnix.tts.NarratorMusicCatalog.MODE_AUTO;
+                                                                  AppState.get().ttsBgMusicVolume = 0.45f;
                                                                   ttsEdgeAiSwitch.setChecked(true);
                                                                   ttsGemmaSwitch.setChecked(true);
+                                                                  if (ttsBgMusicSwitch != null) {
+                                                                      ttsBgMusicSwitch.setChecked(true);
+                                                                  }
+                                                                  if (seekBgMusicVolume != null) {
+                                                                      seekBgMusicVolume.reset(45);
+                                                                      seekBgMusicVolume.setVisibility(View.VISIBLE);
+                                                                  }
                                                                   ttsGemmaPromptInput.setText("");
                                                                   refreshVoiceSummary.run();
                                                                   updateEdgeGemmaVisibility.run();

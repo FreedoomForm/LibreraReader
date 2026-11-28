@@ -232,6 +232,25 @@
             </LinearLayout>
         </LinearLayout>
 
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical">
+
+            <androidx.appcompat.widget.SwitchCompat
+                android:id="@+id/ttsBgMusicSwitch"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/tts_bg_music_switch" />
+        </LinearLayout>
+
+        <com.foobnix.pdf.info.view.CustomSeek
+            android:id="@+id/seekBgMusicVolume"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            myseek:text="@string/tts_bg_music_volume"></com.foobnix.pdf.info.view.CustomSeek>
+
         <com.foobnix.pdf.info.view.CustomSeek
             android:id="@+id/seekBarSpeed"
             android:layout_width="match_parent"

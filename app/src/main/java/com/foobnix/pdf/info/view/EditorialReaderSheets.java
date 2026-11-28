@@ -593,6 +593,124 @@ public final class EditorialReaderSheets {
             }
         });
 
+        addSectionDivider(activity, col);
+
+        // Background Music & Atmospheric Soundscape (Gemma Scene Director + 16 studio tracks)
+        final TextView bgMusicSub = new TextView(activity);
+        final Runnable refreshBgMusicLabel = new Runnable() {
+            @Override public void run() {
+                bgMusicSub.setText(com.foobnix.tts.NarratorMusicCatalog.getModeDisplayLabel(activity));
+            }
+        };
+        refreshBgMusicLabel.run();
+
+        addEditorialToggleRow(activity, col,
+                ru ? "Фоновая музыка для чтеца" : "Narrator Background Music",
+                ru ? "Gemma сама выбирает фоновую музыку и атмосферу под каждую сцену книги"
+                        : "Gemma dynamically selects ambient music & soundscapes for each scene",
+                AppState.get().ttsBgMusicEnabled,
+                new ResultResponse<Boolean>() {
+                    @Override public boolean onResultRecive(Boolean checked) {
+                        AppState.get().ttsBgMusicEnabled = checked;
+                        AppState.get().save(activity);
+                        com.foobnix.tts.NarratorMusicCatalog.Player.get().refreshFromSettings();
+                        refreshBgMusicLabel.run();
+                        return false;
+                    }
+                });
+
+        addSelectorRow(activity, col,
+                ru ? "Подборка фонового аудио" : "Atmosphere & Track Mode",
+                bgMusicSub,
+                new View.OnClickListener() {
+                    @Override public void onClick(View v) {
+                        final List<com.foobnix.tts.NarratorMusicCatalog.Track> tracks =
+                                com.foobnix.tts.NarratorMusicCatalog.getCatalog();
+                        final String[] labels = new String[tracks.size() + 2];
+                        final String[] ids = new String[tracks.size() + 2];
+                        labels[0] = ru
+                                ? "✦ Авто — режиссура Gemma по сценам книги"
+                                : "✦ Auto — Gemma Scene-by-Scene Director";
+                        ids[0] = com.foobnix.tts.NarratorMusicCatalog.MODE_AUTO;
+                        labels[1] = ru ? "Без музыки (тишина)" : "Off (Pure Silence)";
+                        ids[1] = com.foobnix.tts.NarratorMusicCatalog.MODE_OFF;
+                        int checkedIdx = 0;
+                        String curMode = AppState.get().ttsBgMusicEnabled
+                                ? AppState.get().ttsBgMusicMode
+                                : com.foobnix.tts.NarratorMusicCatalog.MODE_OFF;
+                        if (com.foobnix.tts.NarratorMusicCatalog.MODE_OFF.equalsIgnoreCase(curMode)) {
+                            checkedIdx = 1;
+                        }
+                        for (int i = 0; i < tracks.size(); i++) {
+                            com.foobnix.tts.NarratorMusicCatalog.Track tr = tracks.get(i);
+                            labels[i + 2] = tr.getTitle(ru) + "  ·  " + tr.artist;
+                            ids[i + 2] = tr.id;
+                            if (tr.id.equalsIgnoreCase(curMode)) {
+                                checkedIdx = i + 2;
+                            }
+                        }
+                        new AlertDialog.Builder(activity)
+                                .setTitle(ru ? "Фоновое аудио для нарратора" : "Narrator Background Audio")
+                                .setSingleChoiceItems(labels, checkedIdx, new DialogInterface.OnClickListener() {
+                                    @Override public void onClick(DialogInterface d, int which) {
+                                        String chosen = ids[which];
+                                        if (com.foobnix.tts.NarratorMusicCatalog.MODE_OFF.equals(chosen)) {
+                                            AppState.get().ttsBgMusicEnabled = false;
+                                            AppState.get().ttsBgMusicMode = com.foobnix.tts.NarratorMusicCatalog.MODE_AUTO;
+                                            com.foobnix.tts.NarratorMusicCatalog.Player.get().onNarrationStopped();
+                                        } else {
+                                            AppState.get().ttsBgMusicEnabled = true;
+                                            AppState.get().ttsBgMusicMode = chosen;
+                                            if (!com.foobnix.tts.NarratorMusicCatalog.MODE_AUTO.equals(chosen)) {
+                                                com.foobnix.tts.NarratorMusicCatalog.Player.get().previewTrack(chosen);
+                                            } else {
+                                                com.foobnix.tts.NarratorMusicCatalog.Player.get().refreshFromSettings();
+                                            }
+                                        }
+                                        AppState.get().save(activity);
+                                        refreshBgMusicLabel.run();
+                                    }
+                                })
+                                .setPositiveButton(android.R.string.ok, new DialogInterface.OnClickListener() {
+                                    @Override public void onClick(DialogInterface d, int which) {
+                                        if (!TTSEngine.get().isPlaying()) {
+                                            com.foobnix.tts.NarratorMusicCatalog.Player.get().onNarrationPaused();
+                                        } else {
+                                            com.foobnix.tts.NarratorMusicCatalog.Player.get().refreshFromSettings();
+                                        }
+                                    }
+                                })
+                                .setOnCancelListener(new DialogInterface.OnCancelListener() {
+                                    @Override public void onCancel(DialogInterface d) {
+                                        if (!TTSEngine.get().isPlaying()) {
+                                            com.foobnix.tts.NarratorMusicCatalog.Player.get().onNarrationPaused();
+                                        }
+                                    }
+                                })
+                                .show();
+                    }
+                });
+
+        final TextView bgVolVal = new TextView(activity);
+        bgVolVal.setText(Math.round(AppState.get().ttsBgMusicVolume * 100f) + "%");
+        addRoseSliderRow(activity, col,
+                ru ? "Громкость фона" : "Music Balance",
+                bgVolVal, 5, 100, Math.round(AppState.get().ttsBgMusicVolume * 100f),
+                new SeekBar.OnSeekBarChangeListener() {
+                    @Override public void onProgressChanged(SeekBar sb, int p, boolean fromUser) {
+                        int clamped = Math.max(5, Math.min(100, p));
+                        bgVolVal.setText(clamped + "%");
+                        if (fromUser) {
+                            AppState.get().ttsBgMusicVolume = clamped / 100f;
+                            com.foobnix.tts.NarratorMusicCatalog.Player.get().refreshFromSettings();
+                        }
+                    }
+                    @Override public void onStartTrackingTouch(SeekBar sb) {}
+                    @Override public void onStopTrackingTouch(SeekBar sb) {
+                        AppState.get().save(activity);
+                    }
+                });
+
         // Clear AI & TTS disk cache action
         TextView clearCacheBtn = new TextView(activity);
         clearCacheBtn.setText(R.string.tts_clear_page_cache);

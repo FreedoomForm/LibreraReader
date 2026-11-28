@@ -743,6 +743,8 @@
     <string name="tts_clear">Clear</string>
     <string name="tts_clear_page_cache">Clear AI &amp; TTS page cache</string>
     <string name="tts_page_cache_cleared">Cached AI &amp; TTS pages cleared</string>
+    <string name="tts_bg_music_switch">Gemma dynamic background music &amp; soundscapes</string>
+    <string name="tts_bg_music_volume">Background music</string>
     <string name="editorial_search_books_hint">Search books...</string>
     <string name="editorial_filter_by_tag">+ filter by tag</string>
     <string name="editorial_empty_library_title">Your library is empty</string>

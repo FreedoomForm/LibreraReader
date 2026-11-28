@@ -79,7 +79,7 @@ public final class TtsPageDiskCache {
             safeText = safeText.substring(0, 9000);
         }
         String safePrompt = customPrompt == null ? "" : customPrompt.trim();
-        String raw = "v5|" + (bookPath == null ? "" : bookPath)
+        String raw = "v6|" + (bookPath == null ? "" : bookPath)
                 + "|p=" + pageNumber
                 + "|t=" + safeText.hashCode() + ":" + safeText.length()
                 + "|pr=" + safePrompt;
@@ -115,6 +115,8 @@ public final class TtsPageDiskCache {
             JSONObject obj = new JSONObject(jsonStr);
             String lang = obj.optString("languageCode", "");
             String voice = obj.optString("recommendedVoice", "");
+            String bgMusic = obj.optString("bgMusic", "");
+            float bgVolume = (float) obj.optDouble("bgVolume", 0.18);
             VoiceFilterEngine.Params voiceFilter = VoiceFilterEngine.Params.fromJson(obj.optJSONObject("voiceFilter"));
             JSONArray segArr = obj.optJSONArray("segments");
             if (segArr == null || segArr.length() == 0) {
@@ -138,7 +140,9 @@ public final class TtsPageDiskCache {
                         box = new RectF(left, top, right, bottom);
                     }
                 }
-                segments.add(new GemmaPageReader.Segment(isVisual, text, box));
+                String segBgMusic = s.optString("bgMusic", "");
+                float segBgVolume = (float) s.optDouble("bgVolume", -1.0);
+                segments.add(new GemmaPageReader.Segment(isVisual, text, box, segBgMusic, segBgVolume));
             }
             if (segments.isEmpty()) {
                 return null;
@@ -147,7 +151,7 @@ public final class TtsPageDiskCache {
             try {
                 f.setLastModified(System.currentTimeMillis());
             } catch (Throwable ignored) {}
-            return new GemmaPageReader.PageResult(lang, voice, voiceFilter, segments);
+            return new GemmaPageReader.PageResult(lang, voice, voiceFilter, bgMusic, bgVolume, segments);
         } catch (Throwable t) {
             LOG.e(t);
             return null;
@@ -166,6 +170,8 @@ public final class TtsPageDiskCache {
             JSONObject obj = new JSONObject();
             obj.put("languageCode", result.languageCode == null ? "" : result.languageCode);
             obj.put("recommendedVoice", result.recommendedVoice == null ? "" : result.recommendedVoice);
+            obj.put("bgMusic", result.bgMusic == null ? "" : result.bgMusic);
+            obj.put("bgVolume", result.bgVolume);
             if (result.voiceFilter != null) {
                 obj.put("voiceFilter", result.voiceFilter.toJson());
             }
@@ -175,6 +181,12 @@ public final class TtsPageDiskCache {
                 JSONObject so = new JSONObject();
                 so.put("isVisual", s.isVisual);
                 so.put("text", s.text);
+                if (s.bgMusic != null && !s.bgMusic.isEmpty()) {
+                    so.put("bgMusic", s.bgMusic);
+                }
+                if (s.bgVolume >= 0f) {
+                    so.put("bgVolume", s.bgVolume);
+                }
                 if (s.box != null) {
                     JSONArray b = new JSONArray();
                     b.put(s.box.left);

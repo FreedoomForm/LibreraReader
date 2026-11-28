@@ -110,11 +110,19 @@ public final class GemmaPageReader {
         public final boolean isVisual;
         public final String text;
         public final RectF box; // normalized 0..1 page coordinates, or null
+        public final String bgMusic; // optional NarratorMusicCatalog track ID ("contemplative_piano", "none", or "")
+        public final float bgVolume; // optional cue volume 0..0.45f, or -1f when unspecified
 
         public Segment(boolean isVisual, String text, RectF box) {
+            this(isVisual, text, box, "", -1f);
+        }
+
+        public Segment(boolean isVisual, String text, RectF box, String bgMusic, float bgVolume) {
             this.isVisual = isVisual;
             this.text = text;
             this.box = box;
+            this.bgMusic = NarratorMusicCatalog.normalizeTrackId(bgMusic);
+            this.bgVolume = bgVolume < 0f ? -1f : NarratorMusicCatalog.clampCueVolume(bgVolume, 0.18f);
         }
     }
 
@@ -122,10 +130,12 @@ public final class GemmaPageReader {
         public final String languageCode;
         public final String recommendedVoice;
         public final VoiceFilterEngine.Params voiceFilter;
+        public final String bgMusic;
+        public final float bgVolume;
         public final List<Segment> segments;
 
         public PageResult(String languageCode, String recommendedVoice, List<Segment> segments) {
-            this(languageCode, recommendedVoice, VoiceFilterEngine.Params.NEUTRAL, segments);
+            this(languageCode, recommendedVoice, VoiceFilterEngine.Params.NEUTRAL, "", 0.18f, segments);
         }
 
         public PageResult(
@@ -133,9 +143,21 @@ public final class GemmaPageReader {
                 String recommendedVoice,
                 VoiceFilterEngine.Params voiceFilter,
                 List<Segment> segments) {
+            this(languageCode, recommendedVoice, voiceFilter, "", 0.18f, segments);
+        }
+
+        public PageResult(
+                String languageCode,
+                String recommendedVoice,
+                VoiceFilterEngine.Params voiceFilter,
+                String bgMusic,
+                float bgVolume,
+                List<Segment> segments) {
             this.languageCode = languageCode;
             this.recommendedVoice = recommendedVoice;
             this.voiceFilter = voiceFilter != null ? voiceFilter : VoiceFilterEngine.Params.NEUTRAL;
+            this.bgMusic = NarratorMusicCatalog.normalizeTrackId(bgMusic);
+            this.bgVolume = NarratorMusicCatalog.clampCueVolume(bgVolume, 0.18f);
             this.segments = segments;
         }
     }
@@ -434,9 +456,11 @@ public final class GemmaPageReader {
                     .append(hasCustomPrompt ? " (in the requested persona/style, e.g. \"Look at this photo/diagram...\")" : " (naturally inviting the listener to look at the illustration/diagram and explaining what it shows)")
                     .append(". Set `box` to the exact normalized bounding box [ymin, xmin, ymax, xmax] (0..1000 integers) around ONLY that visual element on the page image so the highlight glow frames that exact picture/diagram while you speak about it!\n")
                     .append("   - CAPTION RULE (ONLY SKIP REDUNDANT PICTURE CAPTIONS): Often right underneath or beside a photo/figure/diagram there is a short printed caption (e.g. \"Рис. 1.2 ...\", \"Fig. 3: ...\", or a 1-sentence photo label) that says essentially the same thing you ALREADY explained in your `kind`: \"visual\" segment. Do NOT read that redundant caption a second time after describing the image — simply omit that short caption! Do NOT skip any normal body text of the book.\n")
-                    .append("   - Skip purely decorative page borders or tiny icons.\n\n")
+                    .append("   - Skip purely decorative page borders or tiny icons.\n")
+                    .append(NarratorMusicCatalog.buildGemmaPromptSection())
+                    .append("\n")
                     .append("Return STRICT JSON ONLY with this schema:\n")
-                    .append("{\"languageCode\":\"...\",\"recommendedVoice\":\"...\",\"voiceFilter\":{\"pitch\":1.0,\"rate\":1.0,\"formantScale\":1.0,\"bassDb\":0.0,\"midWarmthDb\":0.0,\"presenceDb\":0.0,\"trebleDb\":0.0,\"warmthDrive\":0.0,\"breathiness\":0.0,\"vibratoDepth\":0.0,\"vibratoHz\":5.0,\"roomMix\":0.0,\"presetLabel\":\"...\"},\"segments\":[{\"kind\":\"text\"|\"visual\",\"text\":\"...\",\"box\":[ymin,xmin,ymax,xmax]}]}\n\n");
+                    .append("{\"languageCode\":\"...\",\"recommendedVoice\":\"...\",\"bgMusic\":\"...\",\"bgVolume\":0.18,\"voiceFilter\":{\"pitch\":1.0,\"rate\":1.0,\"formantScale\":1.0,\"bassDb\":0.0,\"midWarmthDb\":0.0,\"presenceDb\":0.0,\"trebleDb\":0.0,\"warmthDrive\":0.0,\"breathiness\":0.0,\"vibratoDepth\":0.0,\"vibratoHz\":5.0,\"roomMix\":0.0,\"presetLabel\":\"...\"},\"segments\":[{\"kind\":\"text\"|\"visual\",\"text\":\"...\",\"box\":[ymin,xmin,ymax,xmax],\"bgMusic\":\"...\",\"bgVolume\":0.18}]}\n\n");
 
             if (!rawText.isEmpty()) {
                 prompt.append("Extracted page text:\n\"\"\"\n").append(rawText).append("\n\"\"\"");
@@ -511,6 +535,8 @@ public final class GemmaPageReader {
             JSONObject obj = new JSONObject(jsonText);
             String lang = obj.optString("languageCode", "");
             String voice = obj.optString("recommendedVoice", "");
+            String pageBgMusic = NarratorMusicCatalog.normalizeTrackId(obj.optString("bgMusic", ""));
+            float pageBgVolume = NarratorMusicCatalog.clampCueVolume(obj.optDouble("bgVolume", -1.0), 0.18f);
             VoiceFilterEngine.Params filterParams = VoiceFilterEngine.Params.fromJson(obj.optJSONObject("voiceFilter"));
             if (filterParams == null || (filterParams.isNeutral() && customPrompt != null && !customPrompt.trim().isEmpty())) {
                 VoiceFilterEngine.Params inferred = VoiceFilterEngine.Params.inferFromPrompt(customPrompt);
@@ -529,11 +555,26 @@ public final class GemmaPageReader {
                     String kind = s.optString("kind", "text").trim().toLowerCase(Locale.US);
                     boolean isVisual = "visual".equals(kind) || "image".equals(kind) || "figure".equals(kind);
                     RectF rect = parseBox(s.optJSONArray("box"));
-                    segments.add(new Segment(isVisual, text, rect));
+                    String segMusic = NarratorMusicCatalog.normalizeTrackId(s.optString("bgMusic", ""));
+                    double rawSegVol = s.optDouble("bgVolume", -1.0);
+                    float segVol = rawSegVol < 0.0 ? -1f : NarratorMusicCatalog.clampCueVolume(rawSegVol, pageBgVolume);
+                    if (pageBgMusic.isEmpty() && !segMusic.isEmpty()) {
+                        pageBgMusic = segMusic;
+                    }
+                    segments.add(new Segment(isVisual, text, rect, segMusic, segVol));
                 }
             }
             segments = deduplicateAdjacentCaptionSegments(segments);
-            return new PageResult(lang, voice, filterParams, segments);
+            if (!segments.isEmpty() && !pageBgMusic.isEmpty() && segments.get(0).bgMusic.isEmpty()) {
+                Segment firstSeg = segments.get(0);
+                segments.set(0, new Segment(
+                        firstSeg.isVisual,
+                        firstSeg.text,
+                        firstSeg.box,
+                        pageBgMusic,
+                        firstSeg.bgVolume >= 0f ? firstSeg.bgVolume : pageBgVolume));
+            }
+            return new PageResult(lang, voice, filterParams, pageBgMusic, pageBgVolume, segments);
         } catch (Throwable t) {
             LOG.e(t);
             return null;

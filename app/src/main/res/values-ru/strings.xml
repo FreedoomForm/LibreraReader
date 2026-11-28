@@ -735,6 +735,8 @@
     <string name="tts_gemma_preset_storyteller_prompt">Читай как выразительный диктор аудиокниги с живой интонацией, смысловыми паузами и наглядным описанием иллюстраций.</string>
     <string name="tts_clear_page_cache">Очистить кэш озвученных страниц (Gemma + Edge TTS)</string>
     <string name="tts_page_cache_cleared">Кэш озвученных страниц очищен</string>
+    <string name="tts_bg_music_switch">Фоновая музыка для чтеца (автовыбор Gemma)</string>
+    <string name="tts_bg_music_volume">Громкость фона</string>
     <string name="editorial_search_books_hint">Поиск книг...</string>
     <string name="editorial_filter_by_tag">+ фильтр по тегам</string>
     <string name="editorial_empty_library_title">Ваша библиотека пуста</string>

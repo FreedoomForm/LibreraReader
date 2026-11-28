@@ -515,4 +515,67 @@ public class TtsMarkerAndVoiceFilterTest {
         assertEquals("ru-RU", EdgeTtsClient.resolveSsmlXmlLang(
                 "ru-RU-DmitryNeural", "", "5 метров"));
     }
+
+    @Test
+    public void narratorMusicCatalog_gemmaSelectsPageAndSegmentMusicCuesAndBundledAssetsExist() throws Exception {
+        // 1. Verify all 16 curated narrator background audio assets exist on disk and are non-empty
+        List<NarratorMusicCatalog.Track> catalog = NarratorMusicCatalog.getCatalog();
+        assertEquals(16, catalog.size());
+        java.io.File assetsRoot = new java.io.File("src/main/assets");
+        if (!assetsRoot.isDirectory()) {
+            assetsRoot = new java.io.File("app/src/main/assets");
+        }
+        assertTrue("Assets root directory must exist: " + assetsRoot.getAbsolutePath(), assetsRoot.isDirectory());
+        for (NarratorMusicCatalog.Track tr : catalog) {
+            assertNotNull(NarratorMusicCatalog.getTrack(tr.id));
+            java.io.File audioFile = new java.io.File(assetsRoot, tr.assetPath);
+            assertTrue("Bundled narrator background track must exist: " + audioFile.getPath(), audioFile.isFile());
+            assertTrue("Bundled narrator background track must not be empty: " + audioFile.getPath(),
+                    audioFile.length() > 50_000L);
+        }
+
+        // 2. Verify Gemma's default prompt exposes all background track IDs & dynamic cueing rules
+        String reqJson = GemmaPageReader.buildRequestJson(
+                null, "Шерлок Холмс взглянул на письмо при свете камина, но внезапно за окном грянула гроза.", "", "", "");
+        assertTrue(reqJson.contains("DYNAMIC BACKGROUND MUSIC"));
+        assertTrue(reqJson.contains("cozy_fireplace"));
+        assertTrue(reqJson.contains("detective_mystery"));
+        assertTrue(reqJson.contains("distant_thunderstorm"));
+        assertTrue(reqJson.contains("satie_gymnopedie"));
+        assertTrue(reqJson.contains("contemplative_piano"));
+
+        // 3. Verify Gemma JSON parsing extracts both page-level bgMusic/bgVolume and mid-page segment transitions!
+        String fakeGeminiJson = "{"
+                + "\"candidates\":[{\"content\":{\"parts\":[{\"text\":\""
+                + "{\\\"languageCode\\\":\\\"ru\\\",\\\"recommendedVoice\\\":\\\"ru-RU-DmitryNeural\\\","
+                + "\\\"bgMusic\\\":\\\"cozy_fireplace\\\",\\\"bgVolume\\\":0.20,"
+                + "\\\"segments\\\":["
+                + "{\\\"kind\\\":\\\"text\\\",\\\"text\\\":\\\"Вечер у камина был тихим.\\\",\\\"box\\\":[100,100,200,900]},"
+                + "{\\\"kind\\\":\\\"text\\\",\\\"text\\\":\\\"Но внезапно Холмс заметил тайный шифр на конверте.\\\",\\\"box\\\":[220,100,320,900],\\\"bgMusic\\\":\\\"detective_mystery\\\",\\\"bgVolume\\\":0.24},"
+                + "{\\\"kind\\\":\\\"text\\\",\\\"text\\\":\\\"В комнате воцарилась полная тишина.\\\",\\\"box\\\":[340,100,440,900],\\\"bgMusic\\\":\\\"none\\\",\\\"bgVolume\\\":0.0}"
+                + "]}"
+                + "\"}]}}]}";
+
+        GemmaPageReader.PageResult parsed = GemmaPageReader.parseGeminiResponse(fakeGeminiJson, "");
+        assertNotNull(parsed);
+        assertEquals("cozy_fireplace", parsed.bgMusic);
+        assertEquals(0.20f, parsed.bgVolume, 0.005f);
+        assertEquals(3, parsed.segments.size());
+
+        // Segment 0 inherits page-level "cozy_fireplace" @ 0.20
+        assertEquals("cozy_fireplace", parsed.segments.get(0).bgMusic);
+        assertEquals(0.20f, parsed.segments.get(0).bgVolume, 0.005f);
+        // Segment 1 transitions dynamically to "detective_mystery" @ 0.24
+        assertEquals("detective_mystery", parsed.segments.get(1).bgMusic);
+        assertEquals(0.24f, parsed.segments.get(1).bgVolume, 0.005f);
+        // Segment 2 fades smoothly to silence ("none")
+        assertEquals("none", parsed.segments.get(2).bgMusic);
+        assertEquals(0.0f, parsed.segments.get(2).bgVolume, 0.005f);
+
+        // 4. Verify alias normalization & fallback mood inference
+        assertEquals("satie_gymnopedie", NarratorMusicCatalog.normalizeTrackId("Gymnopedie"));
+        assertEquals("none", NarratorMusicCatalog.normalizeTrackId("silence"));
+        assertEquals("detective_mystery",
+                NarratorMusicCatalog.inferFallbackTrackFromTextAndPrompt("Улики указывали на убийство", "Шерлок Холмс"));
+    }
 }

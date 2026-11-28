@@ -896,6 +896,11 @@ import java.util.concurrent.Future;
 
     private void stopMediaSesstionAndReleaweWakeLock(boolean clearMarker) {
         cancelNextPagePrefetch();
+        if (clearMarker) {
+            NarratorMusicCatalog.Player.get().onNarrationStopped();
+        } else {
+            NarratorMusicCatalog.Player.get().onNarrationPaused();
+        }
         TTSEngine.get()
                  .stop(mMediaSessionCompat);
         if (clearMarker) {
@@ -1767,6 +1772,9 @@ import java.util.concurrent.Future;
             }
 
             onPageSpeechStarted(firstPart);
+            NarratorMusicCatalog.Player.get().applySegmentCue(
+                    NarratorMusicCatalog.inferFallbackTrackFromTextAndPrompt(firstPart, AppState.get().ttsGemmaPrompt),
+                    0.18f);
 
             TTSEngine.get()
                      .speek(firstPart);
@@ -1830,6 +1838,8 @@ import java.util.concurrent.Future;
 
         String detectedLang = "";
         String gemmaVoice = "";
+        String pageBgMusic = "";
+        float pageBgVolume = 0.18f;
         VoiceFilterEngine.Params voiceFilter = VoiceFilterEngine.Params.NEUTRAL;
         List<GemmaPageReader.Segment> segments = null;
 
@@ -1863,6 +1873,8 @@ import java.util.concurrent.Future;
                 if (gemmaResult != null && !gemmaResult.segments.isEmpty()) {
                     detectedLang = gemmaResult.languageCode;
                     gemmaVoice = gemmaResult.recommendedVoice;
+                    pageBgMusic = gemmaResult.bgMusic;
+                    pageBgVolume = gemmaResult.bgVolume;
                     if (gemmaResult.voiceFilter != null) {
                         voiceFilter = gemmaResult.voiceFilter;
                     }
@@ -1889,6 +1901,9 @@ import java.util.concurrent.Future;
                 fallbackText = preText + " " + fallbackText;
             }
             segments = splitTextSegments(fallbackText);
+            if (!segments.isEmpty() && pageBgMusic.isEmpty()) {
+                pageBgMusic = NarratorMusicCatalog.inferFallbackTrackFromTextAndPrompt(fallbackText, customPrompt);
+            }
         }
         if (segments.isEmpty()) {
             TTSEngine.get().stopEdgePlayback();
@@ -2050,10 +2065,18 @@ import java.util.concurrent.Future;
             }
 
             boolean prevSegWasVisual = false;
+            String activePageCueTrack = pageBgMusic == null ? "" : pageBgMusic;
+            float activePageCueVol = pageBgVolume;
             for (int ps = 0; ps < firstSynthIdx && ps < finalSegments.size(); ps++) {
                 GemmaPageReader.Segment prior = finalSegments.get(ps);
                 if (prior != null && prior.text != null && !prior.text.trim().isEmpty()) {
                     prevSegWasVisual = prior.isVisual;
+                    if (prior.bgMusic != null && !prior.bgMusic.isEmpty()) {
+                        activePageCueTrack = prior.bgMusic;
+                    }
+                    if (prior.bgVolume >= 0f) {
+                        activePageCueVol = prior.bgVolume;
+                    }
                 }
             }
 
@@ -2065,6 +2088,14 @@ import java.util.concurrent.Future;
                 if (seg.text == null || seg.text.trim().isEmpty()) {
                     continue;
                 }
+                if (seg.bgMusic != null && !seg.bgMusic.isEmpty()) {
+                    activePageCueTrack = seg.bgMusic;
+                }
+                if (seg.bgVolume >= 0f) {
+                    activePageCueVol = seg.bgVolume;
+                }
+                final String segCueTrack = activePageCueTrack;
+                final float segCueVol = activePageCueVol;
                 edgeResumeBookPath = bookPath;
                 edgeResumePage = pageNumber;
                 edgeResumeSegIdx = i;
@@ -2147,6 +2178,8 @@ import java.util.concurrent.Future;
                             currentAudio,
                             segStartBoundary,
                             activeVoiceFilter,
+                            segCueTrack,
+                            segCueVol,
                             alignPtr,
                             cancel);
 
@@ -2217,6 +2250,8 @@ import java.util.concurrent.Future;
             final EdgeTtsClient.SynthesisResult syn,
             final int startBoundaryIdx,
             final VoiceFilterEngine.Params voiceFilter,
+            final String bgMusicCueTrack,
+            final float bgMusicCueVol,
             final int[] alignPtr,
             final EdgeTtsClient.CancelCheck cancel) {
         if (syn == null || syn.audioFile == null || !syn.audioFile.isFile()) {
@@ -2267,6 +2302,7 @@ import java.util.concurrent.Future;
             @Override
             public void run() {
                 TTSEngine.get().setEdgePreparing(sessionToken, false);
+                NarratorMusicCatalog.Player.get().applySegmentCue(bgMusicCueTrack, bgMusicCueVol);
                 EventBus.getDefault().post(new TtsStatus());
                 updatePlaybackState();
                 TTSNotification.showLast();
@@ -2447,7 +2483,8 @@ import java.util.concurrent.Future;
 
         cancelNextPagePrefetch();
         nextPagePrefetchExec.shutdownNow();
-        stopMediaSesstionAndReleaweWakeLock();
+        NarratorMusicCatalog.Player.get().onNarrationStopped();
+        stopMediaSesstionAndReleaweWakeLock(true);
         resetEdgeResumeState();
         cleanEdgeTempDir();
         TTSEngine.get()

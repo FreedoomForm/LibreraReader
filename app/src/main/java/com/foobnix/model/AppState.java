@@ -443,6 +443,9 @@ public class AppState {
     public volatile String ttsEdgeVoice = "";
     public volatile String ttsActivePersonaId = "";
     public volatile String ttsCustomPersonasJson = "[]";
+    public volatile boolean ttsBgMusicEnabled = true;
+    public volatile String ttsBgMusicMode = "auto";
+    public volatile float ttsBgMusicVolume = 0.45f;
     public volatile String geminiApiKey = "";
     @IgnoreHashCode public boolean isEnalbeTTSReplacements = true;
     public boolean isReferenceMode = false;
