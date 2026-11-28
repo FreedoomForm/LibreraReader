@@ -423,7 +423,11 @@ public abstract class DocumentController {
     }
 
     public static void applyEdgeToEdge(final Activity a) {
-        applyEdgeToEdge(a, false, TintUtil.color);
+        int barColor = TintUtil.color;
+        if (isReader(a)) {
+            barColor = AppState.get().isDayNotInvert ? Color.parseColor("#FAF7F7") : Color.parseColor("#1D1A1C");
+        }
+        applyEdgeToEdge(a, false, barColor);
     }
 
     public static void applyEdgeToEdge(final Activity a, final boolean underStatusBar) {
@@ -441,8 +445,8 @@ public abstract class DocumentController {
      * kept at all - the chrome below it is painted in the same colour.
      */
     public static void applyEdgeToEdge(final Activity a, final boolean underStatusBar, final int barColor) {
+        final boolean lightStatusBar = ColorUtils.calculateLuminance(barColor) > 0.6;
         if (a instanceof ComponentActivity) {
-            boolean lightStatusBar = ColorUtils.calculateLuminance(barColor) > 0.6;
             SystemBarStyle statusStyle = lightStatusBar
                     ? SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
                     : SystemBarStyle.dark(Color.TRANSPARENT);
@@ -451,6 +455,15 @@ public abstract class DocumentController {
                               SystemBarStyle.auto(EdgeToEdge.getDefaultLightScrim(),
                                                   EdgeToEdge.getDefaultDarkScrim(),
                                                   resources -> !lightStatusBar));
+        }
+        try {
+            androidx.core.view.WindowInsetsControllerCompat wic =
+                    androidx.core.view.WindowCompat.getInsetsController(a.getWindow(), a.getWindow().getDecorView());
+            if (wic != null) {
+                wic.setAppearanceLightStatusBars(lightStatusBar);
+                wic.setAppearanceLightNavigationBars(lightStatusBar);
+            }
+        } catch (Exception ignored) {
         }
         View parentParent = a.findViewById(R.id.parentParent);
         View statusBarHack = a.findViewById(R.id.systemBarHack);

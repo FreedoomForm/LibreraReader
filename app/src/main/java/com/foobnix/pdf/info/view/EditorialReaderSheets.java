@@ -139,14 +139,32 @@ public final class EditorialReaderSheets {
         hLp.bottomMargin = Dips.dpToPx(12);
         root.addView(handle, hLp);
 
-        // Title "Reader Settings"
+        // Title "Reader Settings" + Close X
+        LinearLayout titleRow = new LinearLayout(activity);
+        titleRow.setOrientation(LinearLayout.HORIZONTAL);
+        titleRow.setGravity(Gravity.CENTER_VERTICAL);
+        titleRow.setPadding(Dips.dpToPx(22), 0, Dips.dpToPx(16), Dips.dpToPx(12));
+
         TextView title = new TextView(activity);
         title.setText(R.string.editorial_reader_settings);
         title.setTypeface(Typeface.SERIF, Typeface.NORMAL);
         title.setTextSize(20);
         title.setTextColor(INK);
-        title.setPadding(Dips.dpToPx(22), 0, Dips.dpToPx(22), Dips.dpToPx(12));
-        root.addView(title);
+        titleRow.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        ImageView closeSheetBtn = new ImageView(activity);
+        closeSheetBtn.setImageResource(R.drawable.ic_editorial_close);
+        closeSheetBtn.setContentDescription("Close settings");
+        TintUtil.setTintImageNoAlpha(closeSheetBtn, INK_SUB);
+        int cp = Dips.dpToPx(6);
+        closeSheetBtn.setPadding(cp, cp, cp, cp);
+        closeSheetBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                sheet.dismiss();
+            }
+        });
+        titleRow.addView(closeSheetBtn, new LinearLayout.LayoutParams(Dips.dpToPx(32), Dips.dpToPx(32)));
+        root.addView(titleRow);
 
         // 3 Tabs: Display | Audio | Controls with rose underline
         LinearLayout tabStrip = new LinearLayout(activity);
@@ -1077,6 +1095,7 @@ public final class EditorialReaderSheets {
 
         ImageView x = new ImageView(c);
         x.setImageResource(R.drawable.ic_editorial_close);
+        x.setContentDescription("Close modal");
         TintUtil.setTintImageNoAlpha(x, Color.WHITE);
         int p = Dips.dpToPx(6);
         x.setPadding(p, p, p, p);
@@ -1394,12 +1413,16 @@ public final class EditorialReaderSheets {
     }
 
     public static void updateEditorialHeaderTitle(Activity activity, DocumentController dc) {
+        updateEditorialHeaderTitle(activity, dc, null);
+    }
+
+    public static void updateEditorialHeaderTitle(Activity activity, DocumentController dc, String explicitTitle) {
         if (activity == null) return;
         TextView titleTv = activity.findViewById(R.id.editorialBookTitle);
-        if (titleTv == null || dc == null) return;
-        String title = "";
+        if (titleTv == null) return;
+        String title = TxtUtils.isNotEmpty(explicitTitle) ? explicitTitle : "";
         try {
-            if (dc.getCurrentBook() != null) {
+            if (TxtUtils.isEmpty(title) && dc != null && dc.getCurrentBook() != null) {
                 com.foobnix.dao2.FileMeta fm = com.foobnix.ui2.AppDB.get().getOrCreate(dc.getCurrentBook().getPath());
                 if (fm != null && TxtUtils.isNotEmpty(fm.getTitle())) {
                     title = fm.getTitle();
@@ -1425,6 +1448,19 @@ public final class EditorialReaderSheets {
         int div = dark ? Color.parseColor("#322C2F") : DIVIDER;
 
         headerRoot.setBackgroundColor(bg);
+        View statusBarHack = activity.findViewById(R.id.systemBarHack);
+        if (statusBarHack != null) {
+            statusBarHack.setBackgroundColor(bg);
+        }
+        try {
+            androidx.core.view.WindowInsetsControllerCompat wic =
+                    androidx.core.view.WindowCompat.getInsetsController(activity.getWindow(), activity.getWindow().getDecorView());
+            if (wic != null) {
+                wic.setAppearanceLightStatusBars(!dark);
+                wic.setAppearanceLightNavigationBars(!dark);
+            }
+        } catch (Exception ignored) {
+        }
         TextView titleTv = headerRoot.findViewById(R.id.editorialBookTitle);
         if (titleTv != null) titleTv.setTextColor(ink);
         View divider = headerRoot.findViewById(R.id.editorialHeaderDivider);

@@ -256,7 +256,7 @@
                 android:background="?android:attr/selectableItemBackground"
                 android:padding="4dip"
                 android:contentDescription="@string/favorites"
-                android:src="@drawable/glyphicons_9_heart_empty"
+                android:src="@drawable/ic_editorial_star_outline"
                 android:tint="@color/editorial_ink_secondary" />
 
             <ImageView
@@ -267,7 +267,7 @@
                 android:background="?android:attr/selectableItemBackground"
                 android:padding="4dip"
                 android:contentDescription="@string/author"
-                android:src="@drawable/glyphicons_115_list"
+                android:src="@drawable/ic_editorial_books_stack"
                 android:tint="@color/editorial_ink_secondary" />
 
             <TextView
@@ -422,7 +422,7 @@
             android:layout_height="56dip"
             android:layout_gravity="bottom|end"
             android:layout_marginRight="18dip"
-            android:layout_marginBottom="82dip"
+            android:layout_marginBottom="92dip"
             android:background="@drawable/bg_editorial_fab_rose"
             android:clickable="true"
             android:contentDescription="@string/open_file"

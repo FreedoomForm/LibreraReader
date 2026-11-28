@@ -329,6 +329,7 @@ public class SearchFragment2 extends UIFragment<FileMeta> {
         searchEditText.setTextColor(Color.parseColor("#231F20"));
         searchEditText.setHintTextColor(inkHint);
         countBooks.setTextColor(inkHint);
+        countBooks.setVisibility(View.GONE);
         if (editorialSearchIcon != null) {
             TintUtil.setTintImageNoAlpha(editorialSearchIcon, inkSecondary);
         }
@@ -342,9 +343,11 @@ public class SearchFragment2 extends UIFragment<FileMeta> {
         TintUtil.setTintImageNoAlpha(cleanFilter, inkSecondary);
         TintUtil.setTintImageNoAlpha(myAutoCompleteImage, TintUtil.color);
         if (editorialFilterFavorites != null) {
+            editorialFilterFavorites.setImageResource(R.drawable.ic_editorial_star_outline);
             TintUtil.setTintImageNoAlpha(editorialFilterFavorites, inkSecondary);
         }
         if (editorialFilterSeries != null) {
+            editorialFilterSeries.setImageResource(R.drawable.ic_editorial_books_stack);
             TintUtil.setTintImageNoAlpha(editorialFilterSeries, inkSecondary);
         }
         if (editorialFilterByTag != null) {
@@ -486,7 +489,8 @@ public class SearchFragment2 extends UIFragment<FileMeta> {
         recyclerView = (RecyclerView) view.findViewById(R.id.recyclerView);
 
         View layoutOnGrant = view.findViewById(R.id.layoutOnGrant);
-        Views.visible(layoutOnGrant, !Android6.canWrite(getContext()) && getArguments()!=Bundle.EMPTY);
+        boolean isLightEditorialGrant = AppState.get().appTheme == AppState.THEME_LIGHT && SlidingTabLayout.isFloating();
+        Views.visible(layoutOnGrant, !isLightEditorialGrant && !Android6.canWrite(getContext()) && getArguments()!=Bundle.EMPTY);
         layoutOnGrant.setOnClickListener(v -> Android6.checkPermissions(getActivity(), false));
 
         layoutError = view.findViewById(R.id.layoutError);
@@ -891,8 +895,14 @@ public class SearchFragment2 extends UIFragment<FileMeta> {
             return;
         }
         setSearchHint(R.string.msg_loading);
-        sortBy.setImageResource(AppState.get().isSortAsc ? R.drawable.glyphicons_476_sort_attributes :
-                R.drawable.glyphicons_477_sort_attributes_alt);
+        boolean isLightEditorial = AppState.get().appTheme == AppState.THEME_LIGHT && SlidingTabLayout.isFloating();
+        if (isLightEditorial) {
+            sortBy.setImageResource(R.drawable.ic_editorial_sliders);
+            TintUtil.setTintImageNoAlpha(sortBy, Color.parseColor("#3D3839"));
+        } else {
+            sortBy.setImageResource(AppState.get().isSortAsc ? R.drawable.glyphicons_476_sort_attributes :
+                    R.drawable.glyphicons_477_sort_attributes_alt);
+        }
 
         String order = getString(AppState.get().isSortAsc ? R.string.ascending : R.string.descending);
         // The mark alone says what it opens, so the field being sorted on is left to it.
@@ -1630,6 +1640,10 @@ public class SearchFragment2 extends UIFragment<FileMeta> {
                 ? (recyclerView.getAdapter().getItemCount() - countTitles)
                 : 0;
         countBooks.setText("" + Math.max(0, total));
+        boolean isLightEditorial = AppState.get().appTheme == AppState.THEME_LIGHT && SlidingTabLayout.isFloating();
+        if (isLightEditorial) {
+            countBooks.setVisibility(View.GONE);
+        }
         if (editorialEmptyLibraryState != null) {
             boolean showEmpty = total <= 0
                     && !BooksService.isRunning

@@ -168,13 +168,20 @@ public class SlidingTabLayout extends HorizontalScrollView {
         }
         boolean ink = AppState.get().appTheme == AppState.THEME_INK;
         boolean editorialLight = isEditorialLightBar();
+        if (editorialLight) {
+            floatingPill = null;
+            setBackgroundResource(R.drawable.bg_bottom_bar_editorial);
+            setClipToOutline(false);
+            setElevation(Dips.dpToPx(4));
+            int padTop = Dips.dpToPx(6);
+            int padBottom = Dips.dpToPx(6);
+            setPadding(Dips.dpToPx(12), padTop, Dips.dpToPx(12), padBottom);
+            return;
+        }
         floatingPill = new GradientDrawable();
         if (ink) {
             floatingPill.setColor(pageColor());
             floatingPill.setStroke(Dips.DP_1, TintUtil.color);
-        } else if (editorialLight) {
-            floatingPill.setColor(Color.WHITE);
-            floatingPill.setStroke(Dips.DP_1, Color.parseColor("#E8E0E2"));
         } else {
             floatingPill.setColor(setColorAlpha(color, AppsConfig.APP_TRANSPARENCY));
         }

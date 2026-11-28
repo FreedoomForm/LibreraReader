@@ -1001,10 +1001,21 @@ public class MainTabs2 extends AdsFragmentActivity {
                     // Through setTabsBackground, or the pill at the foot would be flattened
                     // into a plain rectangle of the new colour.
                     indicator.setTabsBackground(TintUtil.color);
-                    imageMenuParent.setBackgroundColor(SlidingTabLayout.floatingTint(TintUtil.color));
+                    boolean editorialLight = AppState.get().appTheme == AppState.THEME_LIGHT && SlidingTabLayout.isFloating();
+                    int barCol = editorialLight ? Color.parseColor("#FAF7F7") : SlidingTabLayout.floatingTint(TintUtil.color);
+                    imageMenuParent.setBackgroundColor(barCol);
                     View statusBarHack = findViewById(R.id.systemBarHack);
                     if (statusBarHack != null) {
-                        statusBarHack.setBackgroundColor(SlidingTabLayout.floatingTint(TintUtil.color));
+                        statusBarHack.setBackgroundColor(barCol);
+                    }
+                    try {
+                        androidx.core.view.WindowInsetsControllerCompat wic =
+                                androidx.core.view.WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView());
+                        if (wic != null) {
+                            wic.setAppearanceLightStatusBars(editorialLight);
+                            wic.setAppearanceLightNavigationBars(editorialLight);
+                        }
+                    } catch (Exception ignored) {
                     }
                 }
             }

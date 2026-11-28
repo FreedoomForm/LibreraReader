@@ -206,11 +206,13 @@ public final class VoiceSelectorDialog {
         headerRow.addView(titleView, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         ImageView openSearchBtn = createCircleButton(activity, R.drawable.glyphicons_28_search, pillLight, inkPrimary);
+        openSearchBtn.setContentDescription("Search voices");
         LinearLayout.LayoutParams sBtnLp = new LinearLayout.LayoutParams(Dips.dpToPx(38), Dips.dpToPx(38));
         sBtnLp.rightMargin = Dips.dpToPx(10);
         headerRow.addView(openSearchBtn, sBtnLp);
 
         ImageView closeBtn = createCircleButton(activity, R.drawable.ic_editorial_close, pillLight, inkPrimary);
+        closeBtn.setContentDescription("Close voices");
         closeBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 dialog.dismiss();
@@ -518,6 +520,7 @@ public final class VoiceSelectorDialog {
         searchTopBar.setPadding(Dips.dpToPx(14), Dips.dpToPx(6), Dips.dpToPx(14), Dips.dpToPx(10));
 
         ImageView searchBackBtn = createCircleButton(activity, R.drawable.ic_editorial_arrow_back, Color.TRANSPARENT, inkPrimary);
+        searchBackBtn.setContentDescription("Back from search");
         searchTopBar.addView(searchBackBtn, new LinearLayout.LayoutParams(Dips.dpToPx(40), Dips.dpToPx(40)));
 
         final EditText searchField = new EditText(activity);
@@ -537,6 +540,7 @@ public final class VoiceSelectorDialog {
         searchTopBar.addView(searchField, sfLp);
 
         ImageView openFiltersBtn = createCircleButton(activity, R.drawable.ic_editorial_sliders, pillLight, inkPrimary);
+        openFiltersBtn.setContentDescription("Voice filters");
         searchTopBar.addView(openFiltersBtn, new LinearLayout.LayoutParams(Dips.dpToPx(40), Dips.dpToPx(40)));
         searchPage.addView(searchTopBar);
 
@@ -563,6 +567,7 @@ public final class VoiceSelectorDialog {
         filtersHeader.setPadding(Dips.dpToPx(16), Dips.dpToPx(6), Dips.dpToPx(20), Dips.dpToPx(12));
 
         ImageView closeFiltersBtn = createCircleButton(activity, R.drawable.ic_editorial_close, pillLight, inkPrimary);
+        closeFiltersBtn.setContentDescription("Close voice filters");
         filtersHeader.addView(closeFiltersBtn, new LinearLayout.LayoutParams(Dips.dpToPx(38), Dips.dpToPx(38)));
 
         TextView filtersTitle = new TextView(activity);

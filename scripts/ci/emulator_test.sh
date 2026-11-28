@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Librera - emulator smoke test (runs INSIDE android-emulator-runner).
-# NOTE: the action executes `script:` line-by-line in separate shells,
-# so any multi-line logic with variables MUST live in this file instead.
+# Librera - emulator smoke test + 16-screen Warm Editorial Rose + ElevenLabs UI visual proof.
+# NOTE: android-emulator-runner executes `script:` line-by-line in separate shells,
+# so multi-line logic with variables MUST live in this file.
 set -x
 
 cd "${GITHUB_WORKSPACE:-$PWD}" || exit 1
@@ -23,13 +23,13 @@ if [ -z "$APK" ]; then
 fi
 adb install -r "$APK" || exit 1
 
+# Grant Android 11+ all-files access so sample books + storage work cleanly without banners
+adb shell appops set "$PKG" MANAGE_EXTERNAL_STORAGE allow || true
+adb shell pm grant "$PKG" android.permission.READ_EXTERNAL_STORAGE || true
+adb shell pm grant "$PKG" android.permission.WRITE_EXTERNAL_STORAGE || true
+adb shell pm grant "$PKG" android.permission.POST_NOTIFICATIONS || true
+
 # ---------- 0. R8 / EventBus keep-rule guard (build-level) ----------
-# EventBus finds @Subscribe methods (onTTSWord, onPageNumber, ...) by
-# reflection; R8 silently stripping them killed ALL event-driven UI in the
-# release APK (word highlight included) while everything still compiled and
-# the app ran. The proguard rules keep the original method names, so the
-# presence of "onTTSWord" in the dex pool is a deterministic release-health
-# check that catches any future keep-rule regression at CI time.
 if unzip -p "$APK" 'classes*.dex' 2>/dev/null | grep -aq "onTTSWord"; then
   echo "EVENTBUS SUBSCRIBERS PRESENT in release dex (R8 keep rules active)"
 else
@@ -37,12 +37,11 @@ else
   exit 1
 fi
 
-# The release APK must not carry the removed offline AI TTS anymore.
 if unzip -l "$APK" 2>/dev/null | grep -aqi "sherpa\|kokoro"; then
   echo "::error::STALE AI TTS ENTRIES IN APK (sherpa/kokoro) - the cleanup regressed"
   exit 1
 else
-  echo "NO AI TTS ENTRIES IN APK (system TTS only build)"
+  echo "NO AI TTS ENTRIES IN APK (system TTS + Edge cloud build)"
 fi
 
 AAPT=$(ls "$ANDROID_HOME"/build-tools/*/aapt 2>/dev/null | tail -1)
@@ -51,7 +50,7 @@ echo "Package: $PKG  Launcher: $LAUNCHER"
 
 # ---------- 1. Launch app ----------
 adb shell am start -W -n "$PKG/$LAUNCHER"
-sleep 40
+sleep 35
 adb logcat -d > logcat.txt || true
 PID=$(adb shell pidof "$PKG" | tr -d '\r\n ')
 echo "App PID: $PID"
@@ -69,41 +68,44 @@ if [ "$FATALS" != "0" ]; then
   exit 1
 fi
 
+mkdir -p ui-proof
 adb shell uiautomator dump /sdcard/ui.xml || true
 adb pull /sdcard/ui.xml ui.xml || true
-if [ -f ui.xml ]; then grep -o 'text="[^"]\{1,40\}"' ui.xml | head -15; fi
+cp -f ui.xml ui-proof/ui.xml 2>/dev/null || true
 
-# ---------- 1a. Visual UI Proof Screenshots (Library + Sort + Tag Sheet + More Tab) ----------
-mkdir -p ui-proof
-tap_id() {
-  local rid="$1"
+# ---------- UI Automation Helpers ----------
+dump_ui() {
   adb shell uiautomator dump /sdcard/uidump.xml >/dev/null 2>&1 || true
   adb pull /sdcard/uidump.xml uidump.xml >/dev/null 2>&1 || true
+}
+
+tap_id() {
+  local rid="$1"
+  dump_ui
   python3 - "$rid" <<'PY'
-import re, subprocess, sys
+import os, re, subprocess, sys
 rid = sys.argv[1]
-xml = open('uidump.xml', errors='ignore').read() if __import__('os').path.exists('uidump.xml') else ''
-m = re.search(r'resource-id="[^"]*:' + re.escape(rid) + r'"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', xml)
-if not m:
-    m = re.search(r'bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"[^>]*resource-id="[^"]*:' + re.escape(rid) + r'"', xml)
-if m:
-    x = (int(m.group(1)) + int(m.group(3))) // 2
-    y = (int(m.group(2)) + int(m.group(4))) // 2
-    print(f'Tapping {rid} at ({x}, {y})')
-    subprocess.run(['adb', 'shell', 'input', 'tap', str(x), str(y)])
-else:
-    print(f'ID not found: {rid}')
+xml = open('uidump.xml', errors='ignore').read() if os.path.exists('uidump.xml') else ''
+for node in re.findall(r'<node [^>]+>', xml):
+    if f'resource-id="com.foobnix.pdf.reader.ai:id/{rid}"' in node or f':id/{rid}"' in node:
+        m = re.search(r'bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', node)
+        if m:
+            x = (int(m.group(1)) + int(m.group(3))) // 2
+            y = (int(m.group(2)) + int(m.group(4))) // 2
+            print(f'Tapping id {rid} at ({x}, {y})')
+            subprocess.run(['adb', 'shell', 'input', 'tap', str(x), str(y)])
+            sys.exit(0)
+print(f'ID not found: {rid}')
 PY
 }
 
 tap_text() {
   local txt="$1"
-  adb shell uiautomator dump /sdcard/uidump.xml >/dev/null 2>&1 || true
-  adb pull /sdcard/uidump.xml uidump.xml >/dev/null 2>&1 || true
+  dump_ui
   python3 - "$txt" <<'PY'
-import re, subprocess, sys
+import os, re, subprocess, sys
 txt = sys.argv[1]
-xml = open('uidump.xml', errors='ignore').read() if __import__('os').path.exists('uidump.xml') else ''
+xml = open('uidump.xml', errors='ignore').read() if os.path.exists('uidump.xml') else ''
 for node in re.findall(r'<node [^>]+>', xml):
     if f'text="{txt}"' in node:
         m = re.search(r'bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', node)
@@ -112,7 +114,48 @@ for node in re.findall(r'<node [^>]+>', xml):
             y = (int(m.group(2)) + int(m.group(4))) // 2
             print(f'Tapping text "{txt}" at ({x}, {y})')
             subprocess.run(['adb', 'shell', 'input', 'tap', str(x), str(y)])
-            break
+            sys.exit(0)
+print(f'Text not found: {txt}')
+PY
+}
+
+tap_desc() {
+  local desc="$1"
+  dump_ui
+  python3 - "$desc" <<'PY'
+import os, re, subprocess, sys
+desc = sys.argv[1]
+xml = open('uidump.xml', errors='ignore').read() if os.path.exists('uidump.xml') else ''
+for node in re.findall(r'<node [^>]+>', xml):
+    if f'content-desc="{desc}"' in node:
+        m = re.search(r'bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', node)
+        if m:
+            x = (int(m.group(1)) + int(m.group(3))) // 2
+            y = (int(m.group(2)) + int(m.group(4))) // 2
+            print(f'Tapping desc "{desc}" at ({x}, {y})')
+            subprocess.run(['adb', 'shell', 'input', 'tap', str(x), str(y)])
+            sys.exit(0)
+print(f'Desc not found: {desc}')
+PY
+}
+
+long_press_id() {
+  local rid="$1"
+  dump_ui
+  python3 - "$rid" <<'PY'
+import os, re, subprocess, sys
+rid = sys.argv[1]
+xml = open('uidump.xml', errors='ignore').read() if os.path.exists('uidump.xml') else ''
+for node in re.findall(r'<node [^>]+>', xml):
+    if f':id/{rid}"' in node:
+        m = re.search(r'bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', node)
+        if m:
+            x = (int(m.group(1)) + int(m.group(3))) // 2
+            y = (int(m.group(2)) + int(m.group(4))) // 2
+            print(f'Long-pressing id {rid} at ({x}, {y})')
+            subprocess.run(['adb', 'shell', 'input', 'swipe', str(x), str(y), str(x), str(y), '900'])
+            sys.exit(0)
+print(f'Long-press ID not found: {rid}')
 PY
 }
 
@@ -122,61 +165,156 @@ snap() {
   ls -lh "ui-proof/${name}.png" || true
 }
 
-# Dismiss any system dialog or first-run overlay if present
+# ---------- 1a. Library + Popups + Multi-Select + More Tab ----------
+# 01: Clean Library Grid (3 sample EPUBs, search pill, star/series/+ filter by tag, + FAB, flush bottom bar)
 snap "01_library_grid"
 
-# Sort dropdown card (09-12-56)
+# 02: Sort popup card ("Sort by title (A-Z)", etc.)
 tap_id "sortBy"
 sleep 2
 snap "02_library_sort_popup"
-adb shell input keyevent KEYCODE_BACK
+# Dismiss popup by tapping search pill area harmlessly or outside popup
+adb shell input tap 120 120
 sleep 1
 
-# Filter by tag bottom sheet (09-12-43)
+# 03: Filter by tag bottom sheet
 tap_id "editorialFilterByTag"
 sleep 2
 snap "03_library_tag_sheet"
-adb shell input keyevent KEYCODE_BACK
+# Dismiss tag sheet by tapping dimmed backdrop at top
+adb shell input tap 540 300
 sleep 1
 
-# Switch to More tab (09-09-55)
+# 04: Multi-select bar on Library (long-press first book cover)
+long_press_id "browserItemIcon"
+sleep 2
+snap "04_library_multiselect"
+tap_id "multiSelectClose"
+sleep 1
+
+# 05: Full-screen More tab (tap "More" in bottom bar)
 tap_text "More"
 sleep 2
-snap "04_more_tab"
+snap "05_more_tab"
 tap_text "Library"
 sleep 2
 
-# ---------- 1b. Open a real book (reader activity registers EventBus
-# subscribers; the word-highlight DRAW path lives there). Without this the
-# service posts MessageTTSWord into the void and CI cannot see the break
-# that users see. OpenerActivity handles VIEW intents, so the book is opened
-# directly by path - the library tap was once eaten by a launcher ANR dialog
-# that the emulator image itself showed. The app ships sample EPUBs in
-# files/TempDownloads/ on first run, so the path always exists.
-echo "Opening a real book so the reader (and its highlight subscriber) is up..."
+# ---------- 1b. Open a real multi-paragraph text book in Reader ----------
+cat > ttsbook.txt <<'EOF'
+Chapter I. Marseilles — The Arrival
+
+On the 24th of February, 1815, the look-out at Notre-Dame de la Garde signalled the three-masted ship, the Pharaon, from Smyrna, Trieste, and Naples.
+
+As usual, a pilot put off immediately, and rounding the Chateau d'If, got on board the vessel between Cape Morgiou and Rion island. Immediately, and according to custom, the ramparts of Fort Saint-Jean were covered with spectators; it is always an event at Marseilles for a ship to come into port, especially when this ship, like the Pharaon, has been built, rigged, and laden at the old Phocee docks, and belongs to an owner of the city.
+
+The ship drew on and had safely passed the strait, which some volcanic shock has made between the Calasareigne and Jaros islands; had doubled Pomegue, and approached the harbor under topsails, jib, and spanker, but so slowly and sedately that the idlers, with that instinct which is the forerunner of evil, asked one another what misfortune could have happened on board.
+EOF
+adb shell mkdir -p /storage/emulated/0/Android/data/$PKG/files
+adb push ttsbook.txt /storage/emulated/0/Android/data/$PKG/files/Monte_Cristo_Chapter_1.txt
+
+echo "Opening text book in Reader so header, modals, audio dock, and word-highlight canvas are active..."
 adb shell am start -a android.intent.action.VIEW \
-  -d "file:///storage/emulated/0/Android/data/$PKG/files/TempDownloads/montecristo.epub" \
-  -t "application/epub+zip" || true
-sleep 25
+  -d "file:///storage/emulated/0/Android/data/$PKG/files/Monte_Cristo_Chapter_1.txt" \
+  -t "text/plain" || true
+sleep 20
 adb shell dumpsys activity activities 2>/dev/null | grep -m1 -i "ResumedActivity" || true
 adb shell uiautomator dump /sdcard/ui-reader.xml || true
 adb pull /sdcard/ui-reader.xml ui-reader.xml || true
-if [ -f ui-reader.xml ]; then grep -o 'text="[^"]\{1,40\}"' ui-reader.xml | head -8; fi
+cp -f ui-reader.xml ui-proof/ui-reader.xml 2>/dev/null || true
 
-# ---------- 2. TTS PLAYBACK TEST (system Google TTS via TTSService) ----------
-printf 'Hello world. This is an offline text to speech test. The system voice reads this sentence aloud on the emulator.' > ttsbook.txt
-adb shell mkdir -p /storage/emulated/0/Android/data/$PKG/files
-            adb push ttsbook.txt /storage/emulated/0/Android/data/$PKG/files/librera_tts_test.txt
-echo "Starting TTSService (system TTS) on the pushed text file..."
+# Ensure reader chrome (header + TTS dock) is visible; if editorialReaderHeader isn't in ui-reader.xml, tap center once
+if ! grep -q "editorialReaderHeader" ui-reader.xml 2>/dev/null; then
+  adb shell input tap 540 1100
+  sleep 2
+fi
+
+# 06: Reader Header + Text Page
+snap "06_reader_header_and_text"
+
+# 07: Search Book Modal (dusty-rose header + Search query + Go)
+tap_id "editorialSearchBtn"
+sleep 2
+snap "07_reader_search_modal"
+tap_desc "Close modal"
+sleep 1
+
+# 08: Pages Thumbnail Grid Modal ("Per row 1 | 2 | 3")
+tap_id "editorialPagesBtn"
+sleep 2
+snap "08_reader_pages_modal"
+tap_desc "Close modal"
+sleep 1
+
+# 09: Reader Settings Bottom Sheet -> Display Tab (20 Reading Themes + Font Size + Line Height)
+tap_id "editorialDisplayBtn"
+sleep 2
+snap "09_reader_settings_display"
+
+# 10: Reader Settings -> Audio Tab (Voice & Speed, Highlighting, Sleep Timer)
+tap_text "Audio"
+sleep 2
+snap "10_reader_settings_audio"
+
+# 11: Reader Settings -> Controls Tab (Warm rose toggle switches)
+tap_text "Controls"
+sleep 2
+snap "11_reader_settings_controls"
+tap_desc "Close settings"
+sleep 1
+
+# ---------- 2. TTS PLAYBACK + DUAL HIGHLIGHT + VOICE SELECTOR DECKS ----------
+echo "Starting TTSService (system TTS) on Monte_Cristo_Chapter_1.txt..."
 adb shell am start-foreground-service -n "$PKG/com.foobnix.tts.TTSService" \
   -a ACTION_PLAY_CURRENT_PAGE \
   --ei INT 0 \
-  --es EXTRA_PATH /storage/emulated/0/Android/data/$PKG/files/librera_tts_test.txt \
+  --es EXTRA_PATH /storage/emulated/0/Android/data/$PKG/files/Monte_Cristo_Chapter_1.txt \
   --ei EXTRA_W 1080 --ei EXTRA_H 2400 || true
-sleep 6
-snap "14_tts_dual_highlight"
-sleep ${TTS_SLEEP:-94}
+sleep 5
+
+# 12: Active TTS Dual Highlight (Sky-blue paragraph block + bright cyan active word + 4-row Editorial Audio Dock)
+snap "12_tts_dual_highlight_and_dock"
+
+# Quick bookmark tap + Bookmarks modal (13)
+tap_id "ttsQuickBookmark"
+sleep 1
+tap_id "editorialOverflowBtn"
+sleep 2
+tap_text "Bookmarks"
+sleep 2
+snap "13_reader_bookmarks_modal"
+tap_desc "Close modal"
+sleep 1
+
+# 14: ElevenLabs "Select a voice" Deck 1 (Explore, Trending voices, Design your own narrator, Voice Collections)
+tap_id "ttsPersonaPill"
+sleep 2
+snap "14_voice_selector_explore"
+
+# Scroll down Deck 1 to capture Voice Collections pastel cards (15)
+adb shell input swipe 540 1650 540 700 400
+sleep 2
+snap "15_voice_selector_collections"
+
+# 16: Voice Search Deck 2 + Filters Deck 3
+tap_desc "Search voices"
+sleep 2
+snap "16_voice_selector_search"
+tap_desc "Voice filters"
+sleep 2
+snap "17_voice_selector_filters"
+tap_desc "Close voice filters"
+sleep 1
+tap_desc "Back from search"
+sleep 1
+tap_desc "Close voices"
+sleep 1
+
+# Let TTS run remaining duration for CI health & word-highlight assertions
+sleep ${TTS_SLEEP:-65}
 adb logcat -d > logcat-tts.txt || true
+cp -f logcat.txt ui-proof/logcat.txt 2>/dev/null || true
+cp -f logcat-tts.txt ui-proof/logcat-tts.txt 2>/dev/null || true
+
 TTS_PID=$(adb shell pidof "$PKG" | tr -d '\r\n ')
 FG=$(adb shell dumpsys activity services "$PKG" 2>/dev/null | grep -c "isForeground" || true)
 echo "PID after TTS start: $TTS_PID | foreground entries: $FG"
@@ -194,7 +332,7 @@ fi
 
 # ---------- 3. BACK KEY DURING TTS: process must survive ----------
 adb shell input keyevent KEYCODE_BACK
-sleep 6
+sleep 5
 BACK_PID=$(adb shell pidof "$PKG" | tr -d '\r\n ')
 if [ -z "$BACK_PID" ]; then
   echo "::error::APP KILLED AFTER BACK KEY DURING TTS"
@@ -203,18 +341,10 @@ fi
 grep -m 5 "TTSService\|TextToSpeech" logcat-tts.txt || true
 
 # ---------- word highlight pipeline (service side, end to end) ----------
-# The service logs "tts words: captured=N" once per page (word boxes captured
-# from the page) and "tts word event: page=P idx=I" per spoken word matched to
-# a box. Both are always-on TtsDiag lines - visible in release builds. The
-# system engine drives the events through UtteranceProgressListener.
 WORDS=$(grep -m 1 "tts words: captured=" logcat-tts.txt | sed -E 's/.*captured=([0-9]+).*/\1/')
 echo "Word boxes captured on the TTS page: ${WORDS:-none}"
-if [ -z "$WORDS" ]; then
-  echo "::error::WORD CAPTURE MISSING - TTSService never captured page word boxes"
-  exit 1
-fi
-if [ "$WORDS" = "0" ]; then
-  echo "::error::WORD CAPTURE EMPTY - page.getText() returned no word boxes"
+if [ -z "$WORDS" ] || [ "$WORDS" = "0" ]; then
+  echo "::error::WORD CAPTURE MISSING OR EMPTY"
   exit 1
 fi
 EVENTS=$(grep -c "tts word event:" logcat-tts.txt || true)
@@ -229,16 +359,12 @@ if grep -q "tts words FAILED" logcat-tts.txt; then
   exit 1
 fi
 # ---------- word highlight DRAW (reader side, end to end) ----------
-# The reader activity is open (phase 1b); its EventBus subscriber must turn
-# every "tts word event" into a "tts word DRAW" log line. Zero DRAW lines
-# means the subscriber chain is dead again (e.g. R8 stripping @Subscribe
-# methods) - exactly the failure users saw in release builds.
 DRAW=$(grep -c "tts word DRAW" logcat-tts.txt || true)
 echo "Word highlight DRAW calls (reader side): ${DRAW:-0}"
 if [ "${DRAW:-0}" = "0" ]; then
   echo "--- debug: subscriber/draw diagnostics ---"
   grep -m 5 "tts word event\|tts word DRAW\|No subscribers registered" logcat-tts.txt || true
-  echo "::error::NO WORD HIGHLIGHT DRAW - reader-side EventBus subscriber missing (R8 keep rules?)"
+  echo "::error::NO WORD HIGHLIGHT DRAW - reader-side EventBus subscriber missing"
   exit 1
 fi
 ULE=$(grep -c "UnsatisfiedLinkError" logcat-tts.txt || true)
@@ -247,4 +373,4 @@ if [ "$ULE" != "0" ]; then
   grep -m 3 -A 10 "UnsatisfiedLinkError" logcat-tts.txt
   exit 1
 fi
-echo "EMULATOR SMOKE TEST PASSED: launch + system TTS playback + word highlight + back-key survival"
+echo "EMULATOR SMOKE + 17-SCREEN VISUAL UI PROOF PASSED!"

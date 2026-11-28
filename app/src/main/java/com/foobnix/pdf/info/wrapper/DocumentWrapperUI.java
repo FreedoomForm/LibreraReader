@@ -1458,7 +1458,7 @@ public class DocumentWrapperUI {
 
         //int titleColor = AppState.get().isDayNotInvert ? MagicHelper.otherColor(AppState.get().colorDayBg, -0.05f) : MagicHelper.otherColor(AppState.get().colorNigthBg, 0.05f);
         com.foobnix.pdf.info.view.EditorialReaderSheets.applyEditorialHeaderTheme(a);
-        com.foobnix.pdf.info.view.EditorialReaderSheets.updateEditorialHeaderTitle(a, dc);
+        com.foobnix.pdf.info.view.EditorialReaderSheets.updateEditorialHeaderTitle(a, dc, bookTitle);
         titleBar.setBackgroundColor(TintUtil.color);
 
         int progressColor = TintUtil.color;
@@ -1900,7 +1900,7 @@ public class DocumentWrapperUI {
         if (editorialHeader != null) {
             editorialHeader.setVisibility(View.VISIBLE);
         }
-        com.foobnix.pdf.info.view.EditorialReaderSheets.updateEditorialHeaderTitle(a, dc);
+        com.foobnix.pdf.info.view.EditorialReaderSheets.updateEditorialHeaderTitle(a, dc, bookTitle);
         titleBar.setVisibility(View.GONE);
 
         updateLock();
@@ -2050,6 +2050,7 @@ public class DocumentWrapperUI {
 
     public void setTitle(final String title) {
         this.bookTitle = title;
+        com.foobnix.pdf.info.view.EditorialReaderSheets.updateEditorialHeaderTitle(a, dc, title);
 
         hideShowEditIcon();
 

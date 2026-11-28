@@ -186,6 +186,10 @@ public class PrefFragment2 extends UIFragment {
     }
 
     @Override public void onTintChanged() {
+        boolean isMainTab = getId() == R.id.pager && AppState.get().appTheme == AppState.THEME_LIGHT;
+        if (panelRecent != null) {
+            panelRecent.setVisibility(isMainTab ? View.GONE : View.VISIBLE);
+        }
 
         TintUtil.setSectionFillColor(section1, TintUtil.color);
         TintUtil.setSectionFillColor(section2, TintUtil.color);
@@ -386,6 +390,9 @@ public class PrefFragment2 extends UIFragment {
 
         section9 = inflate.findViewById(R.id.section9);
         panelRecent = inflate.findViewById(R.id.panelRecent);
+        if (panelRecent != null && getId() == R.id.pager && AppState.get().appTheme == AppState.THEME_LIGHT) {
+            panelRecent.setVisibility(View.GONE);
+        }
 
         // tabs position
         final DragLinearLayout dragLinearLayout = inflate.findViewById(R.id.dragLinearLayout);
@@ -2838,6 +2845,20 @@ public class PrefFragment2 extends UIFragment {
         TxtUtils.updateAllLinks(inflate, true);
         paintLinkButtons(inflate);
         TintUtil.setBackgroundFillColor(panelRecent, TintUtil.color);
+        if (panelRecent != null && getId() == R.id.pager && AppState.get().appTheme == AppState.THEME_LIGHT) {
+            panelRecent.setVisibility(View.GONE);
+            final View scroll = inflate.findViewById(R.id.scroll);
+            if (scroll != null) {
+                scroll.post(() -> {
+                    androidx.core.view.WindowInsetsCompat insets = androidx.core.view.ViewCompat.getRootWindowInsets(scroll);
+                    int top = DocumentController.keptClearOf(getActivity(), insets).top;
+                    int bottom = com.foobnix.pdf.SlidingTabLayout.floatingSpace()
+                            + DocumentController.keptClearOf(getActivity(), insets).bottom;
+                    scroll.setPadding(scroll.getPaddingLeft(), top, scroll.getPaddingRight(), bottom);
+                    ((ViewGroup) scroll).setClipToPadding(false);
+                });
+            }
+        }
         return inflate;
 
     }
