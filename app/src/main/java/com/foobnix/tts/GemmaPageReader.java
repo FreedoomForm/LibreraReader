@@ -1380,15 +1380,6 @@ public final class GemmaPageReader {
         return out.replaceAll(" {2,}", " ").trim();
     }
 
-    private static boolean containsCyrillic(String s) {
-        if (s == null) return false;
-        for (int i = 0; i < s.length(); i++) {
-            char c = s.charAt(i);
-            if (c >= '\u0400' && c <= '\u04FF') return true;
-        }
-        return false;
-    }
-
     private static int findTextAnchorIndexById(List<AnchorBlock> textAnchors, String normId) {
         for (int i = 0; i < textAnchors.size(); i++) {
             if (normId.equalsIgnoreCase(textAnchors.get(i).id)) {
