@@ -1225,10 +1225,9 @@ public class TtsMarkerAndVoiceFilterTest {
         assertEquals("0d31d1c7137c459aa577b8bd194ec2ad.M1CtlJzdUXvQ7JVz",
                 GemmaPageReader.getEffectiveApiKey());
 
-        // Verify Z.ai OpenAI-compatible v4 Chat Completions JSON request schema for text-only glm-4.7-flash
-        byte[] dummyJpeg = new byte[]{1, 2, 3, 4};
+        // Verify Z.ai OpenAI-compatible v4 Chat Completions JSON request schema for text-only glm-4.7-flash AND vision glm-4.6v-flash
         String streamReq = GemmaPageReader.buildRequestJson(
-                dummyJpeg, "Глава первая. Марсельский порт.", "ru-RU-DmitryNeural", "Читай тепло", "", true);
+                null, "Глава первая. Марсельский порт.", "ru-RU-DmitryNeural", "Читай тепло", "", true);
         org.json.JSONObject root = new org.json.JSONObject(streamReq);
         assertEquals("glm-4.7-flash", root.getString("model"));
         assertTrue(root.getBoolean("stream"));
@@ -1243,6 +1242,13 @@ public class TtsMarkerAndVoiceFilterTest {
         assertEquals("system", messages.getJSONObject(0).getString("role"));
         assertEquals("user", messages.getJSONObject(1).getString("role"));
         assertTrue(messages.getJSONObject(1).getString("content").contains("Марсельский порт"));
+
+        byte[] dummyJpeg = new byte[]{1, 2, 3, 4};
+        String visionReq = GemmaPageReader.buildRequestJson(
+                dummyJpeg, "Рис. 1. Схема порта.", "ru-RU-DmitryNeural", "Читай тепло", "", true);
+        org.json.JSONObject visRoot = new org.json.JSONObject(visionReq);
+        assertEquals("glm-4.6v-flash", visRoot.getString("model"));
+        assertTrue(visionReq.contains("image_url"));
 
         // Verify Z.ai non-streaming response parsing (choices[0].message.content)
         String zaiCompletionJson = "{"
