@@ -474,13 +474,16 @@ public class TtsMarkerAndVoiceFilterTest {
 
     @Test
     public void gemmaDefaultPrompt_enforcesNaturalUnitsAndStrictBookLanguageWithExplicitOverrideOnly() {
-        String reqDefault = GemmaPageReader.buildRequestJson(
-                null, "Длина стержня составляет 5.0 m при 20 °C.", "", "", "");
-        assertTrue(reqDefault.contains("5.0 m"));
-        assertTrue("Default Gemma prompt must forbid awkward 'пять точка ноль м' reading and teach '5 метров' / '5 meters'",
-                reqDefault.contains("5 метров") && reqDefault.contains("пять точка ноль м"));
-        assertTrue("Default Gemma prompt must enforce reading everything in the book's own language unless explicitly overridden",
-                reqDefault.contains("STRICT BOOK LANGUAGE RULE") && reqDefault.contains("THE ONLY EXCEPTION"));
+        String reqGemma = GemmaPageReader.buildGemmaRequestJson(
+                null, "Длина стержня составляет 5.0 m при 20 °C.", null, "", "", "");
+        String reqZai = GemmaPageReader.buildZaiRequestJson(
+                null, "Длина стержня составляет 5.0 m при 20 °C.", null, "", "", "");
+        assertTrue(reqGemma.contains("5.0 m") && reqZai.contains("5.0 m"));
+        assertTrue("Both Gemma and Z.ai prompts must forbid awkward 'пять точка ноль м' reading and teach '5 метров' / '5 meters'",
+                reqGemma.contains("5 метров") && reqGemma.contains("пять точка ноль м")
+                        && reqZai.contains("5 метров") && reqZai.contains("пять точка ноль м"));
+        assertTrue("Prompts must enforce reading everything in the book's own language unless explicitly overridden",
+                reqGemma.contains("LANGUAGE RULE") && reqZai.contains("STRICT BOOK LANGUAGE RULE"));
 
         // Verify word-by-word highlighter tracks "5.0" -> "5" and "m" -> "метров" / "meters" seamlessly!
         List<TextWord> unitWords = Arrays.asList(
@@ -537,15 +540,25 @@ public class TtsMarkerAndVoiceFilterTest {
                     audioFile.length() > 50_000L);
         }
 
-        // 2. Verify Gemma's default prompt exposes all background track IDs & dynamic cueing rules
-        String reqJson = GemmaPageReader.buildRequestJson(
-                null, "Шерлок Холмс взглянул на письмо при свете камина, но внезапно за окном грянула гроза.", "", "", "");
-        assertTrue(reqJson.contains("DYNAMIC BACKGROUND MUSIC"));
-        assertTrue(reqJson.contains("cozy_fireplace"));
-        assertTrue(reqJson.contains("detective_mystery"));
-        assertTrue(reqJson.contains("distant_thunderstorm"));
-        assertTrue(reqJson.contains("satie_gymnopedie"));
-        assertTrue(reqJson.contains("contemplative_piano"));
+        // 2. Verify 15K-TPM BgMusic prompt optimization: 0 tokens when off/fixed, compact 16-ID catalog when auto!
+        String prevBgMode = com.foobnix.model.AppState.get().ttsBgMusicMode;
+        try {
+            com.foobnix.model.AppState.get().ttsBgMusicMode = NarratorMusicCatalog.MODE_OFF;
+            assertEquals("BgMusic prompt section must be 0 tokens when music is OFF",
+                    "", NarratorMusicCatalog.buildGemmaPromptSection());
+
+            com.foobnix.model.AppState.get().ttsBgMusicMode = NarratorMusicCatalog.MODE_AUTO;
+            String reqJson = GemmaPageReader.buildRequestJson(
+                    null, "Шерлок Холмс взглянул на письмо при свете камина, но внезапно за окном грянула гроза.", "", "", "");
+            assertTrue(reqJson.contains("BG MUSIC"));
+            assertTrue(reqJson.contains("cozy_fireplace"));
+            assertTrue(reqJson.contains("detective_mystery"));
+            assertTrue(reqJson.contains("distant_thunderstorm"));
+            assertTrue(reqJson.contains("satie_gymnopedie"));
+            assertTrue(reqJson.contains("contemplative_piano"));
+        } finally {
+            com.foobnix.model.AppState.get().ttsBgMusicMode = prevBgMode;
+        }
 
         // 3. Verify Gemma JSON parsing extracts both page-level bgMusic/bgVolume and mid-page segment transitions!
         String fakeGeminiJson = "{"
@@ -896,18 +909,28 @@ public class TtsMarkerAndVoiceFilterTest {
     @Test
     public void gemmaVectorMatrixRuleAndContinuity_forbidsRawTuplesAndInjectsPriorSpokenContext() {
         String priorSpoken = "Мы только что ввели базисный вектор скорости вдоль оси икс.";
-        String req = GemmaPageReader.buildRequestJson(
+        String reqGemma = GemmaPageReader.buildGemmaRequestJson(
                 null,
                 "Пусть a = (1, -1, 1), тогда [1 1 4] + [1 2 4] = [2 3 8].",
+                null,
                 "",
                 "",
                 priorSpoken);
-        assertTrue("Gemma prompt must include VECTORS, MATRICES & MATHEMATICAL CONTINUITY RULE",
-                req.contains("VECTORS, MATRICES & MATHEMATICAL CONTINUITY RULE"));
-        assertTrue("Gemma prompt must forbid robotic tuple readout and teach natural vector phrasing",
-                req.contains("(1, -1, 1)") && req.contains("предыдущий вектор"));
-        assertTrue("Gemma prompt must inject PREVIOUS SPOKEN NARRATION CONTEXT for cross-page continuity",
-                req.contains("PREVIOUS SPOKEN NARRATION CONTEXT") && req.contains("базисный вектор скорости"));
+        String reqZai = GemmaPageReader.buildZaiRequestJson(
+                null,
+                "Пусть a = (1, -1, 1), тогда [1 1 4] + [1 2 4] = [2 3 8].",
+                null,
+                "",
+                "",
+                priorSpoken,
+                true);
+        assertTrue("Prompts must include vector/matrix & continuity rules",
+                reqGemma.contains("MATH/VECTORS") && reqZai.contains("VECTORS, MATRICES & MATHEMATICAL CONTINUITY RULE"));
+        assertTrue("Prompts must forbid robotic tuple readout and teach natural vector phrasing",
+                reqGemma.contains("(1,-1,1)") && reqZai.contains("(1, -1, 1)") && reqZai.contains("предыдущий вектор"));
+        assertTrue("Prompts must inject prior spoken narration context for cross-page continuity",
+                reqGemma.contains("PREV PAGE TAIL") && reqGemma.contains("базисный вектор скорости")
+                        && reqZai.contains("PREVIOUS SPOKEN NARRATION CONTEXT") && reqZai.contains("базисный вектор скорости"));
 
         // Verify live conversation prompt also enforces natural vector/matrix explanation
         NarratorContextTracker.StopSnapshot snap = new NarratorContextTracker.StopSnapshot(
@@ -1211,49 +1234,59 @@ public class TtsMarkerAndVoiceFilterTest {
 
     @Test
     public void zaiGlm47FlashKeyEndpointAndPayload_decodesEmbeddedKeyIgnoresLegacyGoogleKeyAndEmitsZaiSchema() throws Exception {
-        assertEquals("glm-4.6v-flash", GemmaPageReader.MODEL_ID);
-        assertEquals("glm-4.6v-flash", GemmaPageReader.ZAI_MODEL_ID);
-        assertEquals("glm-4.6v-flash", GemmaPageReader.ZAI_VISION_MODEL_ID);
-        assertEquals("glm-4.6v-flash", GemmaPageReader.ZAI_TEXT_MODEL_ID);
-        assertEquals("https://api.z.ai/api/paas/v4/chat/completions", GemmaPageReader.ENDPOINT);
-        assertEquals("https://api.z.ai/api/paas/v4/chat/completions", GemmaPageReader.STREAM_ENDPOINT);
-        assertTrue("Z.ai uses unified multimodal glm-4.6v-flash by default",
-                GemmaPageReader.isVisionSupported());
-        assertTrue("shouldCapturePageVision must always be true for unified glm-4.6v-flash",
-                GemmaPageReader.shouldCapturePageVision(false, "Обычный абзац без формул."));
+        GemmaPageReader.setActiveProvider(com.foobnix.model.AppState.AI_PROVIDER_ZAI);
+        try {
+            assertEquals("glm-4.6v-flash", GemmaPageReader.MODEL_ID);
+            assertEquals("glm-4.6v-flash", GemmaPageReader.ZAI_MODEL_ID);
+            assertEquals("glm-4.6v-flash", GemmaPageReader.ZAI_VISION_MODEL_ID);
+            assertEquals("glm-4.6v-flash", GemmaPageReader.ZAI_TEXT_MODEL_ID);
+            assertEquals("https://api.z.ai/api/paas/v4/chat/completions", GemmaPageReader.ENDPOINT);
+            assertEquals("https://api.z.ai/api/paas/v4/chat/completions", GemmaPageReader.STREAM_ENDPOINT);
+            assertTrue("Smart router + Z.ai fallback supports native vision",
+                    GemmaPageReader.isVisionSupported());
+            assertTrue("shouldCapturePageVision returns true on pages with figures/math or short caption pages",
+                    GemmaPageReader.shouldCapturePageVision(true, "Рис. 1. Схема.")
+                            && GemmaPageReader.shouldCapturePageVision(false, "Короткая подпись к схеме."));
+            assertFalse("15K-TPM Optimizer: plain prose without visual signals skips image attachment (0 image tokens!)",
+                    GemmaPageReader.shouldCapturePageVision(false,
+                            "Корабль вошёл в тихую марсельскую гавань под утренним ветром, и матросы быстро убрали паруса на всех трёх мачтах."));
 
-        // Built-in Z.ai key & legacy Google AIza filtering
-        assertTrue(GemmaPageReader.isUsableZaiKey("0d31d1c7137c459aa577b8bd194ec2ad.M1CtlJzdUXvQ7JVz"));
-        assertFalse(GemmaPageReader.isUsableZaiKey("AIzaSyLegacyGoogleKeyShouldBeIgnored123"));
-        assertFalse(GemmaPageReader.isUsableZaiKey("   "));
-        assertFalse(GemmaPageReader.isUsableZaiKey(null));
-        assertEquals("0d31d1c7137c459aa577b8bd194ec2ad.M1CtlJzdUXvQ7JVz",
-                GemmaPageReader.getEffectiveApiKey());
+            // Built-in Z.ai key & legacy Google AIza filtering
+            assertTrue(GemmaPageReader.isUsableZaiKey("0d31d1c7137c459aa577b8bd194ec2ad.M1CtlJzdUXvQ7JVz"));
+            assertFalse(GemmaPageReader.isUsableZaiKey("AIzaSyLegacyGoogleKeyShouldBeIgnored123"));
+            assertFalse(GemmaPageReader.isUsableZaiKey("   "));
+            assertFalse(GemmaPageReader.isUsableZaiKey(null));
+            assertEquals("0d31d1c7137c459aa577b8bd194ec2ad.M1CtlJzdUXvQ7JVz",
+                    GemmaPageReader.getEffectiveApiKey());
 
-        // Verify unified Z.ai OpenAI-compatible v4 Chat Completions JSON request schema for glm-4.6v-flash (both text-only & image)
-        String streamReq = GemmaPageReader.buildRequestJson(
-                null, "Глава первая. Марсельский порт.", "ru-RU-DmitryNeural", "Читай тепло", "", true);
-        org.json.JSONObject root = new org.json.JSONObject(streamReq);
-        assertEquals("glm-4.6v-flash", root.getString("model"));
-        assertTrue(root.getBoolean("stream"));
-        assertEquals("enabled", root.getJSONObject("thinking").getString("type"));
-        assertEquals(8192, root.getInt("max_tokens"));
-        assertEquals(0.72, root.getDouble("temperature"), 0.001);
-        assertFalse("Text-only call without JPEG bytes omits image_url while keeping glm-4.6v-flash",
-                streamReq.contains("inlineData") || streamReq.contains("image_url"));
-        org.json.JSONArray messages = root.getJSONArray("messages");
-        assertEquals(2, messages.length());
-        assertEquals("system", messages.getJSONObject(0).getString("role"));
-        assertEquals("user", messages.getJSONObject(1).getString("role"));
-        assertTrue(messages.getJSONObject(1).getString("content").contains("Марсельский порт"));
+            // Verify unified Z.ai OpenAI-compatible v4 Chat Completions JSON request schema for glm-4.6v-flash (both text-only & image)
+            String streamReq = GemmaPageReader.buildRequestJson(
+                    null, "Глава первая. Марсельский порт.", "ru-RU-DmitryNeural", "Читай тепло", "", true);
+            org.json.JSONObject root = new org.json.JSONObject(streamReq);
+            assertEquals("glm-4.6v-flash", root.getString("model"));
+            assertTrue(root.getBoolean("stream"));
+            assertEquals("disabled", root.getJSONObject("thinking").getString("type"));
+            assertEquals(8192, root.getInt("max_tokens"));
+            assertEquals(0.28, root.getDouble("temperature"), 0.001);
+            assertFalse("Text-only call without JPEG bytes omits image_url while keeping glm-4.6v-flash",
+                    streamReq.contains("inlineData") || streamReq.contains("image_url"));
+            org.json.JSONArray messages = root.getJSONArray("messages");
+            assertEquals(2, messages.length());
+            assertEquals("system", messages.getJSONObject(0).getString("role"));
+            assertEquals("user", messages.getJSONObject(1).getString("role"));
+            assertTrue(messages.getJSONObject(1).getString("content").contains("Марсельский порт"));
 
-        byte[] dummyJpeg = new byte[]{1, 2, 3, 4};
-        String visionReq = GemmaPageReader.buildRequestJson(
-                dummyJpeg, "Рис. 1. Схема порта.", "ru-RU-DmitryNeural", "Читай тепло", "", true);
-        org.json.JSONObject visRoot = new org.json.JSONObject(visionReq);
-        assertEquals("glm-4.6v-flash", visRoot.getString("model"));
-        assertTrue(visRoot.getBoolean("stream"));
-        assertTrue(visionReq.contains("image_url"));
+            byte[] dummyJpeg = new byte[]{1, 2, 3, 4};
+            String visionReq = GemmaPageReader.buildRequestJson(
+                    dummyJpeg, "Рис. 1. Схема порта.", "ru-RU-DmitryNeural", "Читай тепло", "", true);
+            org.json.JSONObject visRoot = new org.json.JSONObject(visionReq);
+            assertEquals("glm-4.6v-flash", visRoot.getString("model"));
+            assertTrue(visRoot.getBoolean("stream"));
+            assertEquals("enabled", visRoot.getJSONObject("thinking").getString("type"));
+            assertTrue(visionReq.contains("image_url"));
+        } finally {
+            GemmaPageReader.setActiveProvider(com.foobnix.model.AppState.AI_PROVIDER_AUTO);
+        }
 
         // Verify Z.ai non-streaming response parsing (choices[0].message.content)
         String zaiCompletionJson = "{"
@@ -1301,6 +1334,7 @@ public class TtsMarkerAndVoiceFilterTest {
     public void zaiUnlimitedRetryLoop_retriesIndefinitelyUntilGlm47FlashAnswersAndAbortsInstantlyOnCancel() throws Exception {
         GemmaPageReader.clearCache();
         GemmaPageReader.testRetryDelayOverrideMs = 1L;
+        GemmaPageReader.setActiveProvider(com.foobnix.model.AppState.AI_PROVIDER_ZAI);
         try {
             // 1. Streaming analyzePageStreaming: 6 consecutive non-answers (429, 502, 503, IOException, empty SSE, empty segments)
             //    followed by a valid glm-4.7-flash SSE answer on attempt 7!
@@ -1488,6 +1522,7 @@ public class TtsMarkerAndVoiceFilterTest {
             doneLatch.await(2, java.util.concurrent.TimeUnit.SECONDS);
             assertEquals(Arrays.asList("live_talk", "prefetch"), wakeOrder);
         } finally {
+            GemmaPageReader.setActiveProvider(com.foobnix.model.AppState.AI_PROVIDER_AUTO);
             GemmaPageReader.testTransportOverride = null;
             GemmaPageReader.testRetryDelayOverrideMs = -1L;
             GemmaPageReader.clearCache();
@@ -1568,9 +1603,9 @@ public class TtsMarkerAndVoiceFilterTest {
             JSONObject stdReq = new JSONObject(capturedRequests.get(0));
             assertEquals("glm-4.6v-flash", stdReq.getString("model"));
             assertTrue(stdReq.getBoolean("stream"));
-            assertEquals("enabled", stdReq.getJSONObject("thinking").getString("type"));
+            assertEquals("disabled", stdReq.getJSONObject("thinking").getString("type"));
             assertEquals(8192, stdReq.getInt("max_tokens"));
-            assertEquals(0.50, stdReq.getDouble("temperature"), 0.001);
+            assertEquals(0.15, stdReq.getDouble("temperature"), 0.001);
             String stdPrompt = stdReq.getJSONArray("messages").getJSONObject(0).getString("content");
             assertTrue("Prompt must contain indexed [P1] anchor", stdPrompt.contains("[P1]"));
             assertFalse("Standard reading without custom persona must omit voiceFilter schema bloat",
@@ -1585,7 +1620,7 @@ public class TtsMarkerAndVoiceFilterTest {
             assertEquals(0.80f, zaiTextRes.segments.get(0).box.right, 0.001f);
 
             // 3. Visual Z.ai page + custom persona: verify unified glm-4.6v-flash, image_url Base64 Data URL,
-            //    temperature=0.72, voiceFilter schema included, [FIG1] anchor resolution, AND unlimited retry WITHOUT switching GLM models!
+            //    temperature=0.28, voiceFilter schema included, [FIG1] anchor resolution, AND unlimited retry WITHOUT switching GLM models!
             capturedRequests.clear();
             final List<String> seenModels = Collections.synchronizedList(new ArrayList<String>());
             GemmaPageReader.testTransportOverride = new GemmaPageReader.TestHttpTransport() {
@@ -1636,20 +1671,20 @@ public class TtsMarkerAndVoiceFilterTest {
             assertEquals("Must stay strictly on glm-4.6v-flash with zero model switching across retries",
                     Arrays.asList("glm-4.6v-flash", "glm-4.6v-flash"), seenModels);
             JSONObject visReq = new JSONObject(capturedRequests.get(0));
-            assertEquals(0.72, visReq.getDouble("temperature"), 0.001);
+            assertEquals(0.28, visReq.getDouble("temperature"), 0.001);
             assertEquals(1, zaiVisRes.segments.size());
             assertTrue(zaiVisRes.segments.get(0).isVisual);
             assertEquals(0.12f, zaiVisRes.segments.get(0).box.left, 0.001f);
             assertEquals(0.54f, zaiVisRes.segments.get(0).box.bottom, 0.001f);
 
-            // 4. Switch to Google Gemma 4 26B (`gemma-4-26b-a4b-it`) and verify endpoint, embedded AIza key,
-            //    separate disk cache tag, inlineData JPEG payload, and Google SSE candidates parser!
+            // 4. Switch to Google Gemma 4 (`gemma-4-26b-a4b-it` / `gemma-4-31b-it`) and verify endpoint, embedded AIza key,
+            //    separate explicit-provider cache tag vs ZAI, inlineData JPEG payload, and Google SSE candidates parser!
             String zaiCacheKey = TtsPageDiskCache.buildGemmaKey("/books/switch.pdf", 0, "hello", "");
             GemmaPageReader.setActiveProvider(com.foobnix.model.AppState.AI_PROVIDER_GEMMA);
             assertTrue(GemmaPageReader.isGemmaProviderActive());
             assertTrue("Embedded Google key must start with AIza", GemmaPageReader.getEffectiveApiKey().startsWith("AIza"));
             String gemmaCacheKey = TtsPageDiskCache.buildGemmaKey("/books/switch.pdf", 0, "hello", "");
-            assertFalse("GLM and Gemma disk cache keys must NEVER collide", zaiCacheKey.equals(gemmaCacheKey));
+            assertFalse("Explicit ZAI and explicit GEMMA cache keys must remain distinct", zaiCacheKey.equals(gemmaCacheKey));
 
             final List<String> gemmaUrls = Collections.synchronizedList(new ArrayList<String>());
             final List<String> gemmaPayloads = Collections.synchronizedList(new ArrayList<String>());
@@ -1677,7 +1712,7 @@ public class TtsMarkerAndVoiceFilterTest {
                     null,
                     null);
 
-            assertTrue(gemmaUrls.get(0).contains("generativelanguage.googleapis.com/v1beta/models/gemma-4-26b-a4b-it:streamGenerateContent"));
+            assertTrue(gemmaUrls.get(0).contains("generativelanguage.googleapis.com/v1beta/models/gemma-4-"));
             assertTrue("Gemma request must attach inlineData image/jpeg", gemmaPayloads.get(0).contains("\"inlineData\""));
             assertEquals(1, gemmaRes.segments.size());
             assertEquals("Ohm's law relates current and voltage.", gemmaRes.segments.get(0).text);
@@ -1715,7 +1750,129 @@ public class TtsMarkerAndVoiceFilterTest {
                     GemmaLiveTalkController.shouldUseZaiVisionForLiveTurn(
                             "Why did Edmond Dantes trust Fernand in Marseilles?", enSnap, "", null));
         } finally {
-            GemmaPageReader.setActiveProvider(com.foobnix.model.AppState.AI_PROVIDER_ZAI);
+            GemmaPageReader.setActiveProvider(com.foobnix.model.AppState.AI_PROVIDER_AUTO);
+            GemmaPageReader.testTransportOverride = null;
+            GemmaPageReader.testRetryDelayOverrideMs = -1L;
+            GemmaPageReader.clearCache();
+        }
+    }
+
+    @Test
+    public void smartRouterFailover15kTpmAndGlmPointerCoordinateRepairs() throws Exception {
+        GemmaPageReader.clearCache();
+        GemmaPageReader.testRetryDelayOverrideMs = 1L;
+        com.foobnix.model.AppState.get().cfRouterUrl = "https://librera-ai-router.example.workers.dev";
+        com.foobnix.model.AppState.get().geminiApiKey = "";
+        com.foobnix.model.AppState.get().zaiApiKey = "";
+        GemmaPageReader.setActiveProvider(com.foobnix.model.AppState.AI_PROVIDER_AUTO);
+
+        try {
+            assertEquals("Default provider must be AI_PROVIDER_AUTO under the hood",
+                    com.foobnix.model.AppState.AI_PROVIDER_AUTO, GemmaPageReader.getActiveProvider());
+
+            // 1. 15,000 TPM Token Budget Guard: standard 1,200-char prose page must stay well under 750 input tokens!
+            String prevBg = com.foobnix.model.AppState.get().ttsBgMusicMode;
+            com.foobnix.model.AppState.get().ttsBgMusicMode = NarratorMusicCatalog.MODE_OFF;
+            String sampleProse = "Двадцать четвёртого февраля тысяча восемьсот пятнадцатого года дозорный Нотр-Дам-де-ла-Гард подал сигнал о приближении трёхмачтового корабля Фараон, идущего из Смирны, Триеста и Неаполя.";
+            int proseTokens = GemmaPageReader.estimateGemmaInputTokens(false, sampleProse, "", "");
+            assertTrue("15K-TPM Optimizer: plain prose page must use < 600 input tokens (got " + proseTokens + ")",
+                    proseTokens < 600);
+            int visualTokens = GemmaPageReader.estimateGemmaInputTokens(true, sampleProse, "", "");
+            assertEquals("Single-tile <=768px vision image adds strictly 258 tokens", proseTokens + 258, visualTokens);
+            com.foobnix.model.AppState.get().ttsBgMusicMode = prevBg;
+
+            // 2. Smart Cascade Failover: Cloudflare Worker (503) -> Gemma 26B (429) -> Gemma 31B (429) -> GLM-4.6V-Flash (200)!
+            RectF p1Rect = new RectF();
+            p1Rect.left = 0.10f; p1Rect.top = 0.10f; p1Rect.right = 0.90f; p1Rect.bottom = 0.22f;
+            RectF p2Rect = new RectF();
+            p2Rect.left = 0.10f; p2Rect.top = 0.26f; p2Rect.right = 0.90f; p2Rect.bottom = 0.38f;
+            RectF figRect = new RectF();
+            figRect.left = 0.12f; figRect.top = 0.42f; figRect.right = 0.88f; figRect.bottom = 0.74f;
+            List<GemmaPageReader.AnchorBlock> anchors = Arrays.asList(
+                    new GemmaPageReader.AnchorBlock("P1", false, p1Rect, "Первый абзац книги содержит точные слова автора без цифр."),
+                    new GemmaPageReader.AnchorBlock("P2", false, p2Rect, "Второй абзац продолжает мысль автора на этой же странице."),
+                    new GemmaPageReader.AnchorBlock("FIG1", true, figRect, ""));
+
+            final List<String> cascadeUrls = Collections.synchronizedList(new ArrayList<String>());
+            GemmaPageReader.testTransportOverride = new GemmaPageReader.TestHttpTransport() {
+                @Override
+                public GemmaPageReader.MockHttpResponse execute(String url, String authHeader, String requestJson, boolean stream) {
+                    cascadeUrls.add(url);
+                    if (url.contains("workers.dev/v1/route")) {
+                        return new GemmaPageReader.MockHttpResponse(503, "Worker edge maintenance", null);
+                    }
+                    if (url.contains("gemma-4-26b-a4b-it")) {
+                        return new GemmaPageReader.MockHttpResponse(429, "Quota 15K TPM reached on 26B", "2");
+                    }
+                    if (url.contains("gemma-4-31b-it")) {
+                        return new GemmaPageReader.MockHttpResponse(429, "Quota 15K TPM reached on 31B", "2");
+                    }
+                    // Fallback reaches Z.ai glm-4.6v-flash AND exercises ALL THREE GLM repairs simultaneously:
+                    //  (a) Merged P1 + P2 into a single segment with slight word drift + appended teacher commentary,
+                    //  (b) Visual segment with transposed [ymin, xmin, ymax, xmax] = [420, 120, 740, 880] instead of [120, 420, 880, 740]!
+                    String glmSse = "data: {\"choices\":[{\"delta\":{\"content\":\"{\\\"languageCode\\\":\\\"ru\\\",\\\"recommendedVoice\\\":\\\"ru-RU-DmitryNeural\\\",\\\"segments\":[\"}}]}\n"
+                            + "data: {\"choices\":[{\"delta\":{\"content\":\"{\\\"id\\\":\\\"P1\\\",\\\"kind\\\":\\\"text\\\",\\\"text\\\":\\\"Первый абзац книги содержит точные слова автора без цифр. Второй абзац продолжает мысль автора на этой же странице. Обратите внимание, как плавно автор переходит к сути!\\\"},\"}}]}\n"
+                            + "data: {\"choices\":[{\"delta\":{\"content\":\"{\\\"kind\\\":\\\"visual\\\",\\\"box\\\":[420,120,740,880],\\\"text\\\":\\\"На схеме показан контур тока.\\\"}\"}}]}\n"
+                            + "data: {\"choices\":[{\"delta\":{\"content\":\"]}\"}}]}\n"
+                            + "data: [DONE]\n";
+                    return new GemmaPageReader.MockHttpResponse(200, glmSse, null);
+                }
+            };
+
+            final List<GemmaPageReader.Segment> liveOut = new ArrayList<GemmaPageReader.Segment>();
+            GemmaPageReader.PageResult res = GemmaPageReader.analyzePageStreaming(
+                    "",
+                    "/books/smart_cascade_and_glm_repairs.pdf",
+                    0,
+                    null,
+                    "Первый абзац книги содержит точные слова автора без цифр.\n\nВторой абзац продолжает мысль автора на этой же странице.",
+                    anchors,
+                    "",
+                    "Читай как учитель и поясняй важные мысли.",
+                    "",
+                    new GemmaPageReader.StreamListener() {
+                        @Override
+                        public void onHeaderReady(String languageCode, String recommendedVoice,
+                                                  VoiceFilterEngine.Params voiceFilter, String bgMusic, float bgVolume) {
+                        }
+
+                        @Override
+                        public void onSegmentReady(int index, GemmaPageReader.Segment segment) {
+                            liveOut.add(segment);
+                        }
+                    },
+                    null);
+
+            assertEquals("Must cascade through Cloudflare -> Gemma 26B/31B -> GLM-4.6V-Flash fallback", 4, cascadeUrls.size());
+            assertTrue(cascadeUrls.get(0).contains("workers.dev/v1/route"));
+            assertTrue(cascadeUrls.get(3).contains("api.z.ai/api/paas/v4/chat/completions"));
+
+            // Verify GLM Repairs:
+            //  Seg 0 -> un-merged [P1] with exact P1 RectF & verbatim words
+            //  Seg 1 -> un-merged [P2] with exact P2 RectF & verbatim words
+            //  Seg 2 -> extracted teacher commentary moved to kind="visual" so word pointer never drifts!
+            //  Seg 3 -> visual diagram segment with auto-transposed [420,120,740,880] -> [0.12, 0.42, 0.88, 0.74] matching FIG1!
+            assertEquals("Expected P1 + P2 + extracted commentary + visual diagram = 4 segments", 4, res.segments.size());
+            assertEquals("P1", res.segments.get(0).anchorId);
+            assertEquals(0.10f, res.segments.get(0).box.top, 0.001f);
+            assertEquals("Первый абзац книги содержит точные слова автора без цифр.", res.segments.get(0).text);
+
+            assertEquals("P2", res.segments.get(1).anchorId);
+            assertEquals(0.26f, res.segments.get(1).box.top, 0.001f);
+            assertEquals("Второй абзац продолжает мысль автора на этой же странице.", res.segments.get(1).text);
+
+            assertTrue("Appended GLM persona commentary must be isolated as isVisual=true so word pointer never drifts",
+                    res.segments.get(2).isVisual);
+            assertTrue(res.segments.get(2).text.contains("Обратите внимание"));
+
+            assertTrue(res.segments.get(3).isVisual);
+            assertEquals("Swapped [ymin,xmin,ymax,xmax] GLM box must auto-transpose via IoU onto FIG1 left=0.12",
+                    0.12f, res.segments.get(3).box.left, 0.005f);
+            assertEquals("Swapped [ymin,xmin,ymax,xmax] GLM box must auto-transpose via IoU onto FIG1 top=0.42",
+                    0.42f, res.segments.get(3).box.top, 0.005f);
+        } finally {
+            com.foobnix.model.AppState.get().cfRouterUrl = "";
+            GemmaPageReader.setActiveProvider(com.foobnix.model.AppState.AI_PROVIDER_AUTO);
             GemmaPageReader.testTransportOverride = null;
             GemmaPageReader.testRetryDelayOverrideMs = -1L;
             GemmaPageReader.clearCache();

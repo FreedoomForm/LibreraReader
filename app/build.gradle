@@ -47,6 +47,8 @@ android {
         versionCode = codeNumber
         versionName = versionNumber
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+        def cfWorkerUrl = (System.getenv("CF_WORKER_URL") ?: (project.findProperty("CF_WORKER_URL") ?: "")).toString().trim()
+        resValue "string", "cf_router_url", "\"${cfWorkerUrl}\""
     }
 
     configurations {

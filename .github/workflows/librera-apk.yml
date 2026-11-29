@@ -92,6 +92,60 @@ jobs:
           }
           GSJ
 
+      - name: Auto-Deploy Cloudflare Smart Router & Inject CF_WORKER_URL (when CLOUDFLARE_API_TOKEN is set)
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          ADMIN_PASSWORD: ${{ secrets.ADMIN_PASSWORD }}
+          CF_WORKER_URL_SECRET: ${{ secrets.CF_WORKER_URL }}
+        run: |
+          if [ -n "$CLOUDFLARE_API_TOKEN" ]; then
+            echo "CLOUDFLARE_API_TOKEN detected — provisioning ROUTER_KV & deploying Cloudflare Smart Router..."
+            pushd cloudflare-worker
+            npm install --no-audit --no-fund
+            KV_LIST=$(npx wrangler kv namespace list 2>/dev/null || echo "[]")
+            KV_ID=$(python3 -c '
+          import json, sys
+          try:
+              items = json.loads(sys.stdin.read())
+              for it in items:
+                  if "ROUTER_KV" in it.get("title", ""):
+                      print(it["id"]); break
+          except Exception:
+              pass
+          ' <<< "$KV_LIST")
+            if [ -z "$KV_ID" ]; then
+              CREATE_OUT=$(npx wrangler kv namespace create ROUTER_KV 2>&1 || true)
+              KV_ID=$(python3 -c 'import re, sys; m = re.search(r"id\s*=\s*\"([0-9a-fA-F]{20,})\"", sys.stdin.read()); print(m.group(1) if m else "")' <<< "$CREATE_OUT")
+            fi
+            if [ -n "$KV_ID" ]; then
+              cat >> wrangler.toml <<EOF
+
+          [[kv_namespaces]]
+          binding = "ROUTER_KV"
+          id = "${KV_ID}"
+          EOF
+            fi
+            DEPLOY_OUT=$(npx wrangler deploy 2>&1 | tee /tmp/cf-deploy.log || true)
+            ADMIN_PASS="${ADMIN_PASSWORD:-librera-admin-2026}"
+            printf "%s" "$ADMIN_PASS" | npx wrangler secret put ADMIN_PASSWORD || true
+            popd
+            WORKER_URL=$(python3 -c 'import re, sys; m = re.search(r"https://[a-zA-Z0-9._-]+workers\.dev", sys.stdin.read()); print(m.group(0) if m else "")' < /tmp/cf-deploy.log)
+            if [ -n "$WORKER_URL" ]; then
+              echo "Injecting deployed CF_WORKER_URL=$WORKER_URL into APK build..."
+              echo "CF_WORKER_URL=$WORKER_URL" >> gradle.properties
+            fi
+          elif [ -n "$CF_WORKER_URL_SECRET" ]; then
+            echo "Using configured CF_WORKER_URL secret..."
+            echo "CF_WORKER_URL=$CF_WORKER_URL_SECRET" >> gradle.properties
+          else
+            echo "CLOUDFLARE_API_TOKEN not yet set in repository secrets — APK will use built-in Gemma 26B + 31B -> GLM-4.6V-Flash smart cascade until deployed."
+          fi
+
+      - name: Live API Trial-and-Error Verification (GLM-4.6V-Flash + Gemma 4 26B & 31B 15K-TPM Audit)
+        run: |
+          python3 scripts/ci/live_ai_trial_verify.py
+
       - name: Build APK (fdroid flavor, release-optimized R8) + TTS/VoiceFilter unit tests
         run: |
           chmod +x gradlew

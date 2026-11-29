@@ -436,13 +436,15 @@ public class AppState {
     // abbreviations to full words, make numbers speech friendly and drop junk
     // lines (page numbers, watermarks, urls). A local deterministic pipeline.
     public volatile boolean ttsCleanText = true;
-    // Current-page Gemma 4 multimodal preparation + Microsoft Edge TTS reading
+    // Smart under-the-hood AI router (Cloudflare Worker -> Gemma 4 26B + 31B -> GLM-4.6V-Flash fallback)
+    public static final String AI_PROVIDER_AUTO = "auto";
     public static final String AI_PROVIDER_ZAI = "zai";
     public static final String AI_PROVIDER_GEMMA = "gemma";
 
     public volatile boolean ttsUseEdgeAi = true;
     public volatile boolean ttsUseGemma = true;
-    public volatile String ttsAiProvider = AI_PROVIDER_ZAI;
+    public volatile String ttsAiProvider = AI_PROVIDER_AUTO;
+    public volatile String cfRouterUrl = "";
     public volatile String ttsGemmaPrompt = "";
     public volatile String ttsEdgeVoice = "";
     public volatile String ttsActivePersonaId = "";

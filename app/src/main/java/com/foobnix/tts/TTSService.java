@@ -1227,7 +1227,8 @@ import java.util.concurrent.Future;
             }
         };
 
-        for (int delta = 1; delta <= 2; delta++) {
+        // 15K-TPM Optimization: prefetch strictly N+1 (1 page ahead) instead of bursting N+1 & N+2 at once!
+        for (int delta = 1; delta <= 1; delta++) {
             final int nextPage = currentPage + delta;
             if (nextPage < 0 || nextPage >= totalPages) {
                 continue;
@@ -1662,7 +1663,7 @@ import java.util.concurrent.Future;
             if (pw <= 0 || ph <= 0) {
                 return null;
             }
-            Bitmap bmp = page.renderThumbnail(768);
+            Bitmap bmp = page.renderThumbnail(540);
             if (bmp == null) {
                 return null;
             }
@@ -1670,8 +1671,9 @@ import java.util.concurrent.Future;
             try {
                 int w = bmp.getWidth();
                 int h = bmp.getHeight();
-                if (Math.max(w, h) > 1024) {
-                    float scale = 1024f / Math.max(w, h);
+                // Keep max dimension <= 768px so Gemma Vision always uses a single 258-token tile!
+                if (Math.max(w, h) > 768) {
+                    float scale = 768f / Math.max(w, h);
                     scaled = Bitmap.createScaledBitmap(
                             bmp,
                             Math.max(1, Math.round(w * scale)),
@@ -1679,7 +1681,7 @@ import java.util.concurrent.Future;
                             true);
                 }
                 ByteArrayOutputStream baos = new ByteArrayOutputStream(65536);
-                scaled.compress(Bitmap.CompressFormat.JPEG, 72, baos);
+                scaled.compress(Bitmap.CompressFormat.JPEG, 76, baos);
                 return baos.toByteArray();
             } finally {
                 if (scaled != null && scaled != bmp) {

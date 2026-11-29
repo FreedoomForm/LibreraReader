@@ -1081,12 +1081,29 @@ public final class Mp3BookExporter {
 
     private static byte[] renderExportPageJpeg(CodecPage page) {
         try {
-            Bitmap bmp = page.renderThumbnail(720);
+            Bitmap bmp = page.renderThumbnail(540);
             if (bmp == null) return null;
-            ByteArrayOutputStream bos = new ByteArrayOutputStream(32768);
-            bmp.compress(Bitmap.CompressFormat.JPEG, 76, bos);
-            bmp.recycle();
-            return bos.toByteArray();
+            Bitmap scaled = bmp;
+            try {
+                int w = bmp.getWidth();
+                int h = bmp.getHeight();
+                if (Math.max(w, h) > 768) {
+                    float scale = 768f / Math.max(w, h);
+                    scaled = Bitmap.createScaledBitmap(
+                            bmp,
+                            Math.max(1, Math.round(w * scale)),
+                            Math.max(1, Math.round(h * scale)),
+                            true);
+                }
+                ByteArrayOutputStream bos = new ByteArrayOutputStream(32768);
+                scaled.compress(Bitmap.CompressFormat.JPEG, 76, bos);
+                return bos.toByteArray();
+            } finally {
+                if (scaled != null && scaled != bmp) {
+                    scaled.recycle();
+                }
+                bmp.recycle();
+            }
         } catch (Throwable t) {
             return null;
         }

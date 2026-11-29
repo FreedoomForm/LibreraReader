@@ -548,10 +548,9 @@ public final class EditorialReaderSheets {
                     }
                 });
 
-        // Engine & AI Model rows (GLM-4.6V-Flash Vision on Z.ai <-> Gemma 4 26B Vision on Google <-> Local Offline)
+        // Engine row (Smart AI Narrator + Edge Neural Online <-> Local Offline; AI model routing is fully automatic under the hood)
         final boolean ru = com.foobnix.tts.GemmaVoicePersona.isRussianLocale(activity);
         final TextView engineSub = new TextView(activity);
-        final TextView aiModelSub = new TextView(activity);
         final TextView langSub = new TextView(activity);
         final TextView voiceSub = new TextView(activity);
         final TextView bgMusicSub = new TextView(activity);
@@ -562,17 +561,11 @@ public final class EditorialReaderSheets {
         };
         final Runnable refreshVoiceLabels = new Runnable() {
             @Override public void run() {
-                boolean isGemma = com.foobnix.tts.GemmaPageReader.isGemmaProviderActive();
-                String aiLabel = com.foobnix.tts.GemmaPageReader.getActiveModelDisplayLabel(ru);
-                String aiBrand = com.foobnix.tts.GemmaPageReader.getActiveModelBrandName();
                 engineSub.setText(AppState.get().ttsUseEdgeAi
-                        ? (ru ? (aiLabel + " + Edge Neural (Онлайн)") : (aiLabel + " + Edge Neural Speech (Online)"))
+                        ? (ru ? "Умный ИИ + Edge Neural (Онлайн)" : "Smart AI + Edge Neural Speech (Online)")
                         : (ru ? "Локальный синтезатор устройства (Офлайн)" : "Local Device Speech Synthesizer (Offline)"));
-                aiModelSub.setText(isGemma
-                        ? (ru ? "Gemma 4 26B Vision (Google)" : "Gemma 4 26B Vision (Google)")
-                        : (ru ? "GLM-4.6V-Flash Vision (Z.ai)" : "GLM-4.6V-Flash Vision (Z.ai)"));
                 langSub.setText(AppState.get().ttsUseEdgeAi
-                        ? (ru ? ("Авто (определяется " + aiBrand + " по языку книги)") : ("Auto (matched by " + aiBrand + " to book language)"))
+                        ? (ru ? "Авто (определяется ИИ по языку книги)" : "Auto (matched by Smart AI to book language)")
                         : Locale.getDefault().getDisplayLanguage());
                 voiceSub.setText(VoiceSelectorDialog.getActivePersonaLabel(activity));
                 refreshBgMusicLabel.run();
@@ -593,16 +586,12 @@ public final class EditorialReaderSheets {
         addSelectorRow(activity, col, ru ? "Голосовой движок" : "Engine", engineSub, new View.OnClickListener() {
             @Override public void onClick(View v) {
                 String[] items = new String[]{
-                        ru ? "GLM-4.6V-Flash Vision (Z.ai) + Edge Neural (Онлайн)"
-                                : "GLM-4.6V-Flash Vision (Z.ai) + Edge Neural (Online)",
-                        ru ? "Gemma 4 26B Vision (Google) + Edge Neural (Онлайн)"
-                                : "Gemma 4 26B Vision (Google) + Edge Neural (Online)",
+                        ru ? "✦ Умный ИИ + Edge Neural (Онлайн)"
+                                : "✦ Smart AI + Edge Neural (Online)",
                         ru ? "Локальный синтезатор устройства (Офлайн)"
                                 : "Local Device Speech Synthesizer (Offline)"
                 };
-                int checkedIdx = !AppState.get().ttsUseEdgeAi
-                        ? 2
-                        : (com.foobnix.tts.GemmaPageReader.isGemmaProviderActive() ? 1 : 0);
+                int checkedIdx = AppState.get().ttsUseEdgeAi ? 0 : 1;
                 new AlertDialog.Builder(activity)
                         .setTitle(ru ? "Голосовой движок" : "TTS Engine")
                         .setSingleChoiceItems(items, checkedIdx,
@@ -612,44 +601,10 @@ public final class EditorialReaderSheets {
                                             AppState.get().ttsUseEdgeAi = true;
                                             AppState.get().ttsUseGemma = true;
                                             AppState.get().ttsEdgeVoice = "";
-                                            com.foobnix.tts.GemmaPageReader.setActiveProvider(AppState.AI_PROVIDER_ZAI);
-                                        } else if (which == 1) {
-                                            AppState.get().ttsUseEdgeAi = true;
-                                            AppState.get().ttsUseGemma = true;
-                                            AppState.get().ttsEdgeVoice = "";
-                                            com.foobnix.tts.GemmaPageReader.setActiveProvider(AppState.AI_PROVIDER_GEMMA);
+                                            com.foobnix.tts.GemmaPageReader.setActiveProvider(AppState.AI_PROVIDER_AUTO);
                                         } else {
                                             AppState.get().ttsUseEdgeAi = false;
                                         }
-                                        AppState.get().save(activity);
-                                        refreshVoiceLabels.run();
-                                        restartTtsIfPlaying.run();
-                                        d.dismiss();
-                                    }
-                                })
-                        .show();
-            }
-        });
-
-        // Dedicated AI Model row -> quick switch between GLM (Z.ai) and Gemma 4 (Google)
-        addSelectorRow(activity, col, ru ? "Модель ИИ (GLM / Gemma)" : "AI Model (GLM / Gemma)", aiModelSub, new View.OnClickListener() {
-            @Override public void onClick(View v) {
-                String[] modelItems = new String[]{
-                        ru ? "✦ GLM-4.6V-Flash Vision (Z.ai) — мультимодальная с мышлением"
-                                : "✦ GLM-4.6V-Flash Vision (Z.ai) — Multimodal + Thinking",
-                        ru ? "✦ Gemma 4 26B Vision (Google) — нативное зрение и режиссура"
-                                : "✦ Gemma 4 26B Vision (Google) — Native Multimodal"
-                };
-                int checkedModel = com.foobnix.tts.GemmaPageReader.isGemmaProviderActive() ? 1 : 0;
-                new AlertDialog.Builder(activity)
-                        .setTitle(ru ? "Выберите модель ИИ" : "Choose AI Model")
-                        .setSingleChoiceItems(modelItems, checkedModel,
-                                new DialogInterface.OnClickListener() {
-                                    @Override public void onClick(DialogInterface d, int which) {
-                                        AppState.get().ttsUseEdgeAi = true;
-                                        AppState.get().ttsUseGemma = true;
-                                        com.foobnix.tts.GemmaPageReader.setActiveProvider(
-                                                which == 1 ? AppState.AI_PROVIDER_GEMMA : AppState.AI_PROVIDER_ZAI);
                                         AppState.get().save(activity);
                                         refreshVoiceLabels.run();
                                         restartTtsIfPlaying.run();

@@ -531,30 +531,27 @@ fi
 tap_desc "Close modal"
 sleep 1
 
-# 14: ElevenLabs "Select a voice" Deck 1 (AI Model Switcher GLM <-> Gemma, Explore, Trending voices, Design your own narrator)
+# 14: ElevenLabs "Select a voice" Deck 1 (Verify GLM/Gemma model switcher pills are HIDDEN under the hood!)
 tap_id "ttsPersonaPill"
 sleep 2
 snap "14_voice_selector_explore"
-if ! grep -q "GLM-4.6V-Flash" uidump.xml || ! grep -q "Gemma 4 26B" uidump.xml; then
-  echo "::error::IN-APP GLM <-> GEMMA MODEL SWITCHER PILLS NOT RENDERED IN VOICE SELECTOR"
+if grep -q "GLM-4.6V-Flash" uidump.xml || grep -q "Gemma 4 26B" uidump.xml; then
+  echo "::error::GLM / GEMMA MODEL SWITCHER PILLS MUST BE HIDDEN UNDER THE HOOD IN VOICE SELECTOR UI"
   exit 1
 fi
-
-# 14a: Tap "Gemma 4 26B (Google)" pill -> verify instant switch to Gemma 4, then switch back to "GLM-4.6V-Flash (Z.ai)"!
-tap_text "Gemma 4 26B (Google)"
-sleep 1
-snap "14a_voice_selector_switched_gemma"
-if ! grep -q "Gemma 4 26B Vision" uidump.xml; then
-  echo "::error::TAPPING Gemma 4 26B PILL DID NOT SWITCH ACTIVE AI MODEL TO GEMMA"
+if ! grep -qi "Smart AI\|Умный ИИ" uidump.xml; then
+  echo "::error::SMART AI AUTO-VOICE BADGE NOT RENDERED IN VOICE SELECTOR"
   exit 1
 fi
-tap_text "GLM-4.6V-Flash (Z.ai)"
-sleep 1
 
 # 14b: Expand "Design your own narrator" (AI Persona Studio)
 tap_text "Design your own narrator"
 sleep 2
 snap "14b_voice_selector_gemma_studio"
+if grep -q "Z.ai" uidump.xml || grep -q "Google Gemini" uidump.xml; then
+  echo "::error::PROVIDER API KEY / MODEL LABELS MUST BE HIDDEN UNDER THE HOOD"
+  exit 1
+fi
 tap_text "Design your own narrator"
 sleep 1
 
@@ -667,19 +664,15 @@ if [ "${STEP_ELEMS:-0}" = "0" ]; then
   echo "::error::INNER TRANSPORT BUTTONS (ttsPrev / ttsNext) DID NOT STEP PARAGRAPH/IMAGE POINTER"
   exit 1
 fi
-ZAI_OK=$(grep -c "tts zai complete: model=glm-4.6v-flash" logcat-tts.txt || true)
-echo "Live Z.ai glm-4.6v-flash page narrations completed: ${ZAI_OK:-0}"
-grep -m 5 "tts zai " logcat-tts.txt || true
-if [ "${ZAI_OK:-0}" = "0" ]; then
-  echo "::error::LIVE Z.AI glm-4.6v-flash NARRATION DID NOT COMPLETE DURING EMULATOR TTS TEST"
+AI_STREAM_OK=$(grep -c "tts ai stream complete:" logcat-tts.txt || true)
+echo "Live Smart Router AI page narrations completed: ${AI_STREAM_OK:-0}"
+grep -m 6 "tts ai stream complete:" logcat-tts.txt || true
+if [ "${AI_STREAM_OK:-0}" = "0" ]; then
+  echo "::error::LIVE SMART AI ROUTER NARRATION DID NOT COMPLETE DURING EMULATOR TTS TEST"
   exit 1
 fi
 if grep -q "model=glm-4.7-flash" logcat-tts.txt; then
   echo "::error::UNEXPECTED glm-4.7-flash MODEL SWITCH DETECTED IN LOGCAT (MUST USE UNIFIED glm-4.6v-flash)"
-  exit 1
-fi
-if grep -q "generativelanguage.googleapis.com" logcat-tts.txt; then
-  echo "::error::LEGACY GOOGLE GEMINI/GEMMA ENDPOINT DETECTED IN LOGCAT"
   exit 1
 fi
 ULE=$(grep -c "UnsatisfiedLinkError" logcat-tts.txt || true)

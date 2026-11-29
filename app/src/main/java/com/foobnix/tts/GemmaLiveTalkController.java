@@ -1733,166 +1733,167 @@ public final class GemmaLiveTalkController {
         int clauseCounter = 0;
         StringBuilder pendingClause = new StringBuilder();
         int lastHttpErrorCode = 0;
-        final boolean useGemma = GemmaPageReader.isGemmaProviderActive();
         final String modelBrand = GemmaPageReader.getActiveModelBrandName();
         final String latestPageImgB64 = !turnImageBase64.isEmpty()
                 ? turnImageBase64
                 : (TxtUtils.isNotEmpty(activePageImageBase64) ? activePageImageBase64 : "");
+        final int estLiveTokens = 380 + (contextualUserMessage.length() / 3)
+                + (!latestPageImgB64.isEmpty() ? 258 : 0);
         try {
-            // Unlimited retry loop while the active AI model hasn't answered, until cancelled!
-            int attempt = 0;
-            while (!combinedCancel.isCancelled()) {
-                attempt++;
-                pendingClause.setLength(0);
-                rawModelAccum.setLength(0);
-                String retryAfterHeader = null;
-
-                final String targetEndpoint;
-                final String authHeaderValue;
-                final String reqPayloadJson;
-                final boolean zaiHasImage = !useGemma && !latestPageImgB64.isEmpty();
-
-                if (useGemma) {
-                    targetEndpoint = GemmaPageReader.GEMMA_STREAM_ENDPOINT;
-                    authHeaderValue = apiKey.trim();
-                    JSONObject reqRoot = new JSONObject();
-                    JSONObject sysInst = new JSONObject();
-                    sysInst.put("parts", new JSONArray().put(new JSONObject().put("text", activeSystemPrompt)));
-                    reqRoot.put("systemInstruction", sysInst);
-
-                    JSONArray contentsArr = new JSONArray();
-                    for (ChatTurn t : historySnapshot) {
-                        if (t == null || TxtUtils.isEmpty(t.text)) continue;
-                        JSONObject c = new JSONObject();
-                        c.put("role", "assistant".equals(t.role) ? "model" : t.role);
-                        JSONArray parts = new JSONArray();
-                        if (attempt == 1 && !t.imageBase64.isEmpty()) {
-                            JSONObject inlineData = new JSONObject();
-                            inlineData.put("mimeType", "image/jpeg");
-                            inlineData.put("data", t.imageBase64);
-                            parts.put(new JSONObject().put("inlineData", inlineData));
-                        }
-                        parts.put(new JSONObject().put("text", t.text));
-                        c.put("parts", parts);
-                        contentsArr.put(c);
-                    }
-
-                    JSONArray userParts = new JSONArray();
-                    if (attempt == 1 && !turnImageBase64.isEmpty()) {
-                        JSONObject inlineData = new JSONObject();
-                        inlineData.put("mimeType", "image/jpeg");
-                        inlineData.put("data", turnImageBase64);
-                        userParts.put(new JSONObject().put("inlineData", inlineData));
-                    }
-                    userParts.put(new JSONObject().put("text", contextualUserMessage));
-                    JSONObject userContent = new JSONObject();
-                    userContent.put("role", "user");
-                    userContent.put("parts", userParts);
-                    contentsArr.put(userContent);
-                    reqRoot.put("contents", contentsArr);
-
-                    JSONObject genCfg = new JSONObject();
-                    genCfg.put("temperature", 0.55);
-                    genCfg.put("thinkingConfig", new JSONObject().put("thinkingLevel", "minimal"));
-                    reqRoot.put("generationConfig", genCfg);
-                    reqPayloadJson = reqRoot.toString();
-                } else {
-                    targetEndpoint = GemmaPageReader.ZAI_ENDPOINT;
-                    authHeaderValue = "Bearer " + apiKey.trim();
-                    boolean enableThinking = !SmartTurnDetector.isStandaloneShortCommand(userUtterance);
-
-                    JSONObject reqRoot = new JSONObject();
-                    reqRoot.put("model", GemmaPageReader.ZAI_MODEL_ID);
-                    reqRoot.put("stream", true);
-                    reqRoot.put("thinking", new JSONObject().put("type", enableThinking ? "enabled" : "disabled"));
-                    reqRoot.put("temperature", 0.78);
-                    reqRoot.put("max_tokens", 8192);
-
-                    JSONArray messagesArr = new JSONArray();
-                    String sysPromptToUse = zaiHasImage
-                            ? activeSystemPrompt
-                            : (TxtUtils.isNotEmpty(activeTextOnlySystemPrompt) ? activeTextOnlySystemPrompt : activeSystemPrompt);
-                    if (TxtUtils.isNotEmpty(sysPromptToUse)) {
-                        messagesArr.put(new JSONObject()
-                                .put("role", "system")
-                                .put("content", sysPromptToUse));
-                    }
-                    for (ChatTurn t : historySnapshot) {
-                        if (t == null || TxtUtils.isEmpty(t.text)) continue;
-                        String mappedRole = "model".equals(t.role) || "assistant".equals(t.role) ? "assistant" : "user";
-                        messagesArr.put(new JSONObject()
-                                .put("role", mappedRole)
-                                .put("content", t.text));
-                    }
-                    if (zaiHasImage) {
-                        JSONArray contentArr = new JSONArray();
-                        contentArr.put(new JSONObject()
-                                .put("type", "image_url")
-                                .put("image_url", new JSONObject().put("url", "data:image/jpeg;base64," + latestPageImgB64)));
-                        contentArr.put(new JSONObject()
-                                .put("type", "text")
-                                .put("text", contextualUserMessage));
-                        messagesArr.put(new JSONObject()
-                                .put("role", "user")
-                                .put("content", contentArr));
-                    } else {
-                        messagesArr.put(new JSONObject()
-                                .put("role", "user")
-                                .put("content", contextualUserMessage));
-                    }
-                    reqRoot.put("messages", messagesArr);
-                    reqPayloadJson = reqRoot.toString();
+            // Unlimited retry loop cycling across Cloudflare Router -> Gemma 26B -> Gemma 31B -> GLM-4.6V-Flash fallback!
+            int wave = 0;
+            boolean gotReply = false;
+            while (!combinedCancel.isCancelled() && !gotReply) {
+                wave++;
+                String lastRetryAfterHeader = null;
+                List<GemmaPageReader.UpstreamCandidate> candidates =
+                        GemmaPageReader.buildRoutePlan(apiKey, estLiveTokens);
+                if (candidates.isEmpty()) {
+                    break;
                 }
 
-                try {
-                    GemmaPageReader.acquireZaiSlot(GemmaPageReader.PRIORITY_LIVE_TALK, combinedCancel);
-                    try {
-                        GemmaPageReader.TestHttpTransport mockTransport = GemmaPageReader.testTransportOverride;
-                        if (mockTransport != null) {
-                            GemmaPageReader.MockHttpResponse mockResp = mockTransport.execute(
-                                    targetEndpoint, authHeaderValue, reqPayloadJson, true);
-                            retryAfterHeader = mockResp.retryAfterHeader;
-                            if (mockResp.statusCode >= 200 && mockResp.statusCode < 300) {
-                                for (String line : mockResp.bodyOrSseLines.split("\n")) {
-                                    if (combinedCancel.isCancelled()) break;
-                                    String trimmed = line.trim();
-                                    if (!trimmed.startsWith("data:")) continue;
-                                    String payload = trimmed.substring(5).trim();
-                                    if (payload.isEmpty() || "[DONE]".equals(payload)) continue;
-                                    String delta = GemmaPageReader.IncrementalPageStreamParser
-                                            .extractTextDeltaFromSsePayload(payload);
-                                    if (!delta.isEmpty()) {
-                                        pendingClause.append(delta);
-                                        rawModelAccum.append(delta);
-                                    }
-                                }
-                            } else {
-                                lastHttpErrorCode = mockResp.statusCode;
+                for (int cIdx = 0; cIdx < candidates.size() && !combinedCancel.isCancelled(); cIdx++) {
+                    GemmaPageReader.UpstreamCandidate cand = candidates.get(cIdx);
+                    pendingClause.setLength(0);
+                    rawModelAccum.setLength(0);
+                    String retryAfterHeader = null;
+
+                    final boolean isCf = GemmaPageReader.PROVIDER_CF.equals(cand.provider);
+                    final boolean isGemma = GemmaPageReader.PROVIDER_GEMMA.equals(cand.provider);
+                    final boolean isZai = GemmaPageReader.PROVIDER_ZAI.equals(cand.provider);
+                    final String targetEndpoint = cand.streamUrl;
+                    final String authHeaderValue = isCf ? "" : (isZai ? ("Bearer " + cand.apiKey) : cand.apiKey);
+                    final boolean zaiHasImage = !latestPageImgB64.isEmpty();
+                    final boolean enableThinking = !SmartTurnDetector.isStandaloneShortCommand(userUtterance);
+                    final String zaiSysPrompt = zaiHasImage
+                            ? activeSystemPrompt
+                            : (TxtUtils.isNotEmpty(activeTextOnlySystemPrompt) ? activeTextOnlySystemPrompt : activeSystemPrompt);
+
+                    final String reqPayloadJson;
+                    if (isCf) {
+                        JSONObject cfRoot = new JSONObject();
+                        cfRoot.put("mode", "live_talk");
+                        cfRoot.put("estimatedTokens", estLiveTokens);
+                        if (!latestPageImgB64.isEmpty()) {
+                            cfRoot.put("imageBase64", latestPageImgB64);
+                        }
+                        cfRoot.put("systemPrompt", activeSystemPrompt);
+                        cfRoot.put("zaiSystemPrompt", zaiSysPrompt);
+                        cfRoot.put("userPrompt", contextualUserMessage);
+                        cfRoot.put("temperature", 0.55);
+                        cfRoot.put("zaiTemperature", 0.45);
+                        cfRoot.put("zaiEnableThinking", enableThinking);
+                        JSONArray histArr = new JSONArray();
+                        // Keep recent 6 turns in history to protect 15K TPM budget
+                        int hStart = Math.max(0, historySnapshot.size() - 6);
+                        for (int hi = hStart; hi < historySnapshot.size(); hi++) {
+                            ChatTurn t = historySnapshot.get(hi);
+                            if (t == null || TxtUtils.isEmpty(t.text)) continue;
+                            histArr.put(new JSONObject()
+                                    .put("role", t.role)
+                                    .put("text", t.text));
+                        }
+                        cfRoot.put("history", histArr);
+                        reqPayloadJson = cfRoot.toString();
+                    } else if (isGemma) {
+                        JSONObject reqRoot = new JSONObject();
+                        JSONObject sysInst = new JSONObject();
+                        sysInst.put("parts", new JSONArray().put(new JSONObject().put("text", activeSystemPrompt)));
+                        reqRoot.put("systemInstruction", sysInst);
+
+                        JSONArray contentsArr = new JSONArray();
+                        int hStart = Math.max(0, historySnapshot.size() - 6);
+                        for (int hi = hStart; hi < historySnapshot.size(); hi++) {
+                            ChatTurn t = historySnapshot.get(hi);
+                            if (t == null || TxtUtils.isEmpty(t.text)) continue;
+                            JSONObject c = new JSONObject();
+                            c.put("role", "assistant".equals(t.role) ? "model" : t.role);
+                            JSONArray parts = new JSONArray();
+                            if (wave == 1 && turnImageBase64.isEmpty() && !t.imageBase64.isEmpty()) {
+                                JSONObject inlineData = new JSONObject();
+                                inlineData.put("mimeType", "image/jpeg");
+                                inlineData.put("data", t.imageBase64);
+                                parts.put(new JSONObject().put("inlineData", inlineData));
                             }
+                            parts.put(new JSONObject().put("text", t.text));
+                            c.put("parts", parts);
+                            contentsArr.put(c);
+                        }
+
+                        JSONArray userParts = new JSONArray();
+                        if (!turnImageBase64.isEmpty()) {
+                            JSONObject inlineData = new JSONObject();
+                            inlineData.put("mimeType", "image/jpeg");
+                            inlineData.put("data", turnImageBase64);
+                            userParts.put(new JSONObject().put("inlineData", inlineData));
+                        }
+                        userParts.put(new JSONObject().put("text", contextualUserMessage));
+                        JSONObject userContent = new JSONObject();
+                        userContent.put("role", "user");
+                        userContent.put("parts", userParts);
+                        contentsArr.put(userContent);
+                        reqRoot.put("contents", contentsArr);
+
+                        JSONObject genCfg = new JSONObject();
+                        genCfg.put("temperature", 0.55);
+                        genCfg.put("thinkingConfig", new JSONObject().put("thinkingLevel", "minimal"));
+                        reqRoot.put("generationConfig", genCfg);
+                        reqPayloadJson = reqRoot.toString();
+                    } else {
+                        JSONObject reqRoot = new JSONObject();
+                        reqRoot.put("model", GemmaPageReader.ZAI_MODEL_ID);
+                        reqRoot.put("stream", true);
+                        reqRoot.put("thinking", new JSONObject().put("type", enableThinking ? "enabled" : "disabled"));
+                        reqRoot.put("temperature", 0.45);
+                        reqRoot.put("max_tokens", 8192);
+
+                        JSONArray messagesArr = new JSONArray();
+                        if (TxtUtils.isNotEmpty(zaiSysPrompt)) {
+                            messagesArr.put(new JSONObject()
+                                    .put("role", "system")
+                                    .put("content", zaiSysPrompt));
+                        }
+                        int hStart = Math.max(0, historySnapshot.size() - 6);
+                        for (int hi = hStart; hi < historySnapshot.size(); hi++) {
+                            ChatTurn t = historySnapshot.get(hi);
+                            if (t == null || TxtUtils.isEmpty(t.text)) continue;
+                            String mappedRole = "model".equals(t.role) || "assistant".equals(t.role) ? "assistant" : "user";
+                            messagesArr.put(new JSONObject()
+                                    .put("role", mappedRole)
+                                    .put("content", t.text));
+                        }
+                        if (zaiHasImage) {
+                            JSONArray contentArr = new JSONArray();
+                            contentArr.put(new JSONObject()
+                                    .put("type", "image_url")
+                                    .put("image_url", new JSONObject().put("url", "data:image/jpeg;base64," + latestPageImgB64)));
+                            contentArr.put(new JSONObject()
+                                    .put("type", "text")
+                                    .put("text", contextualUserMessage));
+                            messagesArr.put(new JSONObject()
+                                    .put("role", "user")
+                                    .put("content", contentArr));
                         } else {
-                            Request.Builder rb = new Request.Builder()
-                                    .url(targetEndpoint)
-                                    .header("Content-Type", "application/json")
-                                    .header("Accept", "text/event-stream")
-                                    .post(RequestBody.create(JSON_MEDIA, reqPayloadJson));
-                            if (useGemma) {
-                                rb.header("x-goog-api-key", authHeaderValue);
-                            } else {
-                                rb.header("Accept-Language", "en-US,en")
-                                        .header("Authorization", authHeaderValue);
-                            }
-                            Request req = rb.build();
+                            messagesArr.put(new JSONObject()
+                                    .put("role", "user")
+                                    .put("content", contextualUserMessage));
+                        }
+                        reqRoot.put("messages", messagesArr);
+                        reqPayloadJson = reqRoot.toString();
+                    }
 
-                            Call call = GemmaPageReader.getSharedHttpClient().newCall(req);
-                            callRef.set(call);
-
-                            try (Response resp = call.execute()) {
-                                retryAfterHeader = resp.header("Retry-After");
-                                if (resp.isSuccessful() && resp.body() != null) {
-                                    BufferedSource src = resp.body().source();
-                                    while (!src.exhausted() && !combinedCancel.isCancelled()) {
-                                        String line = src.readUtf8Line();
-                                        if (line == null) continue;
+                    try {
+                        GemmaPageReader.acquireZaiSlot(GemmaPageReader.PRIORITY_LIVE_TALK, combinedCancel);
+                        try {
+                            cand.quota.recordDispatch(System.currentTimeMillis(), estLiveTokens);
+                            GemmaPageReader.TestHttpTransport mockTransport = GemmaPageReader.testTransportOverride;
+                            if (mockTransport != null) {
+                                GemmaPageReader.MockHttpResponse mockResp = mockTransport.execute(
+                                        targetEndpoint, authHeaderValue, reqPayloadJson, true);
+                                retryAfterHeader = mockResp.retryAfterHeader;
+                                if (mockResp.statusCode >= 200 && mockResp.statusCode < 300) {
+                                    for (String line : mockResp.bodyOrSseLines.split("\n")) {
+                                        if (combinedCancel.isCancelled()) break;
                                         String trimmed = line.trim();
                                         if (!trimmed.startsWith("data:")) continue;
                                         String payload = trimmed.substring(5).trim();
@@ -1902,62 +1903,104 @@ public final class GemmaLiveTalkController {
                                         if (!delta.isEmpty()) {
                                             pendingClause.append(delta);
                                             rawModelAccum.append(delta);
-
-                                            if (!firedVisualBox[0]) {
-                                                RectF box = new RectF();
-                                                extractShowBoxAndStripTags(rawModelAccum.toString(), box);
-                                                if ((box.right - box.left) > 0f && (box.bottom - box.top) > 0f) {
-                                                    firedVisualBox[0] = true;
-                                                    fireVisualShowHighlightOnPage(activePage0, box);
-                                                }
-                                            }
-
-                                            liveAiTranscript = sanitizeSpokenReplyChunk(rawModelAccum.toString());
-                                            // Two-gear clause chunker: fast-flush Clause #0 (~3-5 words) for sub-second TTFA!
-                                            List<String> readyClauses = drainSpeakableClauses(
-                                                    pendingClause, false, clauseCounter == 0);
-                                            for (final String clause : readyClauses) {
-                                                final int cIdx = clauseCounter++;
-                                                postStatus(State.SPEAKING, clause);
-                                                synthQueue.offer(submitLiveClauseSynthesis(
-                                                        SHARED_CLAUSE_SYNTH_POOL, liveDir, myTurn, cIdx, clause, combinedCancel));
-                                            }
-                                            if (readyClauses.isEmpty() && !liveAiTranscript.isEmpty()) {
-                                                postStatus(State.SPEAKING, liveAiTranscript);
-                                            }
                                         }
                                     }
                                 } else {
-                                    lastHttpErrorCode = resp.code();
-                                    String errBody = resp.body() != null ? resp.body().string() : "";
-                                    LOG.d("GemmaLiveTalk " + modelBrand + " HTTP " + lastHttpErrorCode
-                                            + " (attempt " + attempt + "): " + errBody);
+                                    lastHttpErrorCode = mockResp.statusCode;
+                                    GemmaPageReader.markSlotRateLimited(cand, mockResp.statusCode, retryAfterHeader);
                                 }
-                            } catch (Throwable netErr) {
-                                LOG.e(netErr, "GemmaLiveTalk " + modelBrand + " stream attempt " + attempt);
+                            } else {
+                                Request.Builder rb = new Request.Builder()
+                                        .url(targetEndpoint)
+                                        .header("Content-Type", "application/json")
+                                        .header("Accept", "text/event-stream")
+                                        .post(RequestBody.create(JSON_MEDIA, reqPayloadJson));
+                                if (isGemma) {
+                                    rb.header("x-goog-api-key", authHeaderValue);
+                                } else if (isZai) {
+                                    rb.header("Accept-Language", "en-US,en")
+                                            .header("Authorization", authHeaderValue);
+                                }
+                                Request req = rb.build();
+
+                                Call call = GemmaPageReader.getSharedHttpClient().newCall(req);
+                                callRef.set(call);
+
+                                try (Response resp = call.execute()) {
+                                    retryAfterHeader = resp.header("Retry-After");
+                                    if (resp.isSuccessful() && resp.body() != null) {
+                                        BufferedSource src = resp.body().source();
+                                        while (!src.exhausted() && !combinedCancel.isCancelled()) {
+                                            String line = src.readUtf8Line();
+                                            if (line == null) continue;
+                                            String trimmed = line.trim();
+                                            if (!trimmed.startsWith("data:")) continue;
+                                            String payload = trimmed.substring(5).trim();
+                                            if (payload.isEmpty() || "[DONE]".equals(payload)) continue;
+                                            String delta = GemmaPageReader.IncrementalPageStreamParser
+                                                    .extractTextDeltaFromSsePayload(payload);
+                                            if (!delta.isEmpty()) {
+                                                pendingClause.append(delta);
+                                                rawModelAccum.append(delta);
+
+                                                if (!firedVisualBox[0]) {
+                                                    RectF box = new RectF();
+                                                    extractShowBoxAndStripTags(rawModelAccum.toString(), box);
+                                                    if ((box.right - box.left) > 0f && (box.bottom - box.top) > 0f) {
+                                                        firedVisualBox[0] = true;
+                                                        fireVisualShowHighlightOnPage(activePage0, box);
+                                                    }
+                                                }
+
+                                                liveAiTranscript = sanitizeSpokenReplyChunk(rawModelAccum.toString());
+                                                List<String> readyClauses = drainSpeakableClauses(
+                                                        pendingClause, false, clauseCounter == 0);
+                                                for (final String clause : readyClauses) {
+                                                    final int cIdx2 = clauseCounter++;
+                                                    postStatus(State.SPEAKING, clause);
+                                                    synthQueue.offer(submitLiveClauseSynthesis(
+                                                            SHARED_CLAUSE_SYNTH_POOL, liveDir, myTurn, cIdx2, clause, combinedCancel));
+                                                }
+                                                if (readyClauses.isEmpty() && !liveAiTranscript.isEmpty()) {
+                                                    postStatus(State.SPEAKING, liveAiTranscript);
+                                                }
+                                            }
+                                        }
+                                    } else {
+                                        lastHttpErrorCode = resp.code();
+                                        GemmaPageReader.markSlotRateLimited(cand, lastHttpErrorCode, retryAfterHeader);
+                                        String errBody = resp.body() != null ? resp.body().string() : "";
+                                        LOG.d("GemmaLiveTalk failover " + cand.modelId + " HTTP " + lastHttpErrorCode
+                                                + " (wave " + wave + "): " + errBody);
+                                    }
+                                } catch (Throwable netErr) {
+                                    GemmaPageReader.markSlotRateLimited(cand, 503, null);
+                                    LOG.e(netErr, "GemmaLiveTalk stream error " + cand.modelId + " wave " + wave);
+                                }
                             }
+                        } finally {
+                            GemmaPageReader.releaseZaiSlot();
                         }
-                    } finally {
-                        GemmaPageReader.releaseZaiSlot();
+                    } catch (GemmaPageReader.CancelledException cancelledEx) {
+                        break;
                     }
-                } catch (GemmaPageReader.CancelledException cancelledEx) {
-                    break;
+
+                    lastRetryAfterHeader = retryAfterHeader;
+                    if (!sanitizeSpokenReplyChunk(rawModelAccum.toString()).isEmpty() || clauseCounter > 0) {
+                        gotReply = true;
+                        break;
+                    }
                 }
 
-                // Exit retry loop as soon as the active model produced a non-empty spoken reply!
-                if (!sanitizeSpokenReplyChunk(rawModelAccum.toString()).isEmpty() || clauseCounter > 0) {
-                    break;
-                }
-
-                if (combinedCancel.isCancelled()) {
+                if (gotReply || combinedCancel.isCancelled()) {
                     break;
                 }
 
                 postStatus(State.THINKING, activeRuLocale
-                        ? ("“" + userUtterance + "” · ожидание ответа " + modelBrand + " (#" + (attempt + 1) + ")…")
-                        : ("“" + userUtterance + "” · retrying " + modelBrand + " (#" + (attempt + 1) + ")…"));
+                        ? ("“" + userUtterance + "” · ожидание ответа " + modelBrand + " (#" + (wave + 1) + ")…")
+                        : ("“" + userUtterance + "” · retrying " + modelBrand + " (#" + (wave + 1) + ")…"));
                 try {
-                    GemmaPageReader.sleepRetryBackoff(attempt, retryAfterHeader, combinedCancel);
+                    GemmaPageReader.sleepRetryBackoff(wave, lastRetryAfterHeader, combinedCancel);
                 } catch (GemmaPageReader.CancelledException cancelledEx) {
                     break;
                 }
