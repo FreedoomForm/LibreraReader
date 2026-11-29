@@ -365,6 +365,12 @@ public final class Mp3BookExporter {
         final ExportHandle handle = new ExportHandle();
         final boolean ru = GemmaVoicePersona.isRussianLocale(appContext);
 
+        // Pre-warm all 6 pooled Edge TTS WebSockets (+ Gemma HTTP/2 if enabled) before Batch 0 starts!
+        EdgeTtsClient.prewarmPoolAsync(EDGE_TTS_PARALLELISM);
+        if (options != null && options.useGemmaAdaptation) {
+            GemmaPageReader.prewarmConnectionAsync();
+        }
+
         new Thread(new Runnable() {
             @Override
             public void run() {

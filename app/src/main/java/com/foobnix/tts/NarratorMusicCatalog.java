@@ -564,6 +564,16 @@ public final class NarratorMusicCatalog {
         }
 
         public void onLiveTalkStarted() {
+            onLiveTalkPhaseChanged(1);
+        }
+
+        /**
+         * Studio-grade conversational ducking across Live Talk phases:
+         *  1 = LISTENING (extra-quiet 0.075f cue so microphone ASR gets pristine SNR with zero music bleed)
+         *  2 = THINKING  (warm 0.15f gentle bridge while Gemma formulates her thought — zero dead air!)
+         *  3 = SPEAKING  (clear 0.115f ducked accompaniment underneath Gemma's spoken reply)
+         */
+        public void onLiveTalkPhaseChanged(final int phase) {
             ensureHandler().post(new Runnable() {
                 @Override
                 public void run() {
@@ -574,9 +584,16 @@ public final class NarratorMusicCatalog {
                             || TRACK_NONE.equalsIgnoreCase(AppState.get().ttsBgMusicMode)) {
                         return;
                     }
-                    float gentleCueVol = Math.min(0.14f,
-                            lastRequestedCueVol > 0f ? lastRequestedCueVol * 0.72f : 0.12f);
-                    applySegmentCueInternal(lastRequestedCueTrack, gentleCueVol);
+                    float baseCue = lastRequestedCueVol > 0f ? lastRequestedCueVol : 0.16f;
+                    final float phaseCueVol;
+                    if (phase == 1) {
+                        phaseCueVol = Math.min(0.085f, baseCue * 0.48f);
+                    } else if (phase == 2) {
+                        phaseCueVol = Math.min(0.155f, Math.max(0.11f, baseCue * 0.85f));
+                    } else {
+                        phaseCueVol = Math.min(0.12f, baseCue * 0.68f);
+                    }
+                    applySegmentCueInternal(lastRequestedCueTrack, phaseCueVol);
                 }
             });
         }

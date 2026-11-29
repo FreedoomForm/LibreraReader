@@ -1749,6 +1749,13 @@ import java.util.concurrent.Future;
             final boolean hasGeminiKey = TxtUtils.isNotEmpty(apiKey);
             boolean gemmaCachedOnDisk = false;
 
+            if (wantEdgeAi) {
+                EdgeTtsClient.prewarmPoolAsync(2);
+                if (wantGemma && hasGeminiKey) {
+                    GemmaPageReader.prewarmConnectionAsync();
+                }
+            }
+
             synchronized (dcLock) {
                 totalPageCount = dc.getPageCount();
                 AppSP.get().lastBookPageCount = totalPageCount;

@@ -488,6 +488,7 @@ public final class Mp3ExportDialog {
                         : "Starting parallel batch synthesis…");
                 progressBar.setProgress(2);
 
+                final long exportStartedAtMs = System.currentTimeMillis();
                 activeHandle[0] = Mp3BookExporter.startExportAsync(
                         LibreraApp.context != null ? LibreraApp.context : activity.getApplicationContext(),
                         sharedDoc,
@@ -509,7 +510,18 @@ public final class Mp3ExportDialog {
                                                         + " (диапазон " + sp1 + "–" + ep1 + ")")
                                                 : ("Processing page " + currentPage1
                                                         + " (range " + sp1 + "–" + ep1 + ")"));
-                                        stageSubTv.setText(stageMessage);
+                                        String telemetry = "";
+                                        if (completedPages > 0 && completedPages < totalPagesToProcess) {
+                                            long elapsedMs = Math.max(250L, System.currentTimeMillis() - exportStartedAtMs);
+                                            double msPerPage = elapsedMs / (double) completedPages;
+                                            long remMs = Math.round(msPerPage * (totalPagesToProcess - completedPages));
+                                            telemetry = ru
+                                                    ? ("\nОсталось ~" + Mp3BookExporter.formatDurationSec(remMs)
+                                                            + " · готово " + completedPages + "/" + totalPagesToProcess)
+                                                    : ("\nETA ~" + Mp3BookExporter.formatDurationSec(remMs)
+                                                            + " · done " + completedPages + "/" + totalPagesToProcess);
+                                        }
+                                        stageSubTv.setText(stageMessage + telemetry);
                                         int pct = Math.min(99, Math.max(4,
                                                 (int) Math.round((completedPages * 100.0) / Math.max(1, totalPagesToProcess))));
                                         progressBar.setProgress(pct);

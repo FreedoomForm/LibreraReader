@@ -374,17 +374,34 @@ if grep -q "ttsMicLockBtn" uidump.xml; then
   exit 1
 fi
 
-# 12e: Wait for 5-second silence auto-resume and verify AI resumes book narration automatically!
-sleep 6
-snap "12e_live_talk_5s_auto_resume"
-if grep -q "editorialNotesLiveStatus" uidump.xml; then
-  echo "::error::5-SECOND SILENCE AUTO-RESUME DID NOT EXIT LIVE LISTENING STATE"
+if ! grep -q "editorialNotesLiveTimeoutChip" uidump.xml; then
+  echo "::error::DYNAMIC SILENCE TIMEOUT CHIP (editorialNotesLiveTimeoutChip) MISSING IN LIVE TALK HEADER"
   exit 1
 fi
 
-# Also verify manual Mic ON -> Mic OFF toggle works cleanly
+# 12e: Wait for initial Turn-0 Smart Dynamic silence auto-resume (5.0s) and verify AI resumes book narration automatically!
+sleep 6
+snap "12e_live_talk_5s_auto_resume"
+if grep -q "editorialNotesLiveStatus" uidump.xml; then
+  echo "::error::SMART DYNAMIC SILENCE AUTO-RESUME DID NOT EXIT LIVE LISTENING STATE"
+  exit 1
+fi
+
+# 12g: Verify interactive user-configurable silence window chip (Auto -> 8s -> 12s -> ∞) + manual Mic OFF!
 tap_id "ttsLiveTalkBtn"
 sleep 1
+tap_id "editorialNotesLiveTimeoutChip"
+tap_id "editorialNotesLiveTimeoutChip"
+tap_id "editorialNotesLiveTimeoutChip"
+sleep 1
+snap "12g_live_talk_dynamic_timeout_chip"
+if ! grep -q "∞" uidump.xml; then
+  echo "::error::TAPPING editorialNotesLiveTimeoutChip DID NOT SWITCH TO INFINITE MANUAL MODE (∞)"
+  exit 1
+fi
+# Cycle back (∞ -> 4s -> Auto) and toggle Mic OFF
+tap_id "editorialNotesLiveTimeoutChip"
+tap_id "editorialNotesLiveTimeoutChip"
 tap_id "ttsLiveTalkBtn"
 sleep 2
 

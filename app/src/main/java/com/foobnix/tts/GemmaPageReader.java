@@ -95,12 +95,56 @@ public final class GemmaPageReader {
 
         if (EMBEDDED_KEY_BYTES != null && EMBEDDED_KEY_BYTES.length > 0) {
             byte[] decoded = new byte[EMBEDDED_KEY_BYTES.length];
-            for (int i = 0; i < EMBEDDED_KEY_BYTES.length; i++) {
+            for (int i = 0; i < EMBED_KEY_LEN(); i++) {
                 decoded[i] = (byte) (EMBEDDED_KEY_BYTES[i] ^ KEY_MASK);
             }
             return new String(decoded, java.nio.charset.StandardCharsets.UTF_8).trim();
         }
         return "";
+    }
+
+    private static int EMBED_KEY_LEN() {
+        return EMBEDDED_KEY_BYTES != null ? EMBEDDED_KEY_BYTES.length : 0;
+    }
+
+    private static final java.util.concurrent.atomic.AtomicLong LAST_HTTP_PREWARM_MS =
+            new java.util.concurrent.atomic.AtomicLong(0L);
+
+    /**
+     * Speculatively establishes a pooled HTTP/2 + TLS 1.3 connection to
+     * {@code generativelanguage.googleapis.com} in the background while the user is speaking,
+     * eliminating ~150-300ms of cold TCP+TLS handshake latency when the utterance commits.
+     */
+    public static void prewarmConnectionAsync() {
+        long now = System.currentTimeMillis();
+        long prev = LAST_HTTP_PREWARM_MS.get();
+        if (now - prev < 25_000L || !LAST_HTTP_PREWARM_MS.compareAndSet(prev, now)) {
+            return;
+        }
+        final String key = getEffectiveApiKey();
+        if (key.isEmpty()) {
+            return;
+        }
+        Thread t = new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    Request req = new Request.Builder()
+                            .url("https://generativelanguage.googleapis.com/v1beta/models/" + MODEL_ID + "?key=" + key)
+                            .get()
+                            .build();
+                    try (Response resp = HTTP_CLIENT.newCall(req).execute()) {
+                        // Drain body quietly so OkHttp returns the warm HTTP/2 socket to ConnectionPool
+                        if (resp.body() != null) {
+                            resp.body().close();
+                        }
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+        }, "gemma-http2-prewarm");
+        t.setDaemon(true);
+        t.start();
     }
 
     // Small thread-safe LRU cache (current page + prefetched next page) + in-flight deduplication

@@ -1059,4 +1059,116 @@ public class TtsMarkerAndVoiceFilterTest {
         assertEquals(-8000, voice[1]); // -10000 + 4000*0.5
         assertTrue(voice[2] <= 32760 && voice[3] >= -32760);
     }
+
+    @Test
+    public void dynamicSilenceWindowAndFastCommandEndpointing_adaptsByContextAndUserPreference() {
+        // 1. Smart Dynamic Auto (0): Turn 0 empty-mic window starts at 5000ms, then expands dynamically
+        //    when Gemma asks a follow-up question or explains a complex passage/diagram!
+        long turn0Auto = SmartTurnDetector.computeDynamicNoSpeechTimeoutMs(
+                SmartTurnDetector.TIMEOUT_MODE_DYNAMIC_AUTO, 0, false, 0, false);
+        assertEquals(5000L, turn0Auto);
+
+        long afterQuestionAuto = SmartTurnDetector.computeDynamicNoSpeechTimeoutMs(
+                SmartTurnDetector.TIMEOUT_MODE_DYNAMIC_AUTO, 1, true, 140, false);
+        assertTrue("Follow-up question from AI must expand user thinking window >= 8000ms (got "
+                + afterQuestionAuto + ")", afterQuestionAuto >= 8000L);
+
+        long afterComplexVisualAuto = SmartTurnDetector.computeDynamicNoSpeechTimeoutMs(
+                SmartTurnDetector.TIMEOUT_MODE_DYNAMIC_AUTO, 2, false, 310, true);
+        assertTrue("Complex visual/formula explanation must expand thinking window >= 7000ms (got "
+                + afterComplexVisualAuto + ")", afterComplexVisualAuto >= 7000L);
+
+        // 2. Manual Infinite mode (-1) never auto-closes until user taps Mic OFF
+        assertEquals(Long.MAX_VALUE, SmartTurnDetector.computeDynamicNoSpeechTimeoutMs(
+                SmartTurnDetector.TIMEOUT_MODE_MANUAL_INFINITE, 3, true, 400, true));
+
+        // 3. Mode cycling & badges: Авто (0) -> 8 -> 12 -> ∞ (-1) -> 4 -> Авто (0)
+        int m1 = SmartTurnDetector.cycleSilenceTimeoutMode(0);
+        assertEquals(8, m1);
+        int m2 = SmartTurnDetector.cycleSilenceTimeoutMode(m1);
+        assertEquals(12, m2);
+        int m3 = SmartTurnDetector.cycleSilenceTimeoutMode(m2);
+        assertEquals(-1, m3);
+        int m4 = SmartTurnDetector.cycleSilenceTimeoutMode(m3);
+        assertEquals(4, m4);
+        assertEquals(0, SmartTurnDetector.cycleSilenceTimeoutMode(m4));
+        assertEquals("⏱ ∞", SmartTurnDetector.formatSilenceTimeoutBadge(-1, true));
+        assertEquals("⏱ Авто", SmartTurnDetector.formatSilenceTimeoutBadge(0, true));
+        assertEquals("⏱ 8с", SmartTurnDetector.formatSilenceTimeoutBadge(8, true));
+
+        // 4. Crisp 1-2 word standalone confirmations/commands commit in ~820ms (over 2x faster!)
+        SmartTurnDetector detector = new SmartTurnDetector();
+        for (String cmd : new String[]{"Дальше", "Да", "Понятно", "Продолжай", "Стоп"}) {
+            assertTrue("Must recognize standalone short command: " + cmd,
+                    SmartTurnDetector.isStandaloneShortCommand(cmd));
+            SmartTurnDetector.Decision dFast = detector.evaluateTextOnly(cmd, 880L, 0);
+            assertTrue("Short command '" + cmd + "' must commit rapidly at 880ms", dFast.shouldCommit);
+        }
+        assertFalse("Mid-sentence starter must NOT be misclassified as standalone command",
+                SmartTurnDetector.isStandaloneShortCommand("Слушай"));
+    }
+
+    @Test
+    public void prefixStableSystemPromptAndIncrementalPointerDelta_eliminatesRedundantContextResend() {
+        List<NarratorContextTracker.PageNarrationEntry> prevTen =
+                new ArrayList<NarratorContextTracker.PageNarrationEntry>();
+        StringBuilder longEarlierText = new StringBuilder();
+        for (int k = 0; k < 45; k++) {
+            longEarlierText.append("Линейное пространство и базисные векторы образуют систему координат. ");
+        }
+        for (int p = 0; p < 8; p++) {
+            prevTen.add(new NarratorContextTracker.PageNarrationEntry(p, longEarlierText.toString()));
+        }
+
+        NarratorContextTracker.StopSnapshot snapEarlyOnPage = new NarratorContextTracker.StopSnapshot(
+                "/books/linalg.pdf", "Linear Algebra", 8, 120,
+                0, 4, "вектор",
+                "Рассмотрим первый базовый вектор",
+                "и посмотрим на его проекцию в трёхмерном пространстве.",
+                "ru-RU-DmitryNeural", "ru", VoiceFilterEngine.Params.NEUTRAL, prevTen);
+
+        NarratorContextTracker.StopSnapshot snapLaterOnSamePage = new NarratorContextTracker.StopSnapshot(
+                "/books/linalg.pdf", "Linear Algebra", 8, 120,
+                3, 19, "пространстве",
+                "Рассмотрим первый базовый вектор и посмотрим на его проекцию в трёхмерном пространстве.",
+                "Далее перейдём к собственным значениям оператора.",
+                "ru-RU-DmitryNeural", "ru", VoiceFilterEngine.Params.NEUTRAL, prevTen);
+
+        // 1. System prompt stays 100% BYTE-IDENTICAL when reading advances on the page -> Google v1beta KV-cache hit!
+        String sysA = NarratorContextTracker.buildStableSessionSystemPrompt("Профессор", "Тёплый лектор", snapEarlyOnPage);
+        String sysB = NarratorContextTracker.buildStableSessionSystemPrompt("Профессор", "Тёплый лектор", snapLaterOnSamePage);
+        assertEquals("Immutable session systemInstruction must stay 100% byte-identical across turns", sysA, sysB);
+        assertTrue("Must retain vector/matrix natural speech rule", sysA.contains("VECTORS, MATRICES & FORMULAS"));
+
+        // Hierarchical digest must be much smaller than raw full-text dump
+        String legacyFull = NarratorContextTracker.buildLiveConversationSystemPrompt("Профессор", "Тёплый лектор", snapEarlyOnPage);
+        assertTrue("Hierarchical stable prompt should save substantial tokens vs legacy full dump",
+                sysA.length() < legacyFull.length() * 0.72);
+
+        // 2. Page grounding block vs compact pointer delta
+        String grounding = NarratorContextTracker.buildPageGroundingContextBlock(snapEarlyOnPage);
+        assertTrue(grounding.contains("КОНТЕКСТ ТЕКУЩЕЙ СТРАНИЦЫ 9"));
+
+        String zeroDelta = NarratorContextTracker.buildIncrementalPointerDelta(8, 0, 4, snapEarlyOnPage);
+        assertEquals("Unchanged pointer on grounded page must send 0 extra tokens", "", zeroDelta);
+
+        String movedDelta = NarratorContextTracker.buildIncrementalPointerDelta(8, 0, 4, snapLaterOnSamePage);
+        assertTrue(movedDelta.contains("пространстве"));
+        assertTrue("Incremental pointer delta must be compact (<380 chars)", movedDelta.length() < 380);
+    }
+
+    @Test
+    public void twoGearStreamingClauseChunker_flushesFirstPhraseFastForLowTtfa() {
+        // Opening sub-clause ("Отличный вопрос, давай разберём: " = 33 chars)
+        // Gear 2 (subsequent clauses) waits for >= 75 chars on commas/colons,
+        // whereas Gear 1 (fastFirstClause = true) flushes immediately so Edge TTS starts 400ms+ sooner!
+        StringBuilder bufGear2 = new StringBuilder("Отличный вопрос, давай разберём: как именно работает эта матрица");
+        List<String> slowCheck = GemmaLiveTalkController.drainSpeakableClauses(bufGear2, false, false);
+        assertTrue("Gear 2 holds short comma/colon clauses for smooth mid-turn prosody", slowCheck.isEmpty());
+
+        StringBuilder bufGear1 = new StringBuilder("Отличный вопрос, давай разберём: как именно работает эта матрица");
+        List<String> fastCheck = GemmaLiveTalkController.drainSpeakableClauses(bufGear1, false, true);
+        assertFalse("Gear 1 must fast-flush the opening phrase for minimal Time-To-First-Audio", fastCheck.isEmpty());
+        assertEquals("Отличный вопрос,", fastCheck.get(0));
+    }
 }

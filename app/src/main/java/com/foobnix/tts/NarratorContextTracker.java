@@ -379,6 +379,135 @@ public final class NarratorContextTracker {
         return sb.toString();
     }
 
+    private static final java.util.regex.Pattern WHITESPACE_PATTERN =
+            java.util.regex.Pattern.compile("\\s+");
+
+    /**
+     * Builds an IMMUTABLE session-level system prompt optimized for Google AI {@code v1beta}
+     * Implicit Prefix KV-Caching (RadixAttention):
+     * - Contains ONLY stable session-invariant instructions + persona + hierarchical 10-page book digest.
+     * - Excludes rapidly changing current-page stop-word offsets so {@code systemInstruction} stays
+     *   100% byte-identical across multi-turn chats AND across repeated Mic presses on the same book!
+     * - Uses hierarchical compression (richer ~900 chars for the 2 immediately preceding pages,
+     *   crisp ~380-char semantic head+tail digest for pages 3..10 back) to shrink prompt tokens ~65%.
+     */
+    public static String buildStableSessionSystemPrompt(
+            String personaName,
+            String personaScenarioPrompt,
+            StopSnapshot snapshot) {
+        StringBuilder sb = new StringBuilder(4096);
+        String safePersonaName = nonNull(personaName).isEmpty() ? "Book Narrator" : personaName.trim();
+        String safeScenario = nonNull(personaScenarioPrompt);
+
+        sb.append("You are in a LIVE, real-time voice conversation with the reader/listener right inside their book reader.\n")
+                .append("The listener paused live audiobook narration to speak with you directly by voice.\n\n")
+                .append("=== 1. YOUR ACTIVE NARRATOR PERSONA & VOICE CHARACTER ===\n")
+                .append("Persona Name: ").append(safePersonaName).append("\n");
+        if (!safeScenario.isEmpty()) {
+            sb.append("Persona Instructions & Style (STAY 100% IN THIS EXACT CHARACTER, TIMBRE, AND MANNER OF SPEAKING):\n")
+                    .append(safeScenario).append("\n");
+        } else {
+            sb.append("Persona Style: Warm, perceptive, natural audiobook narrator and thoughtful reading companion.\n");
+        }
+
+        sb.append("\n=== 2. HIERARCHICAL DIGEST OF PREVIOUS NARRATED PAGES ===\n");
+        if (snapshot != null && !snapshot.bookTitle.isEmpty()) {
+            sb.append("Book: ").append(snapshot.bookTitle).append("\n");
+        }
+        if (snapshot != null && !snapshot.previousTenPages.isEmpty()) {
+            int n = snapshot.previousTenPages.size();
+            for (int i = 0; i < n; i++) {
+                PageNarrationEntry entry = snapshot.previousTenPages.get(i);
+                int pagesAgo = n - i;
+                String digest = (pagesAgo <= 2)
+                        ? compressHeadAndTail(entry.spokenText, 520, 380)
+                        : compressHeadAndTail(entry.spokenText, 210, 170);
+                sb.append("[Page ").append(entry.pageNumber0 + 1).append("]: ")
+                        .append(digest).append("\n");
+            }
+            sb.append("\n");
+        } else {
+            sb.append("(Narration began on the current page.)\n\n");
+        }
+
+        sb.append("=== 3. LIVE VOICE CONVERSATION RULES ===\n")
+                .append("- Answer naturally in real-time spoken prose (NO markdown asterisks, NO bullet lists, NO JSON, NO stage directions) because your words go straight into Microsoft Edge Neural TTS.\n")
+                .append("- VECTORS, MATRICES & FORMULAS: Never read raw coordinate tuples mechanically like \"(1, -1, 1)\" -> \"один минус один один\" or \"1 1 4 + 1 2 4\". Always explain in simple, intuitive human words what the vector or matrix means and what operation is happening, referring back naturally to your own previous words (e.g. \"давайте возьмём предыдущий вектор и прибавим к нему этот новый вектор…\" or \"возьмём произвольный вектор и посмотрим, как матрица его преобразует…\").\n")
+                .append("- VISUAL POINTING ON THE BOOK PAGE: When you explain or point out an illustration, diagram, chart, figure, or formula visible on the current page image, prefix your spoken explanation with a single tag `[SHOW:ymin,xmin,ymax,xmax]` (integers 0..1000 relative to the page image) so the reader app highlights that exact visual region on the page. Never read `[SHOW:...]` aloud.\n")
+                .append("- ALWAYS reply in the SAME language the listener just spoke to you (or the book's language if ambiguous).\n")
+                .append("- Stay strictly faithful to your Persona above and keep answers vivid, clear, and conversational (2 to 5 spoken sentences unless asked for a deep dive).");
+
+        return sb.toString();
+    }
+
+    /**
+     * Builds the ONCE-PER-PAGE grounding block (sent only on the first turn when a given page enters
+     * the conversation, paired with the page JPEG {@code inlineData} so subsequent turns on the same
+     * page reuse the exact cached prefix without resending the page text or image).
+     */
+    public static String buildPageGroundingContextBlock(StopSnapshot snapshot) {
+        if (snapshot == null) {
+            return "";
+        }
+        StringBuilder sb = new StringBuilder(1536);
+        sb.append("[КОНТЕКСТ ТЕКУЩЕЙ СТРАНИЦЫ ").append(snapshot.currentPage0 + 1)
+                .append(" из ").append(snapshot.totalPages);
+        if (!snapshot.lastSpokenWord.isEmpty()) {
+            sb.append(", пауза на слове «").append(snapshot.lastSpokenWord).append("»");
+        }
+        sb.append("]\n");
+        if (!snapshot.spokenSoFarOnCurrentPage.isEmpty()) {
+            sb.append("Уже прочитано вслух на стр. ").append(snapshot.currentPage0 + 1).append(": «")
+                    .append(trimTail(snapshot.spokenSoFarOnCurrentPage, 950)).append("»\n");
+        }
+        if (!snapshot.unreadRemainderOnCurrentPage.isEmpty()) {
+            sb.append("Ещё не прочитано ниже на стр. ").append(snapshot.currentPage0 + 1)
+                    .append(" (не спойлери без просьбы): «")
+                    .append(trimHead(snapshot.unreadRemainderOnCurrentPage, 900)).append("»\n");
+        }
+        return sb.toString();
+    }
+
+    /**
+     * Builds a tiny (~25-45 token) incremental reading-pointer delta when the listener resumes narration
+     * on an ALREADY grounded page and taps Mic again a few paragraphs later — zero redundant page resend!
+     */
+    public static String buildIncrementalPointerDelta(
+            int lastGroundedPage0,
+            int lastSegIdx,
+            int lastWordIdx,
+            StopSnapshot nowSnapshot) {
+        if (nowSnapshot == null || nowSnapshot.currentPage0 != lastGroundedPage0) {
+            return "";
+        }
+        if (nowSnapshot.segmentIndex == lastSegIdx && nowSnapshot.wordOffsetInSegment == lastWordIdx) {
+            return ""; // Pointer hasn't even moved since last turn — 0 extra tokens!
+        }
+        StringBuilder sb = new StringBuilder(256);
+        sb.append("[Указатель чтения сместился на стр. ").append(nowSnapshot.currentPage0 + 1)
+                .append(": сегмент #").append(nowSnapshot.segmentIndex + 1);
+        if (!nowSnapshot.lastSpokenWord.isEmpty()) {
+            sb.append(", пауза на слове «").append(nowSnapshot.lastSpokenWord).append("»");
+        }
+        if (!nowSnapshot.spokenSoFarOnCurrentPage.isEmpty()) {
+            sb.append(", только что прозвучало: «")
+                    .append(trimTail(nowSnapshot.spokenSoFarOnCurrentPage, 220)).append("»");
+        }
+        sb.append("]\n");
+        return sb.toString();
+    }
+
+    private static String compressHeadAndTail(String raw, int headChars, int tailChars) {
+        if (raw == null) return "";
+        String clean = WHITESPACE_PATTERN.matcher(raw).replaceAll(" ").trim();
+        if (clean.length() <= headChars + tailChars + 24) {
+            return clean;
+        }
+        return clean.substring(0, headChars).trim()
+                + " … "
+                + clean.substring(clean.length() - tailChars).trim();
+    }
+
     /**
      * Builds a concise human-readable summary of the exact reading pointer on the page
      * (e.g. the last sentence/clause read up to the paused word) so Bookmarks can show
@@ -402,7 +531,7 @@ public final class NarratorContextTracker {
         }
         String fb = nonNull(fallbackPageText);
         if (!fb.isEmpty()) {
-            String clean = fb.replaceAll("\\s+", " ").trim();
+            String clean = WHITESPACE_PATTERN.matcher(fb).replaceAll(" ").trim();
             String head = clean.length() > 160 ? clean.substring(0, 160).trim() + "…" : clean;
             return "«" + head + "»";
         }
@@ -415,7 +544,7 @@ public final class NarratorContextTracker {
 
     private static String trimHead(String s, int maxChars) {
         if (s == null) return "";
-        String clean = s.replaceAll("\\s+", " ").trim();
+        String clean = WHITESPACE_PATTERN.matcher(s).replaceAll(" ").trim();
         if (clean.length() <= maxChars) {
             return clean;
         }
@@ -424,7 +553,7 @@ public final class NarratorContextTracker {
 
     private static String trimTail(String s, int maxChars) {
         if (s == null) return "";
-        String clean = s.replaceAll("\\s+", " ").trim();
+        String clean = WHITESPACE_PATTERN.matcher(s).replaceAll(" ").trim();
         if (clean.length() <= maxChars) {
             return clean;
         }

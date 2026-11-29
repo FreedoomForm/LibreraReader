@@ -447,6 +447,8 @@ public class AppState {
     public volatile String ttsBgMusicMode = "auto";
     public volatile float ttsBgMusicVolume = 0.45f;
     public volatile boolean ttsLiveMicLocked = false;
+    /** 0 = Smart Dynamic Auto (5s..9.5s based on context), -1 = Manual Only (infinite), >0 = user base seconds. */
+    public volatile int ttsLiveSilenceTimeoutSec = 0;
     public volatile String geminiApiKey = "";
     @IgnoreHashCode public boolean isEnalbeTTSReplacements = true;
     public boolean isReferenceMode = false;

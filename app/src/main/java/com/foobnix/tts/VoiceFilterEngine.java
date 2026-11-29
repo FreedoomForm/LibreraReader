@@ -400,9 +400,14 @@ public final class VoiceFilterEngine {
             final boolean doRoom = params.roomMix >= 0.015f;
             final float drive = 1.0f + params.warmthDrive * 1.15f;
             final float asymBias = params.warmthDrive * 0.08f; // even-order triode harmonics
+            final float asymBiasTanh = fastTanh(asymBias * drive);
             final float driveNorm = 1.0f / fastTanh(drive);
             final float roomWet = params.roomMix * 0.32f;
             final float roomDry = 1.0f - roomWet * 0.25f;
+            final float breathGain = params.breathiness * 0.16f;
+            final int er1Len = erTap1.length;
+            final int er2Len = erTap2.length;
+            final int er3Len = erTap3.length;
 
             for (int i = offset, end = offset + sampleCount; i < end; i += ch) {
                 float x = pcm[i] * (1.0f / 32768.0f);
@@ -436,12 +441,12 @@ public final class VoiceFilterEngine {
                     float hp = white - breathBpZ1;
                     breathBpZ1 = white * 0.78f + breathBpZ1 * 0.22f;
                     breathBpZ2 = breathBpZ2 * 0.62f + hp * 0.38f;
-                    x += breathBpZ2 * envFollower * params.breathiness * 0.16f;
+                    x += breathBpZ2 * envFollower * breathGain;
                 }
 
                 // 4. Asymmetric soft triode saturation (adds subtle warm 2nd harmonic + DC blocker)
                 if (doWarmth) {
-                    float sat = (fastTanh((x + asymBias) * drive) - fastTanh(asymBias * drive)) * driveNorm;
+                    float sat = (fastTanh((x + asymBias) * drive) - asymBiasTanh) * driveNorm;
                     float dcOut = sat - dcBlockX1 + 0.995f * dcBlockY1;
                     dcBlockX1 = sat;
                     dcBlockY1 = dcOut;
@@ -456,9 +461,9 @@ public final class VoiceFilterEngine {
                     erTap1[er1Idx] = x;
                     erTap2[er2Idx] = x + r1 * 0.18f;
                     erTap3[er3Idx] = x + r2 * 0.14f;
-                    er1Idx = (er1Idx + 1) % erTap1.length;
-                    er2Idx = (er2Idx + 1) % erTap2.length;
-                    er3Idx = (er3Idx + 1) % erTap3.length;
+                    if (++er1Idx == er1Len) er1Idx = 0;
+                    if (++er2Idx == er2Len) er2Idx = 0;
+                    if (++er3Idx == er3Len) er3Idx = 0;
 
                     float earlySum = 0.50f * r1 + 0.32f * r2 + 0.18f * r3;
                     erLpState = erLpState * 0.52f + earlySum * 0.48f;

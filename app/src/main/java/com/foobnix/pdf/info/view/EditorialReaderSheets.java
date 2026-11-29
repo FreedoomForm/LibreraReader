@@ -725,6 +725,62 @@ public final class EditorialReaderSheets {
 
         addSectionDivider(activity, col);
 
+        // Live Talk Microphone Silence Window (Dynamic Auto 5-10s / 8s / 12s / Manual Infinite / 4s)
+        LinearLayout micTimeoutRow = new LinearLayout(activity);
+        micTimeoutRow.setOrientation(LinearLayout.HORIZONTAL);
+        micTimeoutRow.setGravity(Gravity.CENTER_VERTICAL);
+        micTimeoutRow.setPadding(Dips.dpToPx(14), Dips.dpToPx(11), Dips.dpToPx(14), Dips.dpToPx(11));
+        GradientDrawable micTimeoutBg = new GradientDrawable();
+        micTimeoutBg.setColor(SURFACE);
+        micTimeoutBg.setCornerRadius(Dips.dpToPx(12));
+        micTimeoutBg.setStroke(Dips.dpToPx(1), STROKE);
+        micTimeoutRow.setBackground(micTimeoutBg);
+
+        LinearLayout micTimeoutTextCol = new LinearLayout(activity);
+        micTimeoutTextCol.setOrientation(LinearLayout.VERTICAL);
+        TextView micTimeoutTitle = new TextView(activity);
+        micTimeoutTitle.setText(ru ? "Ожидание речи (живой микрофон)" : "Live Mic Silence Window");
+        micTimeoutTitle.setTypeface(Typeface.SERIF, Typeface.BOLD);
+        micTimeoutTitle.setTextSize(13.5f);
+        micTimeoutTitle.setTextColor(INK);
+        micTimeoutTextCol.addView(micTimeoutTitle);
+
+        final TextView micTimeoutDesc = new TextView(activity);
+        micTimeoutDesc.setText(com.foobnix.tts.SmartTurnDetector.formatSilenceTimeoutDescription(
+                AppState.get().ttsLiveSilenceTimeoutSec, ru));
+        micTimeoutDesc.setTextSize(11.5f);
+        micTimeoutDesc.setTextColor(INK_SUB);
+        micTimeoutTextCol.addView(micTimeoutDesc);
+        micTimeoutRow.addView(micTimeoutTextCol,
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        final TextView micTimeoutPill = new TextView(activity);
+        micTimeoutPill.setText(com.foobnix.tts.SmartTurnDetector.formatSilenceTimeoutBadge(
+                AppState.get().ttsLiveSilenceTimeoutSec, ru));
+        micTimeoutPill.setTypeface(Typeface.SERIF, Typeface.BOLD);
+        micTimeoutPill.setTextSize(12f);
+        micTimeoutPill.setTextColor(ROSE);
+        micTimeoutPill.setPadding(Dips.dpToPx(10), Dips.dpToPx(5), Dips.dpToPx(10), Dips.dpToPx(5));
+        GradientDrawable micPillBg = new GradientDrawable();
+        micPillBg.setColor(ROSE_TINT);
+        micPillBg.setCornerRadius(Dips.dpToPx(10));
+        micTimeoutPill.setBackground(micPillBg);
+        micTimeoutRow.addView(micTimeoutPill);
+
+        micTimeoutRow.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                int nextMode = com.foobnix.tts.GemmaLiveTalkController.get().cycleSilenceTimeoutAndRefresh();
+                AppState.get().save(activity);
+                micTimeoutPill.setText(com.foobnix.tts.SmartTurnDetector.formatSilenceTimeoutBadge(nextMode, ru));
+                micTimeoutDesc.setText(com.foobnix.tts.SmartTurnDetector.formatSilenceTimeoutDescription(nextMode, ru));
+            }
+        });
+        LinearLayout.LayoutParams micRowLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        micRowLp.bottomMargin = Dips.dpToPx(10);
+        col.addView(micTimeoutRow, micRowLp);
+
         // Download / Export Book as MP3 Audiobook (All pages or Page range, parallel batch synthesis)
         TextView exportMp3Btn = new TextView(activity);
         exportMp3Btn.setId(R.id.ttsExportMp3AudioTabBtn);
@@ -1244,6 +1300,7 @@ public final class EditorialReaderSheets {
         private final LinearLayout liveSection;
         private final View liveDotView;
         private final TextView liveStatusTv;
+        private final TextView liveTimeoutChip;
         private final TextView sendNowBtn;
         private final TextView liveUserTv;
         private final TextView liveAiTv;
@@ -1445,6 +1502,34 @@ public final class EditorialReaderSheets {
             liveStatusTv.setTextSize(11.5f);
             liveStatusTv.setTextColor(INK);
             liveHeaderRow.addView(liveStatusTv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+            final boolean ruUi = GemmaVoicePersona.isRussianLocale(activity);
+            liveTimeoutChip = new TextView(activity);
+            liveTimeoutChip.setId(R.id.editorialNotesLiveTimeoutChip);
+            liveTimeoutChip.setText(com.foobnix.tts.SmartTurnDetector.formatSilenceTimeoutBadge(
+                    AppState.get().ttsLiveSilenceTimeoutSec, ruUi));
+            liveTimeoutChip.setTypeface(Typeface.SERIF, Typeface.BOLD);
+            liveTimeoutChip.setTextSize(10f);
+            liveTimeoutChip.setTextColor(ROSE);
+            liveTimeoutChip.setPadding(Dips.dpToPx(7), Dips.dpToPx(2), Dips.dpToPx(7), Dips.dpToPx(2));
+            GradientDrawable timeoutChipBg = new GradientDrawable();
+            timeoutChipBg.setColor(SURFACE);
+            timeoutChipBg.setCornerRadius(Dips.dpToPx(9));
+            timeoutChipBg.setStroke(Dips.dpToPx(1), STROKE);
+            liveTimeoutChip.setBackground(timeoutChipBg);
+            LinearLayout.LayoutParams chipLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            chipLp.rightMargin = Dips.dpToPx(5);
+            liveTimeoutChip.setOnClickListener(new OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    boolean ruNow = GemmaVoicePersona.isRussianLocale(activity);
+                    int nextMode = GemmaLiveTalkController.get().cycleSilenceTimeoutAndRefresh();
+                    AppState.get().save(activity);
+                    liveTimeoutChip.setText(com.foobnix.tts.SmartTurnDetector.formatSilenceTimeoutBadge(nextMode, ruNow));
+                }
+            });
+            liveHeaderRow.addView(liveTimeoutChip, chipLp);
 
             sendNowBtn = new TextView(activity);
             sendNowBtn.setId(R.id.editorialNotesSendNowBtn);
@@ -2381,14 +2466,24 @@ public final class EditorialReaderSheets {
             }
             liveDotView.setBackground(dotBg);
 
+            liveTimeoutChip.setText(com.foobnix.tts.SmartTurnDetector.formatSilenceTimeoutBadge(
+                    AppState.get().ttsLiveSilenceTimeoutSec, ru));
+            liveTimeoutChip.setVisibility(ev.micEnabled ? VISIBLE : GONE);
+
             if (ev.state == GemmaLiveTalkController.State.LISTENING) {
                 sendNowBtn.setText(R.string.ai_live_send_now);
                 if (ev.pausingForThought && TxtUtils.isNotEmpty(ev.liveUserText)) {
                     liveStatusTv.setText(R.string.ai_live_pause_for_thought);
                     sendNowBtn.setVisibility(VISIBLE);
                 } else if (TxtUtils.isEmpty(ev.liveUserText) && ev.micEnabled) {
-                    liveStatusTv.setText(activity.getString(
-                            R.string.ai_live_listening_countdown, Math.max(1, ev.remainingSilenceSec)));
+                    if (ev.remainingSilenceSec < 0 || AppState.get().ttsLiveSilenceTimeoutSec < 0) {
+                        liveStatusTv.setText(ru
+                                ? "Слушаю вас… (без авто-паузы ∞)"
+                                : "Listening… (manual mic off ∞)");
+                    } else {
+                        liveStatusTv.setText(activity.getString(
+                                R.string.ai_live_listening_countdown, Math.max(1, ev.remainingSilenceSec)));
+                    }
                     sendNowBtn.setVisibility(GONE);
                 } else {
                     liveStatusTv.setText(R.string.ai_live_listening);

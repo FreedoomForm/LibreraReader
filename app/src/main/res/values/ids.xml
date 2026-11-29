@@ -25,4 +25,5 @@
     <item name="ttsExportMp3LibraryBtn" type="id" />
     <item name="ttsExportMp3ConfirmBtn" type="id" />
     <item name="ttsExportMp3ProgressText" type="id" />
+    <item name="editorialNotesLiveTimeoutChip" type="id" />
 </resources>
