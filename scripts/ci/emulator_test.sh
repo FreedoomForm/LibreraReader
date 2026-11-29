@@ -664,9 +664,9 @@ if [ "${STEP_ELEMS:-0}" = "0" ]; then
   echo "::error::INNER TRANSPORT BUTTONS (ttsPrev / ttsNext) DID NOT STEP PARAGRAPH/IMAGE POINTER"
   exit 1
 fi
-AI_STREAM_OK=$(grep -c "tts ai stream complete:" logcat-tts.txt || true)
+AI_STREAM_OK=$(grep -cE "tts ai (stream )?complete:" logcat-tts.txt || true)
 echo "Live Smart Router AI page narrations completed: ${AI_STREAM_OK:-0}"
-grep -m 6 "tts ai stream complete:" logcat-tts.txt || true
+grep -m 6 -E "tts ai (stream )?complete:" logcat-tts.txt || true
 if [ "${AI_STREAM_OK:-0}" = "0" ]; then
   echo "::error::LIVE SMART AI ROUTER NARRATION DID NOT COMPLETE DURING EMULATOR TTS TEST"
   exit 1

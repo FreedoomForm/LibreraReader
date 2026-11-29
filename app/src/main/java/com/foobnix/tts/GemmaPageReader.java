@@ -2074,7 +2074,7 @@ public final class GemmaPageReader {
                         if (statusCode >= 200 && statusCode < 300) {
                             PageResult parsed = streamParser.buildFinalResult();
                             if (parsed != null && !parsed.segments.isEmpty()) {
-                                diagLog("tts ai complete: provider=" + cand.provider + " model=" + routedModel
+                                diagLog("tts ai stream complete: provider=" + cand.provider + " model=" + routedModel
                                         + " page=" + pageNumber + " segments=" + parsed.segments.size() + " wave=" + wave);
                                 if (isZai || routedModel.contains("glm")) {
                                     diagLog("tts zai complete: model=" + ZAI_MODEL_ID + " page=" + pageNumber

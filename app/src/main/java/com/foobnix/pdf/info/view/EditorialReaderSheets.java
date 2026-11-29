@@ -634,8 +634,8 @@ public final class EditorialReaderSheets {
         // Background Music & Atmospheric Soundscape (AI Scene Director + 16 studio tracks)
         addEditorialToggleRow(activity, col,
                 ru ? "Фоновая музыка для чтеца" : "Narrator Background Music",
-                ru ? "ИИ-режиссёр (GLM / Gemma) сам выбирает фоновую музыку и атмосферу под каждую сцену"
-                        : "AI Director (GLM / Gemma) dynamically selects ambient music & soundscapes for each scene",
+                ru ? "Умный ИИ-режиссёр сам выбирает фоновую музыку и атмосферу под каждую сцену"
+                        : "Smart AI Director dynamically selects ambient music & soundscapes for each scene",
                 AppState.get().ttsBgMusicEnabled,
                 new ResultResponse<Boolean>() {
                     @Override public boolean onResultRecive(Boolean checked) {
