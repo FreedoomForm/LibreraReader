@@ -1256,7 +1256,7 @@ public class TtsMarkerAndVoiceFilterTest {
         assertEquals("ru", parsed.languageCode);
         assertEquals("ru-RU-DmitryNeural", parsed.recommendedVoice);
         assertEquals(1, parsed.segments.size());
-        assertTrue(parsed.segments.get(0).spokenText.contains("Двадцать четвёртого февраля"));
+        assertTrue(parsed.segments.get(0).text.contains("Двадцать четвёртого февраля"));
 
         // Verify Z.ai SSE chunk parsing (choices[0].delta.content + [DONE])
         final List<GemmaPageReader.Segment> streamed = new ArrayList<GemmaPageReader.Segment>();
@@ -1281,7 +1281,7 @@ public class TtsMarkerAndVoiceFilterTest {
         sseParser.feedSseDataLine("data: [DONE]");
         assertEquals("ru-RU-SvetlanaNeural", headerVoice[0]);
         assertEquals(1, streamed.size());
-        assertEquals("Дозорный Нотр-Дам-де-ла-Гард подал сигнал.", streamed.get(0).spokenText);
+        assertEquals("Дозорный Нотр-Дам-де-ла-Гард подал сигнал.", streamed.get(0).text);
     }
 
     @Test
