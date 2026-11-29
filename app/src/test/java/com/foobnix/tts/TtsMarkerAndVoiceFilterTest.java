@@ -733,12 +733,13 @@ public class TtsMarkerAndVoiceFilterTest {
         assertEquals(1, clausesTail.size());
         assertEquals("Давай разберём этот момент прямо здесь", clausesTail.get(0));
 
-        // Verify 16kHz mono PCM -> RIFF WAV framing
-        byte[] wav = GemmaLiveTalkController.wrapPcm16kMonoAsWav(new byte[3200]);
-        assertEquals(3244, wav.length);
-        assertEquals('R', wav[0]);
-        assertEquals('I', wav[1]);
-        assertEquals('F', wav[2]);
-        assertEquals('F', wav[3]);
+        // Verify pure Gemma-only endpoint & Android SpeechRecognizer BCP-47 language resolution
+        // (zero calls to gemini-3.5-transcribe-live or any gemini-* model!)
+        assertTrue(GemmaLiveTalkController.GEMMA_ONLY_STREAM_ENDPOINT.contains("gemma-4-26b-a4b-it:streamGenerateContent?alt=sse"));
+        assertFalse(GemmaLiveTalkController.GEMMA_ONLY_STREAM_ENDPOINT.contains("gemini-"));
+        assertEquals("ru-RU", GemmaLiveTalkController.resolveSpeechRecognizerLocaleTag("ru", java.util.Locale.US));
+        assertEquals("en-US", GemmaLiveTalkController.resolveSpeechRecognizerLocaleTag("en", java.util.Locale.US));
+        assertEquals("uk-UA", GemmaLiveTalkController.resolveSpeechRecognizerLocaleTag("uk", java.util.Locale.US));
+        assertEquals("uz-UZ", GemmaLiveTalkController.resolveSpeechRecognizerLocaleTag("uz", java.util.Locale.US));
     }
 }

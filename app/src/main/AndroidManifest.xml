@@ -36,6 +36,12 @@
         <intent>
             <action android:name="android.intent.action.TTS_SERVICE" />
         </intent>
+        <intent>
+            <action android:name="android.speech.RecognitionService" />
+        </intent>
+        <intent>
+            <action android:name="android.speech.action.RECOGNIZE_SPEECH" />
+        </intent>
         <!-- The paid app, looked for by name to keep the ads out of this one while it is
              installed. Since Android 11 another app's package cannot be looked up unless it is
              named here, and the look-up came back empty on every such device. -->
