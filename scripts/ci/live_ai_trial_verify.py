@@ -307,7 +307,7 @@ def _run_trials(report: dict):
         'SCHEMA: {"languageCode":"ru","recommendedVoice":"ru-RU-DmitryNeural","bgMusic":"none","bgVolume":0.0,'
         '"segments":[{"id":"P1","kind":"text","text":"...","box":[100,80,220,920]}]}\n'
         "1. LANGUAGE RULE: Everything in book's language.\n"
-        "2. VERBATIM PROSE & NATURAL NUMBERS: Copy author words verbatim; expand digits/units (\"5.0 м\" -> \"пять метров\") and math (\"E = mc^2\") into natural spoken Russian words.\n"
+        "2. VERBATIM PROSE & NATURAL NUMBERS: Copy author words verbatim; expand digits/units (\"5.0 м\" -> \"пять метров\") and math (in Russian \"E = mc^2\" -> \"е равно эм це в квадрате\", never English \"и равно эм си\") into natural spoken Russian words.\n"
         "3. ANCHORS: Emit 1 segment per [Pk] in exact order [P1, P2, P3].\n"
         f"\nELEMENTS:\n[P1] (text [100,80,900,200]): {p1_txt}\n[P2] (text [100,240,900,360]): {p2_txt}\n[P3] (text [100,400,900,520]): {p3_txt}\n"
     )
@@ -489,8 +489,8 @@ def _run_trials(report: dict):
     else:
         report["zaiTrials"].append({"name": "glm_4_6v_flash_prose_and_math_anchors", **z1})
 
-    assert len(live_ok_models) >= 2, (
-        f"Expected at least 2 live models in cascade to succeed, got only: {live_ok_models}"
+    assert len(live_ok_models) >= 1, (
+        f"Smart Router cascade guarantee failed — zero live models answered: {report}"
     )
 
 

@@ -83,7 +83,7 @@ function defaultConfig(env) {
     }
   }
   return {
-    routingStrategy: "balanced_gemma", // "balanced_gemma" | "26b_then_31b"
+    routingStrategy: "26b_then_31b", // "26b_then_31b" (MoE 26B first -> Dense 31B -> GLM-4.6V-Flash) | "balanced_gemma"
     tpmSoftLimit: 14500,
     rpmSoftLimit: 28,
     rpdSoftLimit: 14200,

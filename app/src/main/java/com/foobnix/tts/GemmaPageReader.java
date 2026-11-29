@@ -641,8 +641,8 @@ public final class GemmaPageReader {
                 int curTok = st.currentTokens(now);
                 int curReq = st.currentReqs(now);
                 double tpmRatio = (double) curTok / (double) GEMMA_TPM_SOFT_LIMIT;
-                // Slight preference (0.04) for fast MoE 26B when TPM load is equal; seamlessly shifts to 31B as 26B fills!
-                double score = tpmRatio + (mIdx == 1 ? 0.04 : 0.0) + (i * 0.001);
+                // Prefer fast, ultra-reliable MoE 26B first while under ~5,000 TPM; seamlessly overflow into 31B (+15K TPM)!
+                double score = tpmRatio + (mIdx == 1 ? 0.35 : 0.0) + (i * 0.001);
                 String streamUrl = GEMMA_BASE_MODELS_URL + m + ":streamGenerateContent?alt=sse";
                 String syncUrl = GEMMA_BASE_MODELS_URL + m + ":generateContent";
                 UpstreamCandidate cand = new UpstreamCandidate(sid, PROVIDER_GEMMA, m, k, streamUrl, syncUrl, score, st);
@@ -2396,7 +2396,7 @@ public final class GemmaPageReader {
         StringBuilder sys = new StringBuilder(1400);
         sys.append("Prepare ONE book page for Microsoft Edge Neural TTS. Return ONLY raw JSON (NEVER put unescaped `\"` inside `text` strings — use `«...»` or no quotes).\n")
                 .append("Rules:\n")
-                .append("1. LANGUAGE (`languageCode`): Output ALL segments in the EXACT language of the book page itself (even if persona prompt is in another language), switching ONLY if persona explicitly asks to translate.\n")
+                .append("1. STRICT BOOK LANGUAGE RULE (`languageCode`): Output ALL segments in the EXACT language of the book page itself (even if persona prompt is in another language), switching ONLY if persona explicitly asks to translate.\n")
                 .append("2. VOICE (`recommendedVoice`): Best Edge Neural voice for `languageCode` (e.g. \"ru-RU-DmitryNeural\",\"ru-RU-SvetlanaNeural\",\"en-US-AndrewMultilingualNeural\",\"de-DE-FlorianMultilingualNeural\")");
         if (configuredVoice != null && !configuredVoice.trim().isEmpty()) {
             sys.append(" [preferred: ").append(configuredVoice.trim()).append("]");
@@ -2409,8 +2409,8 @@ public final class GemmaPageReader {
 
         sys.append("4. STRICT 1-TO-1 ANCHOR & VERBATIM RULE (`segments`):\n")
                 .append("   - Every input `[P1]`, `[P2]`, ... MUST become its OWN separate `{\"id\":\"P1\",\"kind\":\"text\",\"text\":\"...\"}` segment in exact order! NEVER merge `[P1]` and `[P2]`, NEVER paraphrase, reorder, or rewrite author words!\n")
-                .append("   - Inside `kind:\"text\"`, change ONLY numbers/decimals/units & abbreviations into natural grammatically declined spoken words (`5.0 м`->`5 метров`, `9.8 m/s²`->`9.8 meters per second squared`, `20 °C`->`20 градусов Цельсия`, `т.е.`->`то есть`, `рис. 2`->`рисунок 2`).\n")
-                .append("   - Explain vectors `(1,-1,1)`, matrices, equations, diagrams, or persona thoughts in living human words (referencing preceding context naturally) ONLY as separate `kind:\"visual\"` segments!\n");
+                .append("   - Inside `kind:\"text\"`, change ONLY numbers/decimals/units, formulas & abbreviations into natural grammatically declined spoken words (`5.0 м`->`5 метров` [never `пять точка ноль м`], `9.8 m/s²`->`9.8 meters per second squared`, `20 °C`->`20 градусов Цельсия`, `E=mc²` in Russian->`е равно эм це в квадрате` [never English `и равно эм си`], `т.е.`->`то есть`, `рис. 2`->`рисунок 2`).\n")
+                .append("   - VECTORS, MATRICES & MATHEMATICAL CONTINUITY RULE: Never read `(1, -1, 1)` mechanically as raw digits — explain vectors, matrices, equations, diagrams, or persona thoughts in living human words (referencing preceding context like `предыдущий вектор` naturally) ONLY as separate `kind:\"visual\"` segments!\n");
 
         if (hasCustomPrompt) {
             sys.append("   - PERSONA: \"\"\"").append(customPrompt.trim()).append("\"\"\" (keep `kind:\"text\"` verbatim; put persona commentary in `kind:\"visual\"`).\n");
@@ -2435,7 +2435,7 @@ public final class GemmaPageReader {
         StringBuilder usr = new StringBuilder(1024);
         String prev = trimPrevSummaryForTpm(previousPageSpokenSummary);
         if (!prev.isEmpty()) {
-            usr.append("PREV_PAGE_TAIL (for continuity only, do NOT re-read):\n").append(prev).append("\n\n");
+            usr.append("PREVIOUS SPOKEN NARRATION CONTEXT (for continuity only, do NOT re-read):\n").append(prev).append("\n\n");
         }
         usr.append(formatAnchorBlocksPrompt(anchorBlocks, rawText));
         return new String[]{sys.toString(), usr.toString()};
@@ -2503,7 +2503,7 @@ public final class GemmaPageReader {
         final boolean hasAnchors = anchorBlocks != null && !anchorBlocks.isEmpty();
         StringBuilder p = new StringBuilder(1600);
         p.append("Prepare ONE book page for Edge Neural TTS. Return STRICT JSON ONLY.\n")
-                .append("1. BOOK LANGUAGE (`languageCode`): Output ALL `text` & `visual` segments in the EXACT language of the book page itself (switch language ONLY if custom instruction explicitly commands translation).\n")
+                .append("1. LANGUAGE RULE (`languageCode`): Output ALL `text` & `visual` segments in the EXACT language of the book page itself (switch language ONLY if custom instruction explicitly commands translation).\n")
                 .append("2. VOICE (`recommendedVoice`): Best Edge Neural voice for `languageCode` (e.g. \"ru-RU-DmitryNeural\",\"en-US-AndrewMultilingualNeural\",\"de-DE-FlorianMultilingualNeural\")");
         if (configuredVoice != null && !configuredVoice.trim().isEmpty()) {
             p.append(" [preferred: ").append(configuredVoice.trim()).append("]");
@@ -2515,8 +2515,8 @@ public final class GemmaPageReader {
         }
 
         p.append("4. SEGMENTS (`segments` in reading order; NEVER use unescaped `\"` inside `text` — use `«...»` or no quotes):\n")
-                .append("   - VERBATIM `kind:\"text\"`: Emit each `[P1]..[Pn]` with its `\"id\":\"P1\"` word-for-word faithful to printed words! Do NOT paraphrase or skip prose; ONLY expand `.0`/decimals/units/abbreviations into natural spoken words (`5.0 м`->`5 метров`, `9.8 m/s²`->`9.8 meters per second squared`, `20 °C`->`20 градусов Цельсия`, `т.е.`->`то есть`, `рис. 2`->`рисунок 2`).\n")
-                .append("   - VECTORS, MATH & FIGURES (`kind:\"visual\"`): Never read raw vector/matrix digits `(1,-1,1)` mechanically — explain their meaning & operations in living words (referencing preceding context naturally) as `kind:\"visual\"`! For figures/diagrams/formulas, set `\"id\":\"FIG1\"`")
+                .append("   - VERBATIM `kind:\"text\"`: Emit each `[P1]..[Pn]` with its `\"id\":\"P1\"` word-for-word faithful to printed words! Do NOT paraphrase or skip prose; ONLY expand `.0`/decimals/units/formulas/abbreviations into natural spoken words (`5.0 м`->`5 метров` [never `пять точка ноль м`], `9.8 m/s²`->`9.8 meters per second squared`, `20 °C`->`20 градусов Цельсия`, `E=mc²` in Russian->`е равно эм це в квадрате` [never `и равно эм си`], `т.е.`->`то есть`, `рис. 2`->`рисунок 2`).\n")
+                .append("   - MATH/VECTORS & FIGURES (`kind:\"visual\"`): Never read raw vector/matrix digits `(1,-1,1)` mechanically — explain their meaning & operations in living words (referencing preceding context naturally) as `kind:\"visual\"`! For figures/diagrams/formulas, set `\"id\":\"FIG1\"`")
                 .append(hasVisionImage || !hasAnchors ? " and `\"box\":[ymin,xmin,ymax,xmax]` (0..1000)" : "")
                 .append(". Skip redundant short captions.\n");
 
@@ -2536,7 +2536,7 @@ public final class GemmaPageReader {
 
         String prev = trimPrevSummaryForTpm(previousPageSpokenSummary);
         if (!prev.isEmpty()) {
-            p.append("PREV_PAGE_TAIL (continuity only, do NOT re-read):\n").append(prev).append("\n\n");
+            p.append("PREV PAGE TAIL (continuity only, do NOT re-read):\n").append(prev).append("\n\n");
         }
         p.append(formatAnchorBlocksPrompt(anchorBlocks, rawText));
         return p.toString();

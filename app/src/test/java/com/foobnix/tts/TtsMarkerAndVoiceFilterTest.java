@@ -541,12 +541,15 @@ public class TtsMarkerAndVoiceFilterTest {
         }
 
         // 2. Verify 15K-TPM BgMusic prompt optimization: 0 tokens when off/fixed, compact 16-ID catalog when auto!
+        boolean prevBgEnabled = com.foobnix.model.AppState.get().ttsBgMusicEnabled;
         String prevBgMode = com.foobnix.model.AppState.get().ttsBgMusicMode;
         try {
+            com.foobnix.model.AppState.get().ttsBgMusicEnabled = false;
             com.foobnix.model.AppState.get().ttsBgMusicMode = NarratorMusicCatalog.MODE_OFF;
             assertEquals("BgMusic prompt section must be 0 tokens when music is OFF",
                     "", NarratorMusicCatalog.buildGemmaPromptSection());
 
+            com.foobnix.model.AppState.get().ttsBgMusicEnabled = true;
             com.foobnix.model.AppState.get().ttsBgMusicMode = NarratorMusicCatalog.MODE_AUTO;
             String reqJson = GemmaPageReader.buildRequestJson(
                     null, "Шерлок Холмс взглянул на письмо при свете камина, но внезапно за окном грянула гроза.", "", "", "");
@@ -557,6 +560,7 @@ public class TtsMarkerAndVoiceFilterTest {
             assertTrue(reqJson.contains("satie_gymnopedie"));
             assertTrue(reqJson.contains("contemplative_piano"));
         } finally {
+            com.foobnix.model.AppState.get().ttsBgMusicEnabled = prevBgEnabled;
             com.foobnix.model.AppState.get().ttsBgMusicMode = prevBgMode;
         }
 
