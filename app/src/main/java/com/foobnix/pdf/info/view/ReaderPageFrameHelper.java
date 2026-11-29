@@ -85,61 +85,82 @@ public final class ReaderPageFrameHelper {
                 && ttsHybridRoot != null
                 && ttsHybridRoot.getVisibility() == View.VISIBLE;
 
-        final int prevExtraTop = getIntTag(headerRow, TAG_APPLIED_EXTRA_TOP);
-        final int prevExtraBot = getIntTag(ttsHybridRoot, TAG_APPLIED_EXTRA_BOT);
+        final int baseHeaderRowH = Dips.dpToPx(52);
+        final int wSpec = View.MeasureSpec.makeMeasureSpec(parentW, View.MeasureSpec.EXACTLY);
+        final int hSpec = View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED);
 
         int minTopH = 0;
         if (topVisible) {
-            int measuredTop = measureBaseHeight(topContainer != null ? topContainer : editorialHeader, parentW);
-            minTopH = Math.max(Dips.dpToPx(53), measuredTop - prevExtraTop);
+            View topRoot = topContainer != null ? topContainer : editorialHeader;
+            if (topRoot.getHeight() > 0 && headerRow != null && headerRow.getHeight() > 0) {
+                int otherTopH = Math.max(0, topRoot.getHeight() - headerRow.getHeight());
+                minTopH = baseHeaderRowH + otherTopH;
+            } else {
+                topRoot.measure(wSpec, hSpec);
+                minTopH = Math.max(baseHeaderRowH, topRoot.getMeasuredHeight());
+            }
         }
 
         int minBotH = 0;
-        if (botVisible) {
-            int measuredBot = measureBaseHeight(ttsActive, parentW);
-            minBotH = Math.max(Dips.dpToPx(136), measuredBot - prevExtraBot);
+        if (botVisible && ttsHybridRoot != null) {
+            ViewGroup.LayoutParams curBotLp = ttsHybridRoot.getLayoutParams();
+            int cachedNaturalH = getIntTag(ttsHybridRoot, TAG_APPLIED_EXTRA_BOT);
+            if (curBotLp != null
+                    && curBotLp.height == ViewGroup.LayoutParams.WRAP_CONTENT
+                    && ttsHybridRoot.getHeight() > 0) {
+                minBotH = ttsHybridRoot.getHeight();
+                ttsHybridRoot.setTag(TAG_APPLIED_EXTRA_BOT, Integer.valueOf(minBotH));
+            } else if (cachedNaturalH > 0) {
+                minBotH = cachedNaturalH;
+            } else {
+                ttsHybridRoot.measure(wSpec, hSpec);
+                minBotH = Math.max(Dips.dpToPx(136), ttsHybridRoot.getMeasuredHeight());
+                ttsHybridRoot.setTag(TAG_APPLIED_EXTRA_BOT, Integer.valueOf(minBotH));
+            }
         }
-
-        int targetExtraTop = 0;
-        int targetExtraBot = 0;
 
         float aspect = resolveFixedPageAspectRatio(activity, dc);
         int[] extras = computeDynamicPanelExtras(
                 parentW, parentH, minTopH, minBotH, topVisible, botVisible, aspect);
-        targetExtraTop = extras[0];
-        targetExtraBot = extras[1];
+        int targetExtraTop = extras[0];
+        int targetExtraBot = extras[1];
 
         boolean changed = false;
-        if (headerRow != null && Math.abs(targetExtraTop - prevExtraTop) > 1) {
-            int padTop = targetExtraTop / 2;
-            int padBottom = targetExtraTop - padTop;
-            headerRow.setPadding(
-                    headerRow.getPaddingLeft(),
-                    padTop,
-                    headerRow.getPaddingRight(),
-                    padBottom);
-            headerRow.setTag(TAG_APPLIED_EXTRA_TOP, Integer.valueOf(targetExtraTop));
-            changed = true;
+        if (headerRow != null && headerRow.getLayoutParams() != null) {
+            int desiredRowH = baseHeaderRowH + targetExtraTop;
+            ViewGroup.LayoutParams rowLp = headerRow.getLayoutParams();
+            if (Math.abs(rowLp.height - desiredRowH) > 1) {
+                rowLp.height = desiredRowH;
+                headerRow.setLayoutParams(rowLp);
+                changed = true;
+            }
         }
 
-        if (ttsHybridRoot != null && Math.abs(targetExtraBot - prevExtraBot) > 1) {
-            int basePadTop = Dips.dpToPx(8);
-            int basePadBot = Dips.dpToPx(10);
-            int extraTopHalf = targetExtraBot / 2;
-            int extraBotHalf = targetExtraBot - extraTopHalf;
-            ttsHybridRoot.setPadding(
-                    ttsHybridRoot.getPaddingLeft(),
-                    basePadTop + extraTopHalf,
-                    ttsHybridRoot.getPaddingRight(),
-                    basePadBot + extraBotHalf);
-            ttsHybridRoot.setTag(TAG_APPLIED_EXTRA_BOT, Integer.valueOf(targetExtraBot));
-            changed = true;
+        if (ttsHybridRoot != null && ttsHybridRoot.getLayoutParams() != null) {
+            int desiredBotLpH = targetExtraBot > 0
+                    ? (minBotH + targetExtraBot)
+                    : ViewGroup.LayoutParams.WRAP_CONTENT;
+            ViewGroup.LayoutParams botLp = ttsHybridRoot.getLayoutParams();
+            boolean differs = (desiredBotLpH == ViewGroup.LayoutParams.WRAP_CONTENT)
+                    ? (botLp.height != ViewGroup.LayoutParams.WRAP_CONTENT)
+                    : (Math.abs(botLp.height - desiredBotLpH) > 1);
+            if (differs) {
+                botLp.height = desiredBotLpH;
+                ttsHybridRoot.setLayoutParams(botLp);
+                changed = true;
+            }
         }
 
         if (changed) {
+            if (topContainer != null) {
+                topContainer.requestLayout();
+            }
+            if (ttsActive != null) {
+                ttsActive.requestLayout();
+            }
             parentParent.requestLayout();
             LOG.d("ReaderPageFrameHelper", "Synced dynamic bars extraTop=", targetExtraTop,
-                    "extraBot=", targetExtraBot, "parent=", parentW, "x", parentH);
+                    "extraBot=", targetExtraBot, "aspect=", aspect, "parent=", parentW, "x", parentH);
         }
 
         // Keep FloatingPageNotesCard (Live Talk / Notes) anchored cleanly above dynamic bottom dock

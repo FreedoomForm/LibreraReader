@@ -6,7 +6,7 @@
     android:background="@drawable/bg_tts_player_sheet"
     android:clickable="true"
     android:elevation="12dp"
-    android:gravity="center_horizontal"
+    android:gravity="center"
     android:orientation="vertical"
     android:paddingLeft="16dip"
     android:paddingTop="8dip"
