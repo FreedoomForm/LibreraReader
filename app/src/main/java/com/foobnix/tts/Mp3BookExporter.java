@@ -577,7 +577,7 @@ public final class Mp3BookExporter {
                                                     ? seg.filter : VoiceFilterEngine.Params.NEUTRAL;
                                             if (options.useVoiceFilter && activeVf != null && !activeVf.isDspNeutral()) {
                                                 VoiceFilterEngine.PcmDspChain dsp =
-                                                        new VoiceFilterEngine.PcmDspChain(TARGET_SAMPLE_RATE, activeVf);
+                                                        new VoiceFilterEngine.PcmDspChain(activeVf, TARGET_SAMPLE_RATE);
                                                 dsp.processInPlace(voiceMono, 0, voiceMono.length, 1);
                                             }
                                             if (options.useBgMusic) {
@@ -762,8 +762,7 @@ public final class Mp3BookExporter {
                     if (seg == null || TxtUtils.isEmpty(seg.text)) continue;
                     String v = EdgeTtsClient.resolveVoice(
                             options.voiceId, res.languageCode, res.recommendedVoice, seg.text);
-                    VoiceFilterEngine.Params segVf = (options.useVoiceFilter && seg.voiceFilter != null)
-                            ? seg.voiceFilter : pageVf;
+                    VoiceFilterEngine.Params segVf = pageVf;
                     float rate = Math.max(0.25f, Math.min(2.5f,
                             options.speed * (segVf != null ? segVf.rate : 1.0f)));
                     float pitch = Math.max(0.5f, Math.min(2.0f,
