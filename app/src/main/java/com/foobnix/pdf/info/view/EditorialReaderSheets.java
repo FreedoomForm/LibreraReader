@@ -15,6 +15,7 @@ import android.os.Looper;
 import android.text.Editable;
 import android.text.TextWatcher;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
@@ -36,6 +37,7 @@ import android.widget.Toast;
 
 import com.foobnix.android.utils.Dips;
 import com.foobnix.android.utils.Keyboards;
+import com.foobnix.android.utils.MyMath;
 import com.foobnix.android.utils.ResultResponse;
 import com.foobnix.android.utils.TxtUtils;
 import com.foobnix.model.AppBookmark;
@@ -52,11 +54,18 @@ import com.foobnix.pdf.info.presentation.PageThumbnailAdapter;
 import com.foobnix.pdf.info.wrapper.DocumentController;
 import com.foobnix.pdf.info.wrapper.MagicHelper;
 import com.foobnix.sys.TempHolder;
+import com.foobnix.tts.GemmaLiveTalkController;
 import com.foobnix.tts.GemmaPageReader;
+import com.foobnix.tts.GemmaVoicePersona;
+import com.foobnix.tts.MessagePageNumber;
 import com.foobnix.tts.TTSEngine;
 import com.foobnix.tts.TTSService;
 import com.foobnix.tts.TtsPageDiskCache;
 import com.foobnix.tts.VoiceSelectorDialog;
+
+import org.greenrobot.eventbus.EventBus;
+import org.greenrobot.eventbus.Subscribe;
+import org.greenrobot.eventbus.ThreadMode;
 
 import java.io.File;
 import java.text.DateFormat;
@@ -1053,138 +1062,629 @@ public final class EditorialReaderSheets {
     }
 
     // =============================================================================================
-    // MODAL 4: BOOKMARKS (Screenshot 09-12-39) — Dusty-Rose Header + Bookmark Cards
+    // MODAL 4: COMPACT BOTTOM-RIGHT NOTES & LIVE AI CONVERSATION WINDOW
+    // Positioned compactly at bottom-right above the TTS dock (non-dimming, non-blocking, draggable,
+    // collapsible, and auto-dodging highlighted book illustrations) while persisting all page
+    // conversations in BookmarksData!
     // =============================================================================================
     public static void showBookmarksModal(final Activity activity,
                                           final DocumentController dc,
                                           final Runnable onRefreshUI) {
         if (activity == null || dc == null || activity.isFinishing()) return;
 
-        final Dialog dlg = new Dialog(activity);
-        dlg.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        final View contentView = activity.findViewById(android.R.id.content);
+        if (!(contentView instanceof ViewGroup)) {
+            return;
+        }
+        final ViewGroup contentRoot = (ViewGroup) contentView;
 
-        LinearLayout card = createRoseModalShell(activity, activity.getString(R.string.bookmarks), dlg);
-
-        final List<AppBookmark> bookmarks = new ArrayList<AppBookmark>();
-        if (dc.getCurrentBook() != null) {
-            bookmarks.addAll(BookmarksData.get().getBookmarksByBook(dc.getCurrentBook()));
+        View existing = contentRoot.findViewById(R.id.editorialNotesOverlayCard);
+        if (existing instanceof FloatingPageNotesCard) {
+            FloatingPageNotesCard existingCard = (FloatingPageNotesCard) existing;
+            existingCard.bindController(dc, onRefreshUI);
+            existingCard.setMinimized(false);
+            existingCard.refreshAll();
+            existingCard.bringToFront();
+            return;
         }
 
-        // Top "+ Add Bookmark" action bar
-        LinearLayout topAction = new LinearLayout(activity);
-        topAction.setOrientation(LinearLayout.HORIZONTAL);
-        topAction.setGravity(Gravity.CENTER_VERTICAL);
-        topAction.setPadding(Dips.dpToPx(18), Dips.dpToPx(12), Dips.dpToPx(18), Dips.dpToPx(6));
+        final FloatingPageNotesCard notesCard = new FloatingPageNotesCard(activity, dc, onRefreshUI);
+        int cardWidth = Math.min(Dips.dpToPx(302), (int) (Dips.screenWidth() * 0.76f));
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
+                cardWidth,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM | Gravity.END);
+        lp.rightMargin = Dips.dpToPx(10);
+        lp.bottomMargin = Dips.dpToPx(164);
+        contentRoot.addView(notesCard, lp);
+        notesCard.bringToFront();
+    }
 
-        final TextView countTv = new TextView(activity);
-        countTv.setText(bookmarks.size() + " saved");
-        countTv.setTypeface(Typeface.SERIF, Typeface.NORMAL);
-        countTv.setTextSize(13.5f);
-        countTv.setTextColor(INK_SUB);
-        topAction.addView(countTv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+    public static final class FloatingPageNotesCard extends LinearLayout {
+        private final Activity activity;
+        private DocumentController dc;
+        private Runnable onRefreshUI;
 
-        TextView addBtn = new TextView(activity);
-        addBtn.setText("+ Bookmark current page");
-        addBtn.setTypeface(Typeface.SERIF, Typeface.BOLD);
-        addBtn.setTextSize(13.5f);
-        addBtn.setTextColor(ROSE);
-        topAction.addView(addBtn);
-        card.addView(topAction);
+        private final TextView headerTitleTv;
+        private final TextView minimizeBtn;
+        private final LinearLayout bodyContainer;
 
-        ListView listView = new ListView(activity);
-        listView.setDivider(new ColorDrawable(Color.TRANSPARENT));
-        listView.setDividerHeight(Dips.dpToPx(8));
-        listView.setPadding(Dips.dpToPx(16), Dips.dpToPx(8), Dips.dpToPx(16), Dips.dpToPx(16));
+        // Live voice conversation section
+        private final LinearLayout liveSection;
+        private final View liveDotView;
+        private final TextView liveStatusTv;
+        private final TextView sendNowBtn;
+        private final TextView liveUserTv;
+        private final TextView liveAiTv;
 
-        final BaseAdapter bAdapter = new BaseAdapter() {
-            @Override public int getCount() { return bookmarks.size(); }
-            @Override public Object getItem(int p) { return bookmarks.get(p); }
-            @Override public long getItemId(int p) { return p; }
-            @Override public View getView(int p, View cv, ViewGroup parent) {
-                final AppBookmark bm = bookmarks.get(p);
-                final int pageNum = dc.getBookmarkPage(bm);
+        // Saved bookmarks / page notes section
+        private final TextView countTv;
+        private final ListView listView;
+        private final BaseAdapter bAdapter;
+        private final List<AppBookmark> bookmarks = new ArrayList<AppBookmark>();
+        private long expandedBookmarkTime = -1L;
 
-                LinearLayout row = new LinearLayout(activity);
-                row.setOrientation(LinearLayout.HORIZONTAL);
-                row.setGravity(Gravity.CENTER_VERTICAL);
-                row.setPadding(Dips.dpToPx(14), Dips.dpToPx(12), Dips.dpToPx(12), Dips.dpToPx(12));
-                GradientDrawable rBg = new GradientDrawable();
-                rBg.setColor(Color.WHITE);
-                rBg.setCornerRadius(Dips.dpToPx(14));
-                rBg.setStroke(Dips.dpToPx(1), DIVIDER);
-                row.setBackground(rBg);
+        private boolean minimized = false;
+        private boolean manuallyDragged = false;
+        private float dragDownRawX;
+        private float dragDownRawY;
+        private float startTransX;
+        private float startTransY;
 
-                ImageView bIcon = new ImageView(activity);
-                bIcon.setImageResource(R.drawable.glyphicons_73_bookmark);
-                TintUtil.setTintImageNoAlpha(bIcon, ROSE);
-                LinearLayout.LayoutParams iLp = new LinearLayout.LayoutParams(Dips.dpToPx(20), Dips.dpToPx(20));
-                iLp.rightMargin = Dips.dpToPx(12);
-                row.addView(bIcon, iLp);
+        FloatingPageNotesCard(final Activity activity, DocumentController dc, Runnable onRefreshUI) {
+            super(activity);
+            this.activity = activity;
+            this.dc = dc;
+            this.onRefreshUI = onRefreshUI;
 
-                LinearLayout col = new LinearLayout(activity);
-                col.setOrientation(LinearLayout.VERTICAL);
-                TextView pTitle = new TextView(activity);
-                pTitle.setText("Page " + pageNum);
-                pTitle.setTypeface(Typeface.SERIF, Typeface.BOLD);
-                pTitle.setTextSize(15f);
-                pTitle.setTextColor(INK);
-
-                TextView sub = new TextView(activity);
-                String snippet = TxtUtils.isEmpty(bm.getText()) ? DateFormat.getDateInstance().format(new Date(bm.getTime())) : bm.getText();
-                sub.setText(snippet);
-                sub.setTypeface(Typeface.SERIF, Typeface.NORMAL);
-                sub.setTextSize(13f);
-                sub.setTextColor(INK_SUB);
-                sub.setMaxLines(2);
-
-                col.addView(pTitle);
-                col.addView(sub);
-                row.addView(col, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-                ImageView del = new ImageView(activity);
-                del.setImageResource(R.drawable.ic_editorial_trash);
-                TintUtil.setTintImageNoAlpha(del, INK_SUB);
-                int pad = Dips.dpToPx(6);
-                del.setPadding(pad, pad, pad, pad);
-                del.setOnClickListener(new View.OnClickListener() {
-                    @Override public void onClick(View v) {
-                        BookmarksData.get().remove(bm);
-                        bookmarks.remove(bm);
-                        countTv.setText(bookmarks.size() + " saved");
-                        notifyDataSetChanged();
-                        if (onRefreshUI != null) onRefreshUI.run();
-                    }
-                });
-                row.addView(del, new LinearLayout.LayoutParams(Dips.dpToPx(32), Dips.dpToPx(32)));
-
-                row.setOnClickListener(new View.OnClickListener() {
-                    @Override public void onClick(View v) {
-                        dc.onGoToPage(pageNum);
-                        dlg.dismiss();
-                    }
-                });
-                return row;
+            setId(R.id.editorialNotesOverlayCard);
+            setTag("no_tint");
+            setOrientation(VERTICAL);
+            setClickable(true);
+            if (Build.VERSION.SDK_INT >= 21) {
+                setElevation(Dips.dpToPx(16));
+                setClipToOutline(true);
             }
-        };
-        listView.setAdapter(bAdapter);
 
-        addBtn.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) {
-                TTSEngine.fastTTSBookmakr(dc);
-                bookmarks.clear();
-                if (dc.getCurrentBook() != null) {
-                    bookmarks.addAll(BookmarksData.get().getBookmarksByBook(dc.getCurrentBook()));
+            GradientDrawable cardBg = new GradientDrawable();
+            cardBg.setColor(CREAM);
+            cardBg.setCornerRadius(Dips.dpToPx(18));
+            cardBg.setStroke(Dips.dpToPx(1), Color.parseColor("#DECACF"));
+            setBackground(cardBg);
+
+            // 1. Compact Draggable Dusty-Rose Header (#B46973)
+            LinearLayout header = new LinearLayout(activity);
+            header.setOrientation(HORIZONTAL);
+            header.setGravity(Gravity.CENTER_VERTICAL);
+            GradientDrawable hBg = new GradientDrawable();
+            hBg.setColor(ROSE);
+            float r = Dips.dpToPx(18);
+            hBg.setCornerRadii(new float[]{r, r, r, r, 0, 0, 0, 0});
+            header.setBackground(hBg);
+            header.setPadding(Dips.dpToPx(12), Dips.dpToPx(8), Dips.dpToPx(8), Dips.dpToPx(8));
+
+            headerTitleTv = new TextView(activity);
+            headerTitleTv.setTypeface(Typeface.SERIF, Typeface.BOLD);
+            headerTitleTv.setTextSize(14f);
+            headerTitleTv.setTextColor(Color.WHITE);
+            headerTitleTv.setSingleLine(true);
+            header.addView(headerTitleTv, new LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+            minimizeBtn = new TextView(activity);
+            minimizeBtn.setId(R.id.editorialNotesMinimizeBtn);
+            minimizeBtn.setText("—");
+            minimizeBtn.setGravity(Gravity.CENTER);
+            minimizeBtn.setTextColor(Color.WHITE);
+            minimizeBtn.setTextSize(14f);
+            minimizeBtn.setTypeface(Typeface.DEFAULT_BOLD);
+            minimizeBtn.setOnClickListener(new OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    setMinimized(!minimized);
                 }
-                countTv.setText(bookmarks.size() + " saved");
-                bAdapter.notifyDataSetChanged();
-                if (onRefreshUI != null) onRefreshUI.run();
+            });
+            header.addView(minimizeBtn, new LayoutParams(Dips.dpToPx(28), Dips.dpToPx(28)));
+
+            ImageView closeBtn = new ImageView(activity);
+            closeBtn.setId(R.id.editorialNotesCloseBtn);
+            closeBtn.setImageResource(R.drawable.ic_editorial_close);
+            closeBtn.setContentDescription("Close modal");
+            TintUtil.setTintImageNoAlpha(closeBtn, Color.WHITE);
+            int cPad = Dips.dpToPx(5);
+            closeBtn.setPadding(cPad, cPad, cPad, cPad);
+            closeBtn.setOnClickListener(new OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    dismissOverlay();
+                }
+            });
+            header.addView(closeBtn, new LayoutParams(Dips.dpToPx(28), Dips.dpToPx(28)));
+
+            // Drag gesture on header so the user can reposition the Notes card anywhere if desired
+            header.setOnTouchListener(new OnTouchListener() {
+                @Override
+                public boolean onTouch(View v, MotionEvent ev) {
+                    switch (ev.getActionMasked()) {
+                        case MotionEvent.ACTION_DOWN:
+                            dragDownRawX = ev.getRawX();
+                            dragDownRawY = ev.getRawY();
+                            startTransX = getTranslationX();
+                            startTransY = getTranslationY();
+                            return true;
+                        case MotionEvent.ACTION_MOVE:
+                            float dx = ev.getRawX() - dragDownRawX;
+                            float dy = ev.getRawY() - dragDownRawY;
+                            if (Math.abs(dx) > Dips.dpToPx(4) || Math.abs(dy) > Dips.dpToPx(4)) {
+                                manuallyDragged = true;
+                                float maxLeft = -(Dips.screenWidth() - getWidth() - Dips.dpToPx(20));
+                                float clampedX = Math.max(maxLeft, Math.min(Dips.dpToPx(6), startTransX + dx));
+                                float maxUp = -(Dips.screenHeight() - getHeight() - Dips.dpToPx(220));
+                                float clampedY = Math.max(maxUp, Math.min(Dips.dpToPx(140), startTransY + dy));
+                                setTranslationX(clampedX);
+                                setTranslationY(clampedY);
+                            }
+                            return true;
+                    }
+                    return false;
+                }
+            });
+            addView(header);
+
+            // 2. Collapsible Body Container
+            bodyContainer = new LinearLayout(activity);
+            bodyContainer.setOrientation(VERTICAL);
+            addView(bodyContainer, new LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+            // 2a. Live Real-Time Voice Conversation Panel (User words + AI Narrator words)
+            liveSection = new LinearLayout(activity);
+            liveSection.setId(R.id.editorialNotesLiveSection);
+            liveSection.setOrientation(VERTICAL);
+            liveSection.setPadding(Dips.dpToPx(10), Dips.dpToPx(8), Dips.dpToPx(10), Dips.dpToPx(8));
+            GradientDrawable liveBg = new GradientDrawable();
+            liveBg.setColor(Color.parseColor("#F5E8EB"));
+            liveBg.setCornerRadius(Dips.dpToPx(12));
+            liveBg.setStroke(Dips.dpToPx(1), Color.parseColor("#DFC3C9"));
+            liveSection.setBackground(liveBg);
+            LayoutParams liveLp = new LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            liveLp.setMargins(Dips.dpToPx(8), Dips.dpToPx(8), Dips.dpToPx(8), Dips.dpToPx(2));
+
+            LinearLayout liveHeaderRow = new LinearLayout(activity);
+            liveHeaderRow.setOrientation(HORIZONTAL);
+            liveHeaderRow.setGravity(Gravity.CENTER_VERTICAL);
+
+            liveDotView = new View(activity);
+            GradientDrawable dotBg = new GradientDrawable();
+            dotBg.setShape(GradientDrawable.OVAL);
+            dotBg.setColor(Color.parseColor("#C45565"));
+            liveDotView.setBackground(dotBg);
+            LayoutParams dotLp = new LayoutParams(Dips.dpToPx(8), Dips.dpToPx(8));
+            dotLp.rightMargin = Dips.dpToPx(6);
+            liveHeaderRow.addView(liveDotView, dotLp);
+
+            liveStatusTv = new TextView(activity);
+            liveStatusTv.setId(R.id.editorialNotesLiveStatus);
+            liveStatusTv.setTypeface(Typeface.SERIF, Typeface.BOLD);
+            liveStatusTv.setTextSize(11.5f);
+            liveStatusTv.setTextColor(INK);
+            liveHeaderRow.addView(liveStatusTv, new LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+            sendNowBtn = new TextView(activity);
+            sendNowBtn.setId(R.id.editorialNotesSendNowBtn);
+            sendNowBtn.setText(R.string.ai_live_send_now);
+            sendNowBtn.setTypeface(Typeface.SERIF, Typeface.BOLD);
+            sendNowBtn.setTextSize(10.5f);
+            sendNowBtn.setTextColor(Color.WHITE);
+            sendNowBtn.setPadding(Dips.dpToPx(8), Dips.dpToPx(3), Dips.dpToPx(8), Dips.dpToPx(3));
+            GradientDrawable sendBg = new GradientDrawable();
+            sendBg.setColor(ROSE);
+            sendBg.setCornerRadius(Dips.dpToPx(10));
+            sendNowBtn.setBackground(sendBg);
+            sendNowBtn.setVisibility(GONE);
+            sendNowBtn.setOnClickListener(new OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    GemmaLiveTalkController.get().forceCommitUserDraftNow();
+                }
+            });
+            liveHeaderRow.addView(sendNowBtn);
+            liveSection.addView(liveHeaderRow);
+
+            liveUserTv = new TextView(activity);
+            liveUserTv.setId(R.id.editorialNotesLiveUserText);
+            liveUserTv.setTypeface(Typeface.SERIF, Typeface.NORMAL);
+            liveUserTv.setTextSize(12f);
+            liveUserTv.setTextColor(INK);
+            liveUserTv.setPadding(0, Dips.dpToPx(4), 0, 0);
+            liveUserTv.setMaxLines(4);
+            liveUserTv.setVisibility(GONE);
+            liveSection.addView(liveUserTv);
+
+            liveAiTv = new TextView(activity);
+            liveAiTv.setId(R.id.editorialNotesLiveAiText);
+            liveAiTv.setTypeface(Typeface.SERIF, Typeface.ITALIC);
+            liveAiTv.setTextSize(12f);
+            liveAiTv.setTextColor(Color.parseColor("#61363E"));
+            liveAiTv.setPadding(0, Dips.dpToPx(4), 0, 0);
+            liveAiTv.setMaxLines(5);
+            liveAiTv.setVisibility(GONE);
+            liveSection.addView(liveAiTv);
+
+            bodyContainer.addView(liveSection, liveLp);
+
+            // 2b. Top "+ Bookmark current page" action bar
+            LinearLayout topAction = new LinearLayout(activity);
+            topAction.setOrientation(HORIZONTAL);
+            topAction.setGravity(Gravity.CENTER_VERTICAL);
+            topAction.setPadding(Dips.dpToPx(12), Dips.dpToPx(6), Dips.dpToPx(12), Dips.dpToPx(4));
+
+            countTv = new TextView(activity);
+            countTv.setTypeface(Typeface.SERIF, Typeface.NORMAL);
+            countTv.setTextSize(11.5f);
+            countTv.setTextColor(INK_SUB);
+            topAction.addView(countTv, new LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+            TextView addBtn = new TextView(activity);
+            addBtn.setText("+ Bookmark current page");
+            addBtn.setTypeface(Typeface.SERIF, Typeface.BOLD);
+            addBtn.setTextSize(11.5f);
+            addBtn.setTextColor(ROSE);
+            addBtn.setOnClickListener(new OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    addManualPageBookmark();
+                }
+            });
+            topAction.addView(addBtn);
+            bodyContainer.addView(topAction);
+
+            // 2c. Compact Scrollable Notes & Saved AI Conversations List
+            listView = new ListView(activity);
+            listView.setId(R.id.editorialNotesList);
+            listView.setDivider(new ColorDrawable(Color.TRANSPARENT));
+            listView.setDividerHeight(Dips.dpToPx(6));
+            listView.setPadding(Dips.dpToPx(10), Dips.dpToPx(4), Dips.dpToPx(10), Dips.dpToPx(10));
+            listView.setClipToPadding(false);
+
+            bAdapter = new BaseAdapter() {
+                @Override
+                public int getCount() {
+                    return bookmarks.size();
+                }
+
+                @Override
+                public Object getItem(int p) {
+                    return bookmarks.get(p);
+                }
+
+                @Override
+                public long getItemId(int p) {
+                    return p;
+                }
+
+                @Override
+                public View getView(int p, View cv, ViewGroup parent) {
+                    final AppBookmark bm = bookmarks.get(p);
+                    final int pageNum = FloatingPageNotesCard.this.dc != null
+                            ? FloatingPageNotesCard.this.dc.getBookmarkPage(bm)
+                            : 1;
+                    final int currentPage1 = FloatingPageNotesCard.this.dc != null
+                            ? Math.max(1, FloatingPageNotesCard.this.dc.getCurentPageFirst1())
+                            : 1;
+                    final boolean isCurrentPage = (pageNum == currentPage1);
+                    final boolean isAiNote = bm.getText() != null && bm.getText().startsWith("💬");
+
+                    LinearLayout row = new LinearLayout(activity);
+                    row.setOrientation(HORIZONTAL);
+                    row.setGravity(Gravity.TOP);
+                    row.setPadding(Dips.dpToPx(10), Dips.dpToPx(8), Dips.dpToPx(8), Dips.dpToPx(8));
+                    GradientDrawable rBg = new GradientDrawable();
+                    rBg.setColor(isCurrentPage ? Color.parseColor("#FFFDFD") : Color.WHITE);
+                    rBg.setCornerRadius(Dips.dpToPx(12));
+                    rBg.setStroke(Dips.dpToPx(1), isCurrentPage ? Color.parseColor("#D89CA5") : DIVIDER);
+                    row.setBackground(rBg);
+
+                    ImageView bIcon = new ImageView(activity);
+                    bIcon.setImageResource(isAiNote ? R.drawable.ic_editorial_mic : R.drawable.glyphicons_73_bookmark);
+                    TintUtil.setTintImageNoAlpha(bIcon, ROSE);
+                    LayoutParams iLp = new LayoutParams(Dips.dpToPx(16), Dips.dpToPx(16));
+                    iLp.rightMargin = Dips.dpToPx(8);
+                    iLp.topMargin = Dips.dpToPx(2);
+                    row.addView(bIcon, iLp);
+
+                    LinearLayout col = new LinearLayout(activity);
+                    col.setOrientation(VERTICAL);
+                    TextView pTitle = new TextView(activity);
+                    pTitle.setText("Page " + pageNum);
+                    pTitle.setTypeface(Typeface.SERIF, Typeface.BOLD);
+                    pTitle.setTextSize(12.5f);
+                    pTitle.setTextColor(INK);
+
+                    TextView sub = new TextView(activity);
+                    String snippet = TxtUtils.isEmpty(bm.getText())
+                            ? DateFormat.getDateInstance().format(new Date(bm.getTime()))
+                            : bm.getText();
+                    sub.setText(snippet);
+                    sub.setTypeface(Typeface.SERIF, Typeface.NORMAL);
+                    sub.setTextSize(11.5f);
+                    sub.setTextColor(isAiNote ? INK : INK_SUB);
+                    boolean expanded = (expandedBookmarkTime == bm.getTime()) || (isCurrentPage && isAiNote);
+                    sub.setMaxLines(expanded ? 24 : 3);
+
+                    col.addView(pTitle);
+                    col.addView(sub);
+                    row.addView(col, new LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+                    ImageView del = new ImageView(activity);
+                    del.setImageResource(R.drawable.ic_editorial_trash);
+                    TintUtil.setTintImageNoAlpha(del, INK_SUB);
+                    int pad = Dips.dpToPx(5);
+                    del.setPadding(pad, pad, pad, pad);
+                    del.setOnClickListener(new OnClickListener() {
+                        @Override
+                        public void onClick(View v) {
+                            BookmarksData.get().remove(bm);
+                            bookmarks.remove(bm);
+                            countTv.setText(bookmarks.size() + " saved");
+                            notifyDataSetChanged();
+                            updateListHeight();
+                            if (FloatingPageNotesCard.this.onRefreshUI != null) {
+                                FloatingPageNotesCard.this.onRefreshUI.run();
+                            }
+                        }
+                    });
+                    row.addView(del, new LayoutParams(Dips.dpToPx(26), Dips.dpToPx(26)));
+
+                    row.setOnClickListener(new OnClickListener() {
+                        @Override
+                        public void onClick(View v) {
+                            if (FloatingPageNotesCard.this.dc != null && pageNum != currentPage1) {
+                                FloatingPageNotesCard.this.dc.onGoToPage(pageNum);
+                            } else {
+                                expandedBookmarkTime = (expandedBookmarkTime == bm.getTime()) ? -1L : bm.getTime();
+                                notifyDataSetChanged();
+                            }
+                        }
+                    });
+                    return row;
+                }
+            };
+            listView.setAdapter(bAdapter);
+            bodyContainer.addView(listView, new LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, Dips.dpToPx(150)));
+
+            refreshAll();
+        }
+
+        void bindController(DocumentController newDc, Runnable newOnRefresh) {
+            if (newDc != null) {
+                this.dc = newDc;
             }
-        });
+            if (newOnRefresh != null) {
+                this.onRefreshUI = newOnRefresh;
+            }
+        }
 
-        card.addView(listView, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, Dips.dpToPx(300)));
+        void setMinimized(boolean min) {
+            this.minimized = min;
+            bodyContainer.setVisibility(min ? GONE : VISIBLE);
+            minimizeBtn.setText(min ? "▢" : "—");
+        }
 
-        showCenteredModal(dlg, card);
+        void dismissOverlay() {
+            if (getParent() instanceof ViewGroup) {
+                ((ViewGroup) getParent()).removeView(this);
+            }
+        }
+
+        private void addManualPageBookmark() {
+            if (dc == null || dc.getCurrentBook() == null) return;
+            AppBookmark created = TTSEngine.fastTTSBookmakr(dc);
+            if (created == null) {
+                // If an AI conversation note already occupied this page's percent, still allow a quick bookmark!
+                int page1 = Math.max(1, dc.getCurentPageFirst1());
+                int pages = Math.max(1, dc.getPageCount());
+                String fastLabel = activity.getString(R.string.fast_bookmark);
+                boolean hasPlainFast = false;
+                for (AppBookmark existing : BookmarksData.get().getBookmarksByBook(dc.getCurrentBook())) {
+                    if (dc.getBookmarkPage(existing) == page1 && fastLabel.equals(existing.getText())) {
+                        hasPlainFast = true;
+                        break;
+                    }
+                }
+                if (!hasPlainFast) {
+                    AppBookmark manual = new AppBookmark(
+                            dc.getCurrentBook().getPath(),
+                            fastLabel,
+                            MyMath.percent(page1, pages));
+                    BookmarksData.get().add(manual);
+                }
+            }
+            reloadBookmarks();
+            if (onRefreshUI != null) {
+                onRefreshUI.run();
+            }
+        }
+
+        void refreshAll() {
+            updateHeaderPageLabel();
+            reloadBookmarks();
+            GemmaLiveTalkController ctrl = GemmaLiveTalkController.get();
+            applyLiveTalkStatus(new GemmaLiveTalkController.StatusEvent(
+                    ctrl.getState(),
+                    ctrl.isMicEnabled(),
+                    ctrl.getCurrentSubtitle(),
+                    ctrl.getLiveUserTranscript(),
+                    ctrl.getLiveAiTranscript(),
+                    ctrl.getRemainingSilenceSec(),
+                    ctrl.isPausingForThought()));
+        }
+
+        private void updateHeaderPageLabel() {
+            int curPage1 = dc != null ? Math.max(1, dc.getCurentPageFirst1()) : 1;
+            headerTitleTv.setText(activity.getString(R.string.bookmarks) + " • " + curPage1);
+        }
+
+        private void reloadBookmarks() {
+            bookmarks.clear();
+            if (dc != null && dc.getCurrentBook() != null) {
+                bookmarks.addAll(BookmarksData.get().getBookmarksByBook(dc.getCurrentBook()));
+            }
+            countTv.setText(bookmarks.size() + " saved");
+            bAdapter.notifyDataSetChanged();
+            updateListHeight();
+
+            // Auto-focus current page's note card if present
+            if (dc != null && !bookmarks.isEmpty()) {
+                int curPage1 = Math.max(1, dc.getCurentPageFirst1());
+                for (int i = 0; i < bookmarks.size(); i++) {
+                    if (dc.getBookmarkPage(bookmarks.get(i)) == curPage1) {
+                        final int targetIdx = i;
+                        listView.post(new Runnable() {
+                            @Override
+                            public void run() {
+                                listView.setSelection(targetIdx);
+                            }
+                        });
+                        break;
+                    }
+                }
+            }
+        }
+
+        private void updateListHeight() {
+            ViewGroup.LayoutParams lp = listView.getLayoutParams();
+            if (lp == null) return;
+            boolean liveShown = liveSection.getVisibility() == VISIBLE;
+            int targetDp;
+            if (bookmarks.isEmpty()) {
+                targetDp = liveShown ? 28 : 56;
+            } else if (bookmarks.size() == 1) {
+                targetDp = liveShown ? 105 : 132;
+            } else {
+                targetDp = liveShown ? 138 : 176;
+            }
+            lp.height = Dips.dpToPx(targetDp);
+            listView.setLayoutParams(lp);
+        }
+
+        private void applyLiveTalkStatus(GemmaLiveTalkController.StatusEvent ev) {
+            if (ev == null || ev.state == GemmaLiveTalkController.State.IDLE) {
+                liveSection.setVisibility(GONE);
+                updateListHeight();
+                return;
+            }
+            liveSection.setVisibility(VISIBLE);
+            boolean ru = GemmaVoicePersona.isRussianLocale(activity);
+
+            GradientDrawable dotBg = new GradientDrawable();
+            dotBg.setShape(GradientDrawable.OVAL);
+            if (ev.state == GemmaLiveTalkController.State.LISTENING) {
+                dotBg.setColor(ev.micEnabled ? Color.parseColor("#C45565") : INK_SUB);
+            } else if (ev.state == GemmaLiveTalkController.State.THINKING) {
+                dotBg.setColor(Color.parseColor("#C98E4B"));
+            } else {
+                dotBg.setColor(ROSE);
+            }
+            liveDotView.setBackground(dotBg);
+
+            if (ev.state == GemmaLiveTalkController.State.LISTENING) {
+                if (ev.pausingForThought && TxtUtils.isNotEmpty(ev.liveUserText)) {
+                    liveStatusTv.setText(R.string.ai_live_pause_for_thought);
+                    sendNowBtn.setVisibility(VISIBLE);
+                } else if (TxtUtils.isEmpty(ev.liveUserText) && ev.micEnabled) {
+                    liveStatusTv.setText(activity.getString(
+                            R.string.ai_live_listening_countdown, Math.max(1, ev.remainingSilenceSec)));
+                    sendNowBtn.setVisibility(GONE);
+                } else {
+                    liveStatusTv.setText(R.string.ai_live_listening);
+                    sendNowBtn.setVisibility(TxtUtils.isNotEmpty(ev.liveUserText) ? VISIBLE : GONE);
+                }
+            } else if (ev.state == GemmaLiveTalkController.State.THINKING) {
+                liveStatusTv.setText(R.string.ai_live_thinking);
+                sendNowBtn.setVisibility(GONE);
+            } else {
+                liveStatusTv.setText(R.string.ai_live_speaking);
+                sendNowBtn.setVisibility(GONE);
+            }
+
+            if (TxtUtils.isNotEmpty(ev.liveUserText)) {
+                liveUserTv.setText((ru ? "Вы: " : "You: ") + ev.liveUserText);
+                liveUserTv.setVisibility(VISIBLE);
+            } else {
+                liveUserTv.setText("");
+                liveUserTv.setVisibility(GONE);
+            }
+
+            if (TxtUtils.isNotEmpty(ev.liveAiText)) {
+                liveAiTv.setText((ru ? "ИИ: " : "AI: ") + ev.liveAiText);
+                liveAiTv.setVisibility(VISIBLE);
+            } else {
+                liveAiTv.setText("");
+                liveAiTv.setVisibility(GONE);
+            }
+
+            updateListHeight();
+        }
+
+        @Override
+        protected void onAttachedToWindow() {
+            super.onAttachedToWindow();
+            if (!EventBus.getDefault().isRegistered(this)) {
+                EventBus.getDefault().register(this);
+            }
+            refreshAll();
+        }
+
+        @Override
+        protected void onDetachedFromWindow() {
+            if (EventBus.getDefault().isRegistered(this)) {
+                EventBus.getDefault().unregister(this);
+            }
+            super.onDetachedFromWindow();
+        }
+
+        @Subscribe(threadMode = ThreadMode.MAIN)
+        public void onLiveStatus(GemmaLiveTalkController.StatusEvent event) {
+            applyLiveTalkStatus(event);
+        }
+
+        @Subscribe(threadMode = ThreadMode.MAIN)
+        public void onNotesSaved(GemmaLiveTalkController.NotesSavedEvent event) {
+            reloadBookmarks();
+            if (onRefreshUI != null) {
+                onRefreshUI.run();
+            }
+        }
+
+        @Subscribe(threadMode = ThreadMode.MAIN)
+        public void onPageChanged(MessagePageNumber event) {
+            updateHeaderPageLabel();
+            reloadBookmarks();
+            if (!manuallyDragged && Math.abs(getTranslationY()) > 1f) {
+                animate().translationY(0f).setDuration(200).start();
+            }
+        }
+
+        @Subscribe(threadMode = ThreadMode.MAIN)
+        public void onVisualFocus(GemmaLiveTalkController.VisualFocusEvent event) {
+            if (manuallyDragged || event == null || event.normalizedBox == null) {
+                return;
+            }
+            // If Gemma highlights an image/diagram in the bottom-right area of the page,
+            // smoothly dodge upward (or collapse if full-height image) so the image is 100% visible!
+            if (event.normalizedBox.bottom > 0.46f && event.normalizedBox.right > 0.34f) {
+                if (event.normalizedBox.top > 0.32f) {
+                    float shiftUp = -(Dips.screenHeight() - getHeight() - Dips.dpToPx(236));
+                    animate().translationY(Math.min(-Dips.dpToPx(120), shiftUp)).setDuration(240).start();
+                } else {
+                    setMinimized(true);
+                }
+            } else if (Math.abs(getTranslationY()) > 1f) {
+                animate().translationY(0f).setDuration(220).start();
+            }
+        }
     }
 
     // =============================================================================================

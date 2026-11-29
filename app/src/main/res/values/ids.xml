@@ -2,4 +2,13 @@
 <resources>
     <!-- The padding a panel was laid out with, before the system bars were added to it. -->
     <item name="basePadding" type="id" />
+    <item name="editorialNotesOverlayCard" type="id" />
+    <item name="editorialNotesLiveSection" type="id" />
+    <item name="editorialNotesLiveStatus" type="id" />
+    <item name="editorialNotesLiveUserText" type="id" />
+    <item name="editorialNotesLiveAiText" type="id" />
+    <item name="editorialNotesSendNowBtn" type="id" />
+    <item name="editorialNotesMinimizeBtn" type="id" />
+    <item name="editorialNotesCloseBtn" type="id" />
+    <item name="editorialNotesList" type="id" />
 </resources>

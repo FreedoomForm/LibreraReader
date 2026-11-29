@@ -341,27 +341,37 @@ snap "12c_tts_tap_placed_marker"
 tap_id "ttsPlay"
 sleep 3
 
-# 12d: Verify Live Voice Talk button right next to Play pauses narrator, opens Live Strip, and toggles Lock Microphone!
+# 12d: Verify Microphone ON/OFF toggle opens the compact Bottom-Right Notes window (no bottom strip / no Lock Mic)
 adb shell pm grant "$PKG" android.permission.RECORD_AUDIO 2>/dev/null || true
 tap_id "ttsLiveTalkBtn"
 sleep 2
-snap "12d_live_talk_listening_strip"
-if ! grep -q "ttsMicLockBtn" uidump.xml; then
-  echo "::error::LIVE TALK STRIP OR LOCK MICROPHONE BUTTON NOT RENDERED AFTER TAPPING ttsLiveTalkBtn"
+snap "12d_live_talk_bottom_right_notes"
+if ! grep -q "editorialNotesOverlayCard" uidump.xml || ! grep -q "editorialNotesLiveStatus" uidump.xml; then
+  echo "::error::COMPACT BOTTOM-RIGHT NOTES WINDOW OR LIVE STATUS NOT RENDERED AFTER TAPPING ttsLiveTalkBtn"
   exit 1
 fi
-tap_id "ttsMicLockBtn"
-sleep 1
-snap "12e_live_talk_mic_locked"
-tap_id "ttsMicLockBtn"
-sleep 1
-# Tap Play to exit Live Talk and seamlessly resume book narration!
-tap_id "ttsPlay"
-sleep 3
+if grep -q "ttsMicLockBtn" uidump.xml; then
+  echo "::error::REMOVED ttsMicLockBtn STILL PRESENT IN UI"
+  exit 1
+fi
 
-# 13: Bookmarks modal via quick bookmark icon + add bookmark so a populated bookmark card is rendered!
-tap_id "ttsQuickBookmark"
+# 12e: Wait for 5-second silence auto-resume (2s + 5s = 7s total > 5.0s) and verify AI resumes book narration!
+sleep 5
+snap "12e_live_talk_5s_auto_resume"
+if grep -q "editorialNotesLiveStatus" uidump.xml; then
+  echo "::error::5-SECOND SILENCE AUTO-RESUME DID NOT EXIT LIVE LISTENING STATE"
+  exit 1
+fi
+
+# Also verify manual Mic ON -> Mic OFF toggle works cleanly
+tap_id "ttsLiveTalkBtn"
+sleep 1
+tap_id "ttsLiveTalkBtn"
 sleep 2
+
+# 13: Bookmarks / Notes window at bottom-right + add bookmark so a populated note card is rendered!
+tap_id "ttsQuickBookmark"
+sleep 1
 tap_text "+ Bookmark current page"
 sleep 2
 snap "13_reader_bookmarks_modal"

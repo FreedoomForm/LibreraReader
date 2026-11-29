@@ -369,7 +369,8 @@ public final class NarratorContextTracker {
         }
 
         sb.append("\n=== LIVE VOICE CONVERSATION RULES ===\n")
-                .append("- Answer the listener naturally in real-time spoken prose (NO markdown asterisks, NO bullet lists, NO JSON, NO stage directions in brackets) because your words are synthesized directly into speech via Microsoft Edge Neural TTS.\n")
+                .append("- Answer the listener naturally in real-time spoken prose (NO markdown asterisks, NO bullet lists, NO JSON, NO stage directions) because your words are synthesized directly into speech via Microsoft Edge Neural TTS.\n")
+                .append("- VISUAL POINTING ON THE BOOK PAGE: When you explain or point out an illustration, diagram, chart, figure, or formula visible on the current page image, prefix your spoken explanation with a single tag `[SHOW:ymin,xmin,ymax,xmax]` (integers 0..1000 relative to the page image) so the reader app highlights that exact visual region on the page for the listener. Never read `[SHOW:...]` aloud.\n")
                 .append("- ALWAYS reply in the SAME language the listener just spoke to you (or the book's language if ambiguous).\n")
                 .append("- Stay strictly faithful to your Persona above, recall details from the previous 10 narrated pages effortlessly, and know the exact sentence/word where you paused.\n")
                 .append("- Keep answers conversational, vivid, and concise (typically 2 to 5 spoken sentences unless the listener asks for a deep explanation) so dialogue feels instantaneous and alive.");

@@ -1,5 +1,7 @@
 package com.foobnix.tts;
 
+import android.graphics.RectF;
+
 import org.ebookdroid.droids.mupdf.codec.TextWord;
 import org.json.JSONObject;
 import org.junit.Test;
@@ -741,5 +743,77 @@ public class TtsMarkerAndVoiceFilterTest {
         assertEquals("en-US", GemmaLiveTalkController.resolveSpeechRecognizerLocaleTag("en", java.util.Locale.US));
         assertEquals("uk-UA", GemmaLiveTalkController.resolveSpeechRecognizerLocaleTag("uk", java.util.Locale.US));
         assertEquals("uz-UZ", GemmaLiveTalkController.resolveSpeechRecognizerLocaleTag("uz", java.util.Locale.US));
+    }
+
+    @Test
+    public void smartTurnDetectorAndVisualShowTag_holdsBreathPausesAndExtractsPageBoxes() {
+        SmartTurnDetector detector = new SmartTurnDetector();
+        assertEquals(5000L, SmartTurnDetector.NO_SPEECH_AUTO_RESUME_MS);
+
+        // 1. Mid-sentence breath / conjunction / preposition / filler / short starter MUST hold (>= 3150ms),
+        //    never cutting the user off at 1.2s - 2.0s!
+        String[] unfinishedThoughts = new String[]{
+                "Слушай, а почему на этой картинке и",
+                "Я хотел у тебя спросить потому что",
+                "Подожди секунду, вот на этой",
+                "Ну типа короче",
+                "Если тело движется по окружности",
+                "Скажи пожалуйста почему",
+                "Слушай",
+                "I wanted to ask you about the"
+        };
+        for (String draft : unfinishedThoughts) {
+            SmartTurnDetector.Decision d = detector.evaluateTextOnly(draft, 1800L, 0);
+            assertTrue("Unfinished thought must require >= 3150ms silence: " + draft
+                    + " (got " + d.requiredSilenceMs + "ms)", d.requiredSilenceMs >= 3150L);
+            assertFalse("Unfinished thought must NOT commit at 1.8s breath pause: " + draft, d.shouldCommit);
+        }
+
+        // After a full generous thinking pause (~4.3s), even an open-ended phrase eventually releases cleanly
+        SmartTurnDetector.Decision eventual = detector.evaluateTextOnly("Я хотел спросить потому что", 4400L, 0);
+        assertTrue(eventual.shouldCommit);
+
+        // 2. Complete syntactic questions & crisp commands commit cleanly after a natural ~1.65s-2.0s pause
+        SmartTurnDetector.Decision completeRu = detector.evaluateTextOnly(
+                "Объясни простыми словами, почему вектор скорости направлен по касательной?", 1950L, 0);
+        assertTrue("Complete question should require <= 2150ms (got " + completeRu.requiredSilenceMs + "ms)",
+                completeRu.requiredSilenceMs <= 2150L);
+        assertTrue("Complete question must commit by 1.95s of calm silence", completeRu.shouldCommit);
+
+        // Even a complete question must NOT cut off a quick 0.9s breath!
+        SmartTurnDetector.Decision quickBreath = detector.evaluateTextOnly(
+                "Объясни простыми словами, почему вектор скорости направлен по касательной?", 950L, 0);
+        assertFalse("Must never cut off at 0.95s even on complete clause", quickBreath.shouldCommit);
+
+        // 3. Active vocal RMS energy (speaker inhaling / starting next word) holds commit!
+        detector.reset();
+        long t0 = 10_000L;
+        detector.onRmsChanged(-2.0f, t0);
+        detector.onRmsChanged(9.5f, t0 + 2000L); // active speech right now!
+        SmartTurnDetector.Decision whileSpeaking = detector.evaluate(
+                "Объясни что означает эта формула?", 2100L, 0, t0 + 2050L);
+        assertTrue(whileSpeaking.voiceActiveNow);
+        assertFalse("Must hold turn while vocal RMS energy is actively above threshold", whileSpeaking.shouldCommit);
+
+        // 4. Multi-segment seamless speech accumulation across breath restarts
+        String merged = SmartTurnDetector.appendSegmentCleanly(
+                "Слушай, а почему на этой картинке",
+                "Вектор силы направлен вертикально вниз?");
+        assertEquals("Слушай, а почему на этой картинке вектор силы направлен вертикально вниз?", merged);
+
+        String dedupOverlap = SmartTurnDetector.appendSegmentCleanly(
+                "почему на этой картинке",
+                "этой картинке стрелка красная");
+        assertEquals("почему на этой картинке стрелка красная", dedupOverlap);
+
+        // 5. Visual `[SHOW:ymin,xmin,ymax,xmax]` tag extraction & stripping for highlighting book illustrations
+        RectF showRect = new RectF();
+        String cleaned = GemmaLiveTalkController.extractShowBoxAndStripTags(
+                "[SHOW:180,120,640,880] На этом рисунке показана схема преломления луча.", showRect);
+        assertEquals("На этом рисунке показана схема преломления луча.", cleaned);
+        assertEquals(0.12f, showRect.left, 0.001f);
+        assertEquals(0.18f, showRect.top, 0.001f);
+        assertEquals(0.88f, showRect.right, 0.001f);
+        assertEquals(0.64f, showRect.bottom, 0.001f);
     }
 }

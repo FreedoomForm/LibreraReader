@@ -1,7 +1,10 @@
 package com.foobnix.tts;
 
+import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
+import android.graphics.Bitmap;
+import android.graphics.RectF;
 import android.media.AudioAttributes;
 import android.media.AudioManager;
 import android.media.MediaPlayer;
@@ -9,21 +12,31 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.speech.RecognitionListener;
 import android.speech.RecognizerIntent;
 import android.speech.SpeechRecognizer;
+import android.util.Base64;
 
 import com.foobnix.android.utils.LOG;
+import com.foobnix.android.utils.MyMath;
 import com.foobnix.android.utils.TxtUtils;
+import com.foobnix.model.AppBookmark;
 import com.foobnix.model.AppSP;
 import com.foobnix.model.AppState;
+import com.foobnix.pdf.info.BookmarksData;
+import com.foobnix.pdf.info.PageUrl;
+import com.foobnix.pdf.info.view.EditorialReaderSheets;
 import com.foobnix.pdf.info.wrapper.DocumentController;
+import com.foobnix.sys.ImageExtractor;
 
 import org.greenrobot.eventbus.EventBus;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.lang.ref.WeakReference;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.ArrayList;
@@ -38,6 +51,8 @@ import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import okhttp3.Call;
 import okhttp3.MediaType;
@@ -47,29 +62,31 @@ import okhttp3.Response;
 import okio.BufferedSource;
 
 /**
- * Pure-Gemma Real-Time Full-Duplex Voice Conversation Engine (`gemma-4-26b-a4b-it` ONLY + Edge Neural TTS).
+ * Pure-Gemma Real-Time Voice Conversation Engine (`gemma-4-26b-a4b-it` ONLY + Edge Neural TTS).
  *
- * Zero Gemini quota consumption:
- * - Speech-to-Text runs 100% via Android's built-in system {@link SpeechRecognizer} (`EXTRA_PARTIAL_RESULTS = true`),
- *   using ZERO requests to `gemini-3.5-transcribe-live` or any `gemini-*` model!
- * - The ONLY API model ever called is `gemma-4-26b-a4b-it` (`:streamGenerateContent?alt=sse`).
- *
- * Capabilities:
- * 1. Immediately pauses book narration when activated via the Live Talk button right next to Play.
- * 2. Captures the user's voice in real time via Android {@link SpeechRecognizer} with live interim captions
- *    and automatic end-of-speech pause detection.
- * 3. Builds the rich default system prompt via {@link NarratorContextTracker#buildLiveConversationSystemPrompt}:
- *    - Active Gemma narrator persona/style,
- *    - Rolling narrated content of the previous 10 pages,
- *    - Exact stopping point (page, segment, word, spoken text so far + unread remainder).
- * 4. Streams Gemma's conversational answer via {@code gemma-4-26b-a4b-it:streamGenerateContent?alt=sse},
- *    splitting into spoken clauses in real time and synthesizing concurrently via {@link EdgeTtsClient}
- *    + {@link VoiceFilterEngine} so Gemma speaks in character with sub-second latency.
- * 5. Full-duplex parallel listening while Gemma speaks + Lock Microphone (`ttsLiveMicLocked`) control:
- *    - When Mic Lock is ON: `SpeechRecognizer` is paused while Gemma speaks/thinks so user speech or
- *      room audio NEVER interrupts Gemma.
- *    - When Mic Lock is OFF (default): `SpeechRecognizer` listens in parallel while Gemma speaks; if the
- *      user starts speaking mid-reply, Gemma immediately stops speaking (barge-in) and listens!
+ * Key UX & Architecture:
+ * 1. Zero Gemini quota consumption:
+ *    - Uses Android's built-in system {@link SpeechRecognizer} (`EXTRA_PARTIAL_RESULTS = true`),
+ *      making ZERO calls to `gemini-3.5-transcribe-live` or any `gemini-*` model.
+ *    - Calls ONLY `gemma-4-26b-a4b-it:streamGenerateContent?alt=sse`.
+ * 2. Clean Microphone ON/OFF Toggle + 5-Second Silence Auto-Resume:
+ *    - Tapping the Microphone button turns the mic ON (pauses book narration at exact word/segment,
+ *      opens the compact bottom-right Notes window, and listens).
+ *    - Tapping the Microphone button again turns the mic OFF (if user already spoke a draft, sends
+ *      it first; once AI finishes or immediately if idle, resumes book narration from exact stop).
+ *    - If the mic is open waiting for user speech and the user says nothing for 5.0 seconds,
+ *      Live Talk automatically closes and resumes book reading from the exact stopped spot!
+ * 3. Smart Neural Breath & Thinking-Pause Detector ({@link SmartTurnDetector}):
+ *    - Accumulates speech across multiple {@link SpeechRecognizer} breath segments instead of
+ *      cutting the user off on the first short pause.
+ *    - Evaluates a local 2-layer neural End-of-Turn classifier + real-time RMS voice envelope
+ *      so mid-sentence breaths, conjunctions, fillers, and thinking pauses wait up to ~4.2s
+ *      for the user to continue seamlessly.
+ * 4. Compact Bottom-Right Notes Persistence & Visual Page Pointing:
+ *    - Streams both the user's live words and Gemma's live reply into the bottom-right Notes window
+ *      and persists all page conversations into {@link BookmarksData} ({@link AppBookmark}).
+ *    - Attaches the current page thumbnail image so Gemma can see illustrations/diagrams and
+ *      highlight them directly on the page via `[SHOW:ymin,xmin,ymax,xmax]`.
  */
 public final class GemmaLiveTalkController {
 
@@ -80,15 +97,59 @@ public final class GemmaLiveTalkController {
         SPEAKING
     }
 
+    public static final String AI_NOTE_PREFIX_RU = "💬 Диалог с ИИ";
+    public static final String AI_NOTE_PREFIX_EN = "💬 AI Dialogue";
+
+    private static final Pattern SHOW_BOX_PATTERN = Pattern.compile(
+            "\\[(?:SHOW|BOX)\\s*:\\s*(\\d{1,4})\\s*,\\s*(\\d{1,4})\\s*,\\s*(\\d{1,4})\\s*,\\s*(\\d{1,4})\\s*\\]",
+            Pattern.CASE_INSENSITIVE);
+
     public static final class StatusEvent {
         public final State state;
-        public final boolean micLocked;
+        public final boolean micEnabled;
         public final String subtitleText;
+        public final String liveUserText;
+        public final String liveAiText;
+        public final int remainingSilenceSec;
+        public final boolean pausingForThought;
 
-        public StatusEvent(State state, boolean micLocked, String subtitleText) {
+        public StatusEvent(
+                State state,
+                boolean micEnabled,
+                String subtitleText,
+                String liveUserText,
+                String liveAiText,
+                int remainingSilenceSec,
+                boolean pausingForThought) {
             this.state = state;
-            this.micLocked = micLocked;
+            this.micEnabled = micEnabled;
             this.subtitleText = subtitleText == null ? "" : subtitleText;
+            this.liveUserText = liveUserText == null ? "" : liveUserText;
+            this.liveAiText = liveAiText == null ? "" : liveAiText;
+            this.remainingSilenceSec = remainingSilenceSec;
+            this.pausingForThought = pausingForThought;
+        }
+    }
+
+    /** Fired when Gemma highlights an illustration/formula box on the current page so Notes can dodge it. */
+    public static final class VisualFocusEvent {
+        public final int page0;
+        public final RectF normalizedBox;
+
+        public VisualFocusEvent(int page0, RectF normalizedBox) {
+            this.page0 = page0;
+            this.normalizedBox = normalizedBox;
+        }
+    }
+
+    /** Fired whenever a conversation turn is saved/updated in BookmarksData for the current page. */
+    public static final class NotesSavedEvent {
+        public final String bookPath;
+        public final int page1;
+
+        public NotesSavedEvent(String bookPath, int page1) {
+            this.bookPath = bookPath;
+            this.page1 = page1;
         }
     }
 
@@ -119,45 +180,42 @@ public final class GemmaLiveTalkController {
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final AtomicLong sessionGen = new AtomicLong(0);
     private final AtomicLong replyTurnGen = new AtomicLong(0);
+    private final SmartTurnDetector smartTurnDetector = new SmartTurnDetector();
+
     private volatile State currentState = State.IDLE;
+    private volatile boolean micEnabled = false;
     private volatile String currentSubtitle = "";
+    private volatile String liveUserTranscript = "";
+    private volatile String liveAiTranscript = "";
+    private volatile int lastRemainingSilenceSec = 5;
+    private volatile boolean lastPausingForThought = false;
+
     private volatile ExecutorService replyExec;
     private volatile MediaPlayer activeReplyPlayer;
     private final Object replyAudioLock = new Object();
 
-    // Main-thread Android system SpeechRecognizer state (0 API quota!)
+    // Main-thread Android system SpeechRecognizer + multi-breath utterance accumulator
     private SpeechRecognizer speechRecognizer;
     private boolean recognizerListening = false;
+    private String accumulatedUserDraft = "";
     private String latestPartialHyp = "";
+    private int breathPauseCount = 0;
+    private long lastSpeechWordUpdateMs = 0L;
+    private long listeningIdleStartMs = 0L;
+
     private Context sessionAppContext;
-    private final Runnable restartRecognizerRunnable = new Runnable() {
-        @Override
-        public void run() {
-            ensureSystemRecognizerStateOnMain();
-        }
-    };
-    private final Runnable silenceCommitRunnable = new Runnable() {
-        @Override
-        public void run() {
-            // Safety commit if device recognizer emitted partial words and user paused for ~1.25s without onResults firing yet
-            if (!isActive() || TxtUtils.isEmpty(latestPartialHyp)) {
-                return;
-            }
-            if (isMicLocked() && (currentState == State.SPEAKING || currentState == State.THINKING)) {
-                latestPartialHyp = "";
-                return;
-            }
-            String committed = latestPartialHyp.trim();
-            latestPartialHyp = "";
-            try {
-                if (speechRecognizer != null) {
-                    speechRecognizer.cancel();
-                }
-            } catch (Throwable ignored) {}
-            recognizerListening = false;
-            onFinalUserSpeechRecognized(committed);
-        }
-    };
+    private WeakReference<DocumentController> controllerRef = new WeakReference<DocumentController>(null);
+    private volatile boolean resumeBookOnFinish = true;
+
+    // Page & Bookmark context for saving all page conversations into BookmarksData
+    private volatile String activeBookPath = "";
+    private volatile int activePage0 = 0;
+    private volatile int activeTotalPages = 1;
+    private volatile String activePersonaDisplayName = "ИИ";
+    private volatile boolean activeRuLocale = true;
+    private volatile String activePageImageBase64 = "";
+    private volatile AppBookmark activePageConversationBookmark = null;
+    private final Object bookmarkSaveLock = new Object();
 
     // Session context captured when the user taps Live Talk
     private volatile String activeSystemPrompt = "";
@@ -165,6 +223,81 @@ public final class GemmaLiveTalkController {
     private volatile String activeLangCode = "";
     private volatile VoiceFilterEngine.Params activeVoiceFilter = VoiceFilterEngine.Params.NEUTRAL;
     private final List<ChatTurn> conversationHistory = new ArrayList<ChatTurn>();
+
+    private final Runnable restartRecognizerRunnable = new Runnable() {
+        @Override
+        public void run() {
+            ensureSystemRecognizerStateOnMain();
+        }
+    };
+
+    /**
+     * Periodic 120ms smart turn-taking & 5-second silence auto-resume loop on main thread.
+     * - When user has NOT spoken any words yet: counts down 5.0 seconds; if 5.0s elapses with
+     *   no user speech, automatically closes Live Talk and resumes reading the book from exact stop!
+     * - When user HAS spoken words: evaluates {@link SmartTurnDetector} so mid-sentence breaths
+     *   and thinking pauses are respected (~1.65s for complete questions up to ~4.2s for open clauses).
+     */
+    private final Runnable smartTurnLoopRunnable = new Runnable() {
+        @Override
+        public void run() {
+            mainHandler.removeCallbacks(this);
+            if (!isActive()) {
+                return;
+            }
+            long now = SystemClock.elapsedRealtime();
+
+            if (currentState == State.LISTENING && micEnabled) {
+                String fullDraft = buildCombinedDraftOnMain();
+                if (fullDraft.isEmpty()) {
+                    // User has not spoken yet in this turn -> check 5.0-second auto-resume timer!
+                    if (listeningIdleStartMs <= 0L) {
+                        listeningIdleStartMs = now;
+                    }
+                    // If user is actively beginning to vocalize right near 5s mark, give brief grace
+                    if (smartTurnDetector.isVoiceCurrentlyActive(now)
+                            && (now - listeningIdleStartMs) < SmartTurnDetector.NO_SPEECH_AUTO_RESUME_MS + 1200L) {
+                        mainHandler.postDelayed(this, 120L);
+                        return;
+                    }
+                    long elapsedIdle = now - listeningIdleStartMs;
+                    int remSec = Math.max(0, (int) Math.ceil(
+                            (SmartTurnDetector.NO_SPEECH_AUTO_RESUME_MS - elapsedIdle) / 1000.0));
+                    if (remSec != lastRemainingSilenceSec || lastPausingForThought) {
+                        lastRemainingSilenceSec = remSec;
+                        lastPausingForThought = false;
+                        postStatus(State.LISTENING, "");
+                    }
+                    if (elapsedIdle >= SmartTurnDetector.NO_SPEECH_AUTO_RESUME_MS) {
+                        LOG.d("GemmaLiveTalk: 5s no user speech -> auto-resuming book narration from exact stop!");
+                        stopSessionInternal(true);
+                        return;
+                    }
+                } else {
+                    // User HAS spoken words! Evaluate local neural SmartTurnDetector!
+                    long silenceMs = Math.max(0L, now - lastSpeechWordUpdateMs);
+                    SmartTurnDetector.Decision decision = smartTurnDetector.evaluate(
+                            fullDraft, silenceMs, breathPauseCount, now);
+                    boolean holdingForThought = silenceMs >= 650L && !decision.shouldCommit;
+                    if (holdingForThought != lastPausingForThought || !fullDraft.equals(liveUserTranscript)) {
+                        liveUserTranscript = fullDraft;
+                        lastPausingForThought = holdingForThought;
+                        postStatus(State.LISTENING, "“" + fullDraft + "”");
+                    }
+                    if (decision.shouldCommit) {
+                        commitPendingDraftOnMain();
+                        return;
+                    }
+                    // Keep SpeechRecognizer alive across brief breath pauses so continuation words flow in!
+                    if (!recognizerListening) {
+                        ensureSystemRecognizerStateOnMain();
+                    }
+                }
+            }
+
+            mainHandler.postDelayed(this, 120L);
+        }
+    };
 
     private GemmaLiveTalkController() {
     }
@@ -177,35 +310,117 @@ public final class GemmaLiveTalkController {
         return currentState != State.IDLE;
     }
 
+    public boolean isMicEnabled() {
+        return isActive() && micEnabled;
+    }
+
     public String getCurrentSubtitle() {
         return currentSubtitle;
     }
 
-    public boolean isMicLocked() {
-        return AppState.get().ttsLiveMicLocked;
+    public String getLiveUserTranscript() {
+        return liveUserTranscript;
     }
 
-    public void setMicLocked(Context context, boolean locked) {
-        AppState.get().ttsLiveMicLocked = locked;
-        if (context != null) {
-            try {
-                AppState.get().save(context);
-            } catch (Throwable ignored) {}
-        }
-        postStatus(currentState, currentSubtitle);
-        mainHandler.post(restartRecognizerRunnable);
+    public String getLiveAiTranscript() {
+        return liveAiTranscript;
     }
 
-    public void toggleMicLocked(Context context) {
-        setMicLocked(context, !isMicLocked());
+    public int getRemainingSilenceSec() {
+        return lastRemainingSilenceSec;
     }
 
-    public void toggleLiveSession(final Context context, final DocumentController controller) {
-        if (isActive()) {
-            stopSession();
+    public boolean isPausingForThought() {
+        return lastPausingForThought;
+    }
+
+    /**
+     * Toggles the Microphone ON or OFF when the user presses the Microphone button next to Play.
+     */
+    public void toggleMicrophone(final Context context, final DocumentController controller) {
+        if (isMicEnabled()) {
+            disableMicrophoneAndMaybeResume();
         } else {
-            startSession(context, controller);
+            enableMicrophone(context, controller);
         }
+    }
+
+    /**
+     * Enables the microphone:
+     * - If Live Talk is currently IDLE, starts a new session (pauses book narration, opens the
+     *   compact bottom-right Notes window, and begins listening with 5s silence auto-resume).
+     * - If Gemma is currently answering with mic turned off, re-enables the microphone so the
+     *   listener can speak a follow-up or barge in.
+     */
+    public void enableMicrophone(final Context context, final DocumentController controller) {
+        if (controller != null) {
+            controllerRef = new WeakReference<DocumentController>(controller);
+        }
+        if (isActive()) {
+            micEnabled = true;
+            listeningIdleStartMs = SystemClock.elapsedRealtime();
+            lastRemainingSilenceSec = 5;
+            openBottomRightNotesWindowIfPossible(context, controller);
+            postStatus(currentState, currentSubtitle);
+            mainHandler.post(restartRecognizerRunnable);
+            mainHandler.post(smartTurnLoopRunnable);
+            return;
+        }
+        startSession(context, controller);
+    }
+
+    /**
+     * Turns the microphone OFF immediately:
+     * - If the user just spoke uncommitted words before tapping Mic OFF, dispatches those words
+     *   to Gemma with mic OFF (and resumes reading the book right after Gemma answers!).
+     * - If Gemma is currently answering (`THINKING` / `SPEAKING`), turns off the microphone so
+     *   nothing interrupts Gemma's answer, then automatically resumes reading the book when done!
+     * - If idle in `LISTENING` with no spoken draft, immediately exits Live Talk and resumes
+     *   reading the book from the exact stopped word!
+     */
+    public void disableMicrophoneAndMaybeResume() {
+        if (!isActive()) {
+            micEnabled = false;
+            return;
+        }
+        micEnabled = false;
+        mainHandler.post(new Runnable() {
+            @Override
+            public void run() {
+                String pending = buildCombinedDraftOnMain();
+                destroyRecognizerOnMain();
+                accumulatedUserDraft = "";
+                latestPartialHyp = "";
+                breathPauseCount = 0;
+
+                if (currentState == State.LISTENING) {
+                    if (TxtUtils.isNotEmpty(pending)) {
+                        // User spoke a thought and tapped Mic OFF -> answer it with mic off, then resume book!
+                        dispatchFinalUserUtterance(pending);
+                    } else {
+                        // Nothing spoken -> immediately resume reading the book from where it stopped!
+                        stopSessionInternal(resumeBookOnFinish);
+                    }
+                } else {
+                    // THINKING or SPEAKING: let Gemma finish speaking undisturbed, then auto-resume book!
+                    postStatus(currentState, currentSubtitle);
+                }
+            }
+        });
+    }
+
+    /**
+     * Allows instant 0ms manual send if the user taps the quick "Send" chip during a thinking pause.
+     */
+    public void forceCommitUserDraftNow() {
+        mainHandler.post(new Runnable() {
+            @Override
+            public void run() {
+                if (isActive() && currentState == State.LISTENING) {
+                    commitPendingDraftOnMain();
+                }
+            }
+        });
     }
 
     public void startSession(final Context context, final DocumentController controller) {
@@ -214,25 +429,37 @@ public final class GemmaLiveTalkController {
         }
         final Context appCtx = context.getApplicationContext();
         this.sessionAppContext = appCtx;
+        if (controller != null) {
+            this.controllerRef = new WeakReference<DocumentController>(controller);
+        }
+
+        // Remember to resume book reading on 5s silence or when mic is turned off
+        this.resumeBookOnFinish = true;
+        this.micEnabled = true;
 
         // 1. Immediately pause book narration while preserving exact reading marker & resume pointer!
         pauseBookNarratorImmediately(appCtx);
 
-        // 2. Snapshot 10-page reading history + exact stop position + active Gemma persona
+        // 2. Open compact bottom-right Notes window so user sees live words & saved page notes!
+        openBottomRightNotesWindowIfPossible(context, controller);
+
+        // 3. Snapshot 10-page reading history + exact stop position + active Gemma persona
         final long mySession = sessionGen.incrementAndGet();
         replyTurnGen.incrementAndGet();
 
-        int fallbackPage0 = AppSP.get().lastBookPage;
+        int fallbackPage0 = Math.max(0, AppSP.get().lastBookPage);
         int fallbackTotal = Math.max(1, AppSP.get().lastBookPageCount);
         String fallbackPageText = "";
+        String bookPath = AppSP.get().lastBookPath != null ? AppSP.get().lastBookPath : "";
+
         if (controller != null) {
             try {
                 fallbackPage0 = Math.max(0, controller.getCurentPageFirst1() - 1);
                 fallbackTotal = Math.max(1, controller.getPageCount());
                 fallbackPageText = TxtUtils.replaceHTMLforTTS(controller.getTextForPage(fallbackPage0));
-                String bookPath = controller.getCurrentBook() != null
-                        ? controller.getCurrentBook().getPath()
-                        : AppSP.get().lastBookPath;
+                if (controller.getCurrentBook() != null) {
+                    bookPath = controller.getCurrentBook().getPath();
+                }
                 int startHist = Math.max(0, fallbackPage0 - NarratorContextTracker.MAX_PREVIOUS_PAGES);
                 for (int hp = startHist; hp < fallbackPage0; hp++) {
                     if (!NarratorContextTracker.get().hasRecordedPage(bookPath, hp)) {
@@ -246,11 +473,22 @@ public final class GemmaLiveTalkController {
             }
         }
 
+        activeBookPath = bookPath != null ? bookPath : "";
+        activePage0 = fallbackPage0;
+        activeTotalPages = Math.max(1, fallbackTotal);
+        activePageImageBase64 = "";
+        synchronized (bookmarkSaveLock) {
+            activePageConversationBookmark = findExistingAiBookmarkForPage(
+                    activeBookPath, activePage0 + 1, activeTotalPages, controller);
+        }
+
         NarratorContextTracker.StopSnapshot snap =
                 NarratorContextTracker.get().captureSnapshot(fallbackPage0, fallbackTotal, fallbackPageText);
         GemmaVoicePersona persona = GemmaVoicePersona.resolveActivePersona(appCtx);
         boolean ruLocale = GemmaVoicePersona.isRussianLocale(appCtx);
-        String personaName = persona != null ? persona.getName(ruLocale) : "Book Narrator";
+        activeRuLocale = ruLocale;
+        String personaName = persona != null ? persona.getName(ruLocale) : (ruLocale ? "Рассказчик" : "Book Narrator");
+        activePersonaDisplayName = personaName;
         String scenarioPrompt = TxtUtils.isNotEmpty(AppState.get().ttsGemmaPrompt)
                 ? AppState.get().ttsGemmaPrompt
                 : (persona != null ? persona.getPrompt(ruLocale) : "");
@@ -280,6 +518,26 @@ public final class GemmaLiveTalkController {
         }
         replyExec = Executors.newCachedThreadPool();
 
+        // Capture current page JPEG asynchronously so Gemma can see diagrams/illustrations on this page!
+        final String pageImgBookPath = activeBookPath;
+        final int pageImgIndex0 = activePage0;
+        if (TxtUtils.isNotEmpty(pageImgBookPath)) {
+            replyExec.submit(new Runnable() {
+                @Override
+                public void run() {
+                    if (sessionGen.get() != mySession) return;
+                    activePageImageBase64 = capturePageThumbnailBase64(appCtx, pageImgBookPath, pageImgIndex0);
+                }
+            });
+        }
+
+        smartTurnDetector.reset();
+        liveUserTranscript = "";
+        liveAiTranscript = "";
+        lastRemainingSilenceSec = 5;
+        lastPausingForThought = false;
+        listeningIdleStartMs = SystemClock.elapsedRealtime();
+
         postStatus(State.LISTENING, "");
 
         mainHandler.post(new Runnable() {
@@ -288,14 +546,28 @@ public final class GemmaLiveTalkController {
                 if (sessionGen.get() != mySession) {
                     return;
                 }
+                accumulatedUserDraft = "";
+                latestPartialHyp = "";
+                breathPauseCount = 0;
+                listeningIdleStartMs = SystemClock.elapsedRealtime();
                 destroyRecognizerOnMain();
                 ensureSystemRecognizerStateOnMain();
+                mainHandler.post(smartTurnLoopRunnable);
             }
         });
     }
 
+    /**
+     * Stops Live Talk immediately WITHOUT auto-starting book playback (used when pressing Stop or Play,
+     * where the caller handles TTS state directly).
+     */
     public void stopSession() {
+        stopSessionInternal(false);
+    }
+
+    private void stopSessionInternal(final boolean autoResumeBook) {
         sessionGen.incrementAndGet();
+        micEnabled = false;
         interruptCurrentReplyPlayback();
         ExecutorService exec = replyExec;
         replyExec = null;
@@ -303,35 +575,69 @@ public final class GemmaLiveTalkController {
             exec.shutdownNow();
         }
         mainHandler.removeCallbacks(restartRecognizerRunnable);
-        mainHandler.removeCallbacks(silenceCommitRunnable);
+        mainHandler.removeCallbacks(smartTurnLoopRunnable);
         mainHandler.post(new Runnable() {
             @Override
             public void run() {
+                accumulatedUserDraft = "";
+                latestPartialHyp = "";
+                breathPauseCount = 0;
                 destroyRecognizerOnMain();
             }
         });
+        liveUserTranscript = "";
+        liveAiTranscript = "";
+        lastPausingForThought = false;
         postStatus(State.IDLE, "");
+
+        if (autoResumeBook && sessionAppContext != null) {
+            final Context appCtx = sessionAppContext;
+            final DocumentController dc = controllerRef != null ? controllerRef.get() : null;
+            mainHandler.postDelayed(new Runnable() {
+                @Override
+                public void run() {
+                    if (!isActive()) {
+                        TTSService.resumeFromExactStop(appCtx, dc);
+                    }
+                }
+            }, 120L);
+        }
+    }
+
+    private void openBottomRightNotesWindowIfPossible(final Context context, final DocumentController controller) {
+        mainHandler.post(new Runnable() {
+            @Override
+            public void run() {
+                DocumentController dc = controller != null ? controller
+                        : (controllerRef != null ? controllerRef.get() : null);
+                Activity act = dc != null ? dc.getActivity()
+                        : (context instanceof Activity ? (Activity) context : null);
+                if (act != null && dc != null && !act.isFinishing()) {
+                    EditorialReaderSheets.showBookmarksModal(act, dc, null);
+                }
+            }
+        });
     }
 
     /**
      * Checks whether incoming microphone speech while Gemma is speaking should barge in and stop Gemma.
+     * When the microphone is turned OFF (`!micEnabled`), barge-in is disabled so Gemma speaks undisturbed.
      */
     public static boolean shouldBargeInOnGemmaSpeech(
             State currentState,
-            boolean micLocked,
+            boolean micOffOrLocked,
             boolean speechDetected) {
         if (currentState != State.SPEAKING && currentState != State.THINKING) {
             return false;
         }
-        if (micLocked) {
+        if (micOffOrLocked) {
             return false;
         }
         return speechDetected;
     }
 
     /**
-     * Resolves a BCP-47 speech recognition locale tag matching the book/persona language so Android's
-     * system {@link SpeechRecognizer} accurately recognizes Russian, English, Ukrainian, German, French, etc.
+     * Resolves a BCP-47 speech recognition locale tag matching the book/persona language.
      */
     public static String resolveSpeechRecognizerLocaleTag(String bookLangCode, Locale deviceDefault) {
         if (bookLangCode != null && !bookLangCode.trim().isEmpty()) {
@@ -362,33 +668,39 @@ public final class GemmaLiveTalkController {
         return "ru-RU";
     }
 
+    private String buildCombinedDraftOnMain() {
+        return SmartTurnDetector.appendSegmentCleanly(accumulatedUserDraft, latestPartialHyp);
+    }
+
+    private void commitPendingDraftOnMain() {
+        String fullText = buildCombinedDraftOnMain();
+        accumulatedUserDraft = "";
+        latestPartialHyp = "";
+        breathPauseCount = 0;
+        lastPausingForThought = false;
+        if (speechRecognizer != null && recognizerListening) {
+            try {
+                speechRecognizer.cancel();
+            } catch (Throwable ignored) {}
+            recognizerListening = false;
+        }
+        if (TxtUtils.isNotEmpty(fullText)) {
+            dispatchFinalUserUtterance(fullText);
+        } else {
+            listeningIdleStartMs = SystemClock.elapsedRealtime();
+            ensureSystemRecognizerStateOnMain();
+        }
+    }
+
     private void ensureSystemRecognizerStateOnMain() {
         if (Looper.myLooper() != Looper.getMainLooper()) {
             mainHandler.post(restartRecognizerRunnable);
             return;
         }
-        if (!isActive() || sessionAppContext == null) {
+        if (!isActive() || !micEnabled || sessionAppContext == null) {
             destroyRecognizerOnMain();
             return;
         }
-
-        State st = currentState;
-        boolean locked = isMicLocked();
-
-        // When Mic Lock ("Заблокировать микрофон") is ON while Gemma is speaking or thinking,
-        // keep the microphone completely off so user speech NEVER interrupts Gemma!
-        if (locked && (st == State.SPEAKING || st == State.THINKING)) {
-            mainHandler.removeCallbacks(silenceCommitRunnable);
-            latestPartialHyp = "";
-            if (recognizerListening && speechRecognizer != null) {
-                try {
-                    speechRecognizer.cancel();
-                } catch (Throwable ignored) {}
-                recognizerListening = false;
-            }
-            return;
-        }
-
         if (recognizerListening && speechRecognizer != null) {
             return;
         }
@@ -411,9 +723,11 @@ public final class GemmaLiveTalkController {
             intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, langTag);
             intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, langTag);
             intent.putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, sessionAppContext.getPackageName());
-            // Natural ~850ms pause detection so Gemma responds right after the user finishes a thought
-            intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 850L);
-            intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 750L);
+            // Generous OS recognizer silence hints so mid-sentence breaths aren't prematurely closed;
+            // even if OEM recognizer closes early, our Multi-Segment Accumulator + SmartTurnDetector holds the turn!
+            intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 2600L);
+            intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1800L);
+            intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 3500L);
 
             latestPartialHyp = "";
             recognizerListening = true;
@@ -433,16 +747,18 @@ public final class GemmaLiveTalkController {
 
             @Override
             public void onBeginningOfSpeech() {
-                // If Mic is unlocked and user starts speaking while Gemma speaks -> instant Barge-In!
-                if (shouldBargeInOnGemmaSpeech(currentState, isMicLocked(), true)) {
-                    LOG.d("GemmaLiveTalk BARGE-IN onBeginningOfSpeech: stopping Gemma playback immediately");
-                    interruptCurrentReplyPlayback();
-                    postStatus(State.LISTENING, "");
+                long now = SystemClock.elapsedRealtime();
+                smartTurnDetector.onSpeechBegan(now);
+                // Only barge in on confirmed words in onPartialResults (avoids cough/click false barge-ins),
+                // except keep idle timer fresh while user starts speaking!
+                if (currentState == State.LISTENING && buildCombinedDraftOnMain().isEmpty()) {
+                    listeningIdleStartMs = now;
                 }
             }
 
             @Override
             public void onRmsChanged(float rmsdB) {
+                smartTurnDetector.onRmsChanged(rmsdB, SystemClock.elapsedRealtime());
             }
 
             @Override
@@ -457,21 +773,17 @@ public final class GemmaLiveTalkController {
             @Override
             public void onError(int error) {
                 recognizerListening = false;
-                mainHandler.removeCallbacks(silenceCommitRunnable);
-                if (!isActive()) {
+                if (!isActive() || !micEnabled) {
                     return;
                 }
-                // If partial words were captured right before a timeout/no-match edge case, commit them!
-                if (TxtUtils.isNotEmpty(latestPartialHyp)
-                        && !(isMicLocked() && (currentState == State.SPEAKING || currentState == State.THINKING))) {
-                    String salvaged = latestPartialHyp.trim();
+                // Preserve any partial words into the multi-breath accumulator rather than losing or cutting off!
+                if (TxtUtils.isNotEmpty(latestPartialHyp)) {
+                    accumulatedUserDraft = SmartTurnDetector.appendSegmentCleanly(
+                            accumulatedUserDraft, latestPartialHyp);
                     latestPartialHyp = "";
-                    onFinalUserSpeechRecognized(salvaged);
-                    return;
+                    breathPauseCount++;
                 }
-                latestPartialHyp = "";
-                // Automatically re-arm continuous listening loop unless Mic Lock is holding during Gemma speech
-                long retryDelayMs = (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY) ? 450L : 180L;
+                long retryDelayMs = (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY) ? 350L : 90L;
                 mainHandler.removeCallbacks(restartRecognizerRunnable);
                 mainHandler.postDelayed(restartRecognizerRunnable, retryDelayMs);
             }
@@ -479,52 +791,71 @@ public final class GemmaLiveTalkController {
             @Override
             public void onResults(Bundle results) {
                 recognizerListening = false;
-                mainHandler.removeCallbacks(silenceCommitRunnable);
-                if (!isActive()) {
-                    return;
-                }
-                if (isMicLocked() && (currentState == State.SPEAKING || currentState == State.THINKING)) {
+                if (!isActive() || !micEnabled) {
                     latestPartialHyp = "";
                     return;
                 }
-                String text = extractBestTranscript(results);
-                if (TxtUtils.isEmpty(text)) {
-                    text = latestPartialHyp;
+                String segmentText = extractBestTranscript(results);
+                if (TxtUtils.isEmpty(segmentText)) {
+                    segmentText = latestPartialHyp;
                 }
                 latestPartialHyp = "";
-                if (TxtUtils.isNotEmpty(text)) {
-                    onFinalUserSpeechRecognized(text.trim());
+
+                if (TxtUtils.isNotEmpty(segmentText)) {
+                    long now = SystemClock.elapsedRealtime();
+                    // If user spoke while Gemma was speaking -> barge-in and start accumulating user's new thought!
+                    if (shouldBargeInOnGemmaSpeech(currentState, !micEnabled, true)) {
+                        interruptCurrentReplyPlayback();
+                        accumulatedUserDraft = segmentText.trim();
+                        breathPauseCount = 0;
+                        liveAiTranscript = "";
+                    } else {
+                        if (!accumulatedUserDraft.isEmpty()) {
+                            breathPauseCount++;
+                        }
+                        accumulatedUserDraft = SmartTurnDetector.appendSegmentCleanly(
+                                accumulatedUserDraft, segmentText);
+                    }
+                    lastSpeechWordUpdateMs = now;
+                    liveUserTranscript = accumulatedUserDraft;
+                    postStatus(State.LISTENING, "“" + accumulatedUserDraft + "”");
+
+                    // Immediately restart SpeechRecognizer (<50ms) so if the user just took a breath or
+                    // paused to think, their next words seamlessly append to `accumulatedUserDraft`!
+                    mainHandler.removeCallbacks(restartRecognizerRunnable);
+                    mainHandler.postDelayed(restartRecognizerRunnable, 45L);
+                    mainHandler.post(smartTurnLoopRunnable);
                 } else {
-                    mainHandler.postDelayed(restartRecognizerRunnable, 120L);
+                    mainHandler.postDelayed(restartRecognizerRunnable, 90L);
                 }
             }
 
             @Override
             public void onPartialResults(Bundle partialResults) {
-                if (!isActive()) {
-                    return;
-                }
-                if (isMicLocked() && (currentState == State.SPEAKING || currentState == State.THINKING)) {
+                if (!isActive() || !micEnabled) {
                     return;
                 }
                 String partial = extractBestTranscript(partialResults);
                 if (TxtUtils.isEmpty(partial)) {
                     return;
                 }
+                long now = SystemClock.elapsedRealtime();
                 latestPartialHyp = partial.trim();
+                lastSpeechWordUpdateMs = now;
+                lastPausingForThought = false;
 
-                // Confirmed recognized words while Gemma is speaking & Mic is unlocked -> guaranteed real speech barge-in!
-                if (shouldBargeInOnGemmaSpeech(currentState, isMicLocked(), true)) {
+                if (shouldBargeInOnGemmaSpeech(currentState, !micEnabled, true)) {
                     LOG.d("GemmaLiveTalk BARGE-IN onPartialResults:", latestPartialHyp);
                     interruptCurrentReplyPlayback();
-                    postStatus(State.LISTENING, "“" + latestPartialHyp + "”");
-                } else if (currentState == State.LISTENING) {
-                    postStatus(State.LISTENING, "“" + latestPartialHyp + "”");
+                    accumulatedUserDraft = "";
+                    breathPauseCount = 0;
+                    liveAiTranscript = "";
                 }
 
-                // Reset 1.25s pause-commit watchdog so even recognizers with slow onResults respond snappily
-                mainHandler.removeCallbacks(silenceCommitRunnable);
-                mainHandler.postDelayed(silenceCommitRunnable, 1250L);
+                String combined = buildCombinedDraftOnMain();
+                liveUserTranscript = combined;
+                postStatus(State.LISTENING, "“" + combined + "”");
+                mainHandler.post(smartTurnLoopRunnable);
             }
 
             @Override
@@ -550,7 +881,6 @@ public final class GemmaLiveTalkController {
 
     private void destroyRecognizerOnMain() {
         mainHandler.removeCallbacks(restartRecognizerRunnable);
-        mainHandler.removeCallbacks(silenceCommitRunnable);
         recognizerListening = false;
         latestPartialHyp = "";
         if (speechRecognizer != null) {
@@ -564,12 +894,14 @@ public final class GemmaLiveTalkController {
         }
     }
 
-    private void onFinalUserSpeechRecognized(final String userText) {
+    private void dispatchFinalUserUtterance(final String userText) {
         if (TxtUtils.isEmpty(userText) || !isActive()) {
-            mainHandler.postDelayed(restartRecognizerRunnable, 150L);
+            if (isActive() && micEnabled) {
+                listeningIdleStartMs = SystemClock.elapsedRealtime();
+                mainHandler.postDelayed(restartRecognizerRunnable, 120L);
+            }
             return;
         }
-        // Interrupt any prior Gemma speech before answering the new utterance
         interruptCurrentReplyPlayback();
 
         final Context appCtx = sessionAppContext;
@@ -588,9 +920,14 @@ public final class GemmaLiveTalkController {
             }
         };
 
+        liveUserTranscript = userText;
+        liveAiTranscript = "";
+        lastPausingForThought = false;
         postStatus(State.THINKING, "“" + userText + "”");
-        // Immediately re-arm parallel listening (if Mic is unlocked) so the user can barge in anytime!
-        mainHandler.postDelayed(restartRecognizerRunnable, 200L);
+
+        if (micEnabled) {
+            mainHandler.postDelayed(restartRecognizerRunnable, 180L);
+        }
 
         exec.submit(new Runnable() {
             @Override
@@ -600,21 +937,80 @@ public final class GemmaLiveTalkController {
                 } catch (Throwable t) {
                     LOG.e(t);
                     if (!turnCancel.isCancelled() && sessionGen.get() == mySession) {
-                        postStatus(State.LISTENING, "");
-                        mainHandler.post(restartRecognizerRunnable);
+                        onGemmaReplyFinished(mySession);
                     }
                 }
             }
         });
     }
 
+    private void onGemmaReplyFinished(final long mySession) {
+        if (sessionGen.get() != mySession || !isActive()) {
+            return;
+        }
+        TTSEngine.get().stopEdgePlayback();
+        if (!micEnabled) {
+            // User turned Mic OFF -> immediately resume reading the book from exact stop!
+            stopSessionInternal(resumeBookOnFinish);
+            return;
+        }
+        // Mic is ON -> listen for user follow-up for 5.0 seconds; if no reply in 5s, auto-resume book!
+        listeningIdleStartMs = SystemClock.elapsedRealtime();
+        lastRemainingSilenceSec = 5;
+        lastPausingForThought = false;
+        liveUserTranscript = "";
+        postStatus(State.LISTENING, "");
+        mainHandler.post(restartRecognizerRunnable);
+        mainHandler.post(smartTurnLoopRunnable);
+    }
+
+    /**
+     * Extracts `[SHOW:ymin,xmin,ymax,xmax]` (0..1000 normalized page box) if present, populates
+     * {@code outBox} (in 0..1 coordinates), and returns the text with all `[SHOW:...]` tags stripped.
+     */
+    public static String extractShowBoxAndStripTags(String text, RectF outBox) {
+        if (text == null || text.isEmpty()) {
+            return "";
+        }
+        Matcher m = SHOW_BOX_PATTERN.matcher(text);
+        boolean found = false;
+        while (m.find()) {
+            if (!found && outBox != null) {
+                try {
+                    int ymin = Math.max(0, Math.min(1000, Integer.parseInt(m.group(1))));
+                    int xmin = Math.max(0, Math.min(1000, Integer.parseInt(m.group(2))));
+                    int ymax = Math.max(0, Math.min(1000, Integer.parseInt(m.group(3))));
+                    int xmax = Math.max(0, Math.min(1000, Integer.parseInt(m.group(4))));
+                    if (ymax > ymin && xmax > xmin) {
+                        outBox.left = xmin / 1000f;
+                        outBox.top = ymin / 1000f;
+                        outBox.right = xmax / 1000f;
+                        outBox.bottom = ymax / 1000f;
+                        found = true;
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+        return m.replaceAll("").trim();
+    }
+
     /**
      * Splits streaming Gemma text into low-latency natural spoken clauses for pipelined Edge TTS.
+     * Holds back any incomplete `[SHOW:...` prefix until its closing `]` arrives.
      */
     static List<String> drainSpeakableClauses(StringBuilder pendingBuffer, boolean flushRemainder) {
         List<String> out = new ArrayList<String>();
         if (pendingBuffer == null || pendingBuffer.length() == 0) {
             return out;
+        }
+        // Wait if buffer is currently mid-tag `[SHOW:120,30...` without closing `]`
+        if (!flushRemainder) {
+            int openBracket = pendingBuffer.lastIndexOf("[");
+            if (openBracket >= 0 && pendingBuffer.indexOf("]", openBracket) < 0
+                    && pendingBuffer.length() - openBracket < 32) {
+                return out;
+            }
         }
         while (pendingBuffer.length() > 0) {
             int splitIdx = findBestClauseBreak(pendingBuffer, flushRemainder);
@@ -673,7 +1069,8 @@ public final class GemmaLiveTalkController {
 
     static String sanitizeSpokenReplyChunk(String s) {
         if (s == null) return "";
-        return s.replace("*", "")
+        String noTags = extractShowBoxAndStripTags(s, null);
+        return noTags.replace("*", "")
                 .replace("#", "")
                 .replace("`", "")
                 .replaceAll("\\s+", " ")
@@ -729,6 +1126,132 @@ public final class GemmaLiveTalkController {
         }
     }
 
+    private static String capturePageThumbnailBase64(Context appCtx, String bookPath, int page0) {
+        try {
+            PageUrl url = PageUrl.buildSmall(bookPath, page0);
+            Bitmap bmp = ImageExtractor.getInstance(appCtx).proccessOtherPage(url);
+            if (bmp == null || bmp.isRecycled()) {
+                return "";
+            }
+            ByteArrayOutputStream baos = new ByteArrayOutputStream(49152);
+            bmp.compress(Bitmap.CompressFormat.JPEG, 72, baos);
+            byte[] jpeg = baos.toByteArray();
+            if (jpeg == null || jpeg.length == 0) {
+                return "";
+            }
+            return Base64.encodeToString(jpeg, Base64.NO_WRAP);
+        } catch (Throwable t) {
+            LOG.d("GemmaLiveTalk page thumbnail skip:", t.getMessage());
+            return "";
+        }
+    }
+
+    private static AppBookmark findExistingAiBookmarkForPage(
+            String bookPath, int page1, int totalPages, DocumentController dc) {
+        if (TxtUtils.isEmpty(bookPath)) {
+            return null;
+        }
+        try {
+            List<AppBookmark> all = BookmarksData.get().getBookmarksByBook(bookPath);
+            for (AppBookmark bm : all) {
+                if (bm == null || bm.getText() == null) continue;
+                String txt = bm.getText();
+                if (!txt.startsWith("💬")) continue;
+                int bmPage = dc != null ? dc.getBookmarkPage(bm) : Math.round(bm.getPercent() * totalPages);
+                if (bmPage == page1) {
+                    return bm;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return null;
+    }
+
+    /**
+     * Persists a completed (or updated) user + AI dialogue exchange into {@link BookmarksData}
+     * (`AppBookmark`) associated with the current page of the book.
+     */
+    public static AppBookmark persistConversationExchangeToBookmarks(
+            String bookPath,
+            int page1,
+            int totalPages,
+            boolean ruLocale,
+            String personaName,
+            String userText,
+            String aiReplyText,
+            AppBookmark existingPageAiBookmark) {
+        if (TxtUtils.isEmpty(bookPath) || (TxtUtils.isEmpty(userText) && TxtUtils.isEmpty(aiReplyText))) {
+            return existingPageAiBookmark;
+        }
+        String safeUser = userText == null ? "" : userText.trim();
+        String safeAi = aiReplyText == null ? "" : aiReplyText.trim();
+        String userLabel = ruLocale ? "Вы: " : "You: ";
+        String aiLabel = (TxtUtils.isNotEmpty(personaName) ? personaName.trim() : (ruLocale ? "ИИ" : "AI")) + ": ";
+
+        StringBuilder turnBlock = new StringBuilder();
+        if (!safeUser.isEmpty()) {
+            turnBlock.append(userLabel).append(safeUser);
+        }
+        if (!safeAi.isEmpty()) {
+            if (turnBlock.length() > 0) turnBlock.append("\n");
+            turnBlock.append(aiLabel).append(safeAi);
+        }
+
+        float pct = MyMath.percent(Math.max(1, page1), Math.max(1, totalPages));
+        AppBookmark target = existingPageAiBookmark;
+        if (target == null) {
+            String header = (ruLocale ? AI_NOTE_PREFIX_RU : AI_NOTE_PREFIX_EN)
+                    + (ruLocale ? " (Стр. " : " (Page ") + Math.max(1, page1) + ")\n";
+            target = new AppBookmark(bookPath, header + turnBlock.toString(), pct);
+        } else {
+            String prev = target.getText() == null ? "" : target.getText().trim();
+            target.text = prev + "\n\n" + turnBlock.toString();
+            target.p = pct;
+        }
+        BookmarksData.get().add(target);
+        return target;
+    }
+
+    private void saveTurnToPageNotes(final String userText, final String aiReplyText) {
+        if (TxtUtils.isEmpty(activeBookPath)) {
+            return;
+        }
+        final int page1 = activePage0 + 1;
+        synchronized (bookmarkSaveLock) {
+            activePageConversationBookmark = persistConversationExchangeToBookmarks(
+                    activeBookPath,
+                    page1,
+                    activeTotalPages,
+                    activeRuLocale,
+                    activePersonaDisplayName,
+                    userText,
+                    aiReplyText,
+                    activePageConversationBookmark);
+        }
+        final String bPath = activeBookPath;
+        mainHandler.post(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    EventBus.getDefault().post(new NotesSavedEvent(bPath, page1));
+                } catch (Throwable ignored) {}
+            }
+        });
+    }
+
+    private void fireVisualShowHighlightOnPage(final int page0, final RectF box) {
+        if (box == null) return;
+        mainHandler.post(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    EventBus.getDefault().post(new MessageTTSWord(page0, 200000, new RectF(box)));
+                    EventBus.getDefault().post(new VisualFocusEvent(page0, new RectF(box)));
+                } catch (Throwable ignored) {}
+            }
+        });
+    }
+
     private void streamGemmaReplyAndSpeakRealtime(
             final Context appCtx,
             final long mySession,
@@ -737,8 +1260,7 @@ public final class GemmaLiveTalkController {
             final String userUtterance,
             final EdgeTtsClient.CancelCheck turnCancel) throws Exception {
         if (TxtUtils.isEmpty(apiKey)) {
-            postStatus(State.LISTENING, "");
-            mainHandler.post(restartRecognizerRunnable);
+            onGemmaReplyFinished(mySession);
             return;
         }
 
@@ -749,7 +1271,9 @@ public final class GemmaLiveTalkController {
         reqRoot.put("systemInstruction", sysInst);
 
         JSONArray contentsArr = new JSONArray();
+        boolean includePageImageThisTurn;
         synchronized (conversationHistory) {
+            includePageImageThisTurn = conversationHistory.isEmpty() && TxtUtils.isNotEmpty(activePageImageBase64);
             int startHist = Math.max(0, conversationHistory.size() - 12);
             for (int i = startHist; i < conversationHistory.size(); i++) {
                 ChatTurn t = conversationHistory.get(i);
@@ -760,9 +1284,18 @@ public final class GemmaLiveTalkController {
             }
             conversationHistory.add(new ChatTurn("user", userUtterance));
         }
+
+        JSONArray userParts = new JSONArray();
+        if (includePageImageThisTurn) {
+            JSONObject inlineData = new JSONObject();
+            inlineData.put("mimeType", "image/jpeg");
+            inlineData.put("data", activePageImageBase64);
+            userParts.put(new JSONObject().put("inlineData", inlineData));
+        }
+        userParts.put(new JSONObject().put("text", userUtterance));
         JSONObject userContent = new JSONObject();
         userContent.put("role", "user");
-        userContent.put("parts", new JSONArray().put(new JSONObject().put("text", userUtterance)));
+        userContent.put("parts", userParts);
         contentsArr.put(userContent);
         reqRoot.put("contents", contentsArr);
 
@@ -797,7 +1330,9 @@ public final class GemmaLiveTalkController {
             }
         };
 
-        final StringBuilder spokenModelHistory = new StringBuilder();
+        final StringBuilder rawModelAccum = new StringBuilder();
+        final boolean[] firedVisualBox = new boolean[]{false};
+
         Thread playerThread = new Thread(new Runnable() {
             @Override
             public void run() {
@@ -815,7 +1350,9 @@ public final class GemmaLiveTalkController {
                             continue;
                         }
                         postStatus(State.SPEAKING, currentSubtitle);
-                        mainHandler.post(restartRecognizerRunnable);
+                        if (micEnabled) {
+                            mainHandler.post(restartRecognizerRunnable);
+                        }
                         playSingleLiveClauseAudio(edgePlaybackToken, syn.audioFile, activeVoiceFilter, combinedCancel);
                     }
                 } catch (InterruptedException ignored) {
@@ -875,13 +1412,28 @@ public final class GemmaLiveTalkController {
                                 .extractTextDeltaFromSsePayload(payload);
                         if (!delta.isEmpty()) {
                             pendingClause.append(delta);
-                            spokenModelHistory.append(delta);
+                            rawModelAccum.append(delta);
+
+                            // Check if Gemma emitted `[SHOW:ymin,xmin,ymax,xmax]` to point to an image on the page!
+                            if (!firedVisualBox[0]) {
+                                RectF box = new RectF();
+                                extractShowBoxAndStripTags(rawModelAccum.toString(), box);
+                                if ((box.right - box.left) > 0f && (box.bottom - box.top) > 0f) {
+                                    firedVisualBox[0] = true;
+                                    fireVisualShowHighlightOnPage(activePage0, box);
+                                }
+                            }
+
+                            liveAiTranscript = sanitizeSpokenReplyChunk(rawModelAccum.toString());
                             List<String> readyClauses = drainSpeakableClauses(pendingClause, false);
                             for (final String clause : readyClauses) {
                                 final int cIdx = clauseCounter++;
                                 postStatus(State.SPEAKING, clause);
                                 synthQueue.offer(submitLiveClauseSynthesis(
                                         ttsSynthPool, liveDir, myTurn, cIdx, clause, combinedCancel));
+                            }
+                            if (readyClauses.isEmpty() && !liveAiTranscript.isEmpty()) {
+                                postStatus(State.SPEAKING, liveAiTranscript);
                             }
                         }
                     }
@@ -900,21 +1452,23 @@ public final class GemmaLiveTalkController {
                 }
             }
             synthQueue.offer(POISON);
-            playerThread.join();
 
-            String fullReply = sanitizeSpokenReplyChunk(spokenModelHistory.toString());
+            String fullReply = sanitizeSpokenReplyChunk(rawModelAccum.toString());
             if (!fullReply.isEmpty()) {
+                liveAiTranscript = fullReply;
                 synchronized (conversationHistory) {
                     conversationHistory.add(new ChatTurn("model", fullReply));
                 }
+                // Persist user question + AI narrator answer into BookmarksData for this page immediately!
+                saveTurnToPageNotes(userUtterance, fullReply);
             }
+
+            playerThread.join();
         } finally {
             httpDone[0] = true;
             ttsSynthPool.shutdownNow();
             if (!combinedCancel.isCancelled() && sessionGen.get() == mySession && replyTurnGen.get() == myTurn) {
-                TTSEngine.get().stopEdgePlayback();
-                postStatus(State.LISTENING, "");
-                mainHandler.post(restartRecognizerRunnable);
+                onGemmaReplyFinished(mySession);
             }
         }
     }
@@ -1045,12 +1599,17 @@ public final class GemmaLiveTalkController {
     private void postStatus(final State state, final String subtitle) {
         currentState = state;
         currentSubtitle = subtitle == null ? "" : subtitle;
-        final boolean locked = isMicLocked();
+        final boolean micOn = isActive() && micEnabled;
+        final String uTxt = liveUserTranscript;
+        final String aTxt = liveAiTranscript;
+        final int remSec = lastRemainingSilenceSec;
+        final boolean holdThought = lastPausingForThought;
         mainHandler.post(new Runnable() {
             @Override
             public void run() {
                 try {
-                    EventBus.getDefault().post(new StatusEvent(state, locked, currentSubtitle));
+                    EventBus.getDefault().post(new StatusEvent(
+                            state, micOn, currentSubtitle, uTxt, aTxt, remSec, holdThought));
                 } catch (Throwable ignored) {}
             }
         });

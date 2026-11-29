@@ -335,6 +335,40 @@ import java.util.concurrent.Future;
         }
     }
 
+    /**
+     * Resumes book narration from the exact stopped segment & word on the current page
+     * (used after Live Talk 5-second silence auto-resume or manual microphone turn-off).
+     */
+    public static void resumeFromExactStop(Context context, DocumentController controller) {
+        if (context == null || !isTTSGranted(context)) {
+            return;
+        }
+        if (TTSEngine.get().isPlaying()) {
+            return;
+        }
+        if (controller != null && controller.getCurrentBook() != null) {
+            playBookPage(
+                    Math.max(0, controller.getCurentPageFirst1() - 1),
+                    controller.getCurrentBook().getPath(),
+                    "",
+                    controller.getBookWidth(),
+                    controller.getBookHeight(),
+                    BookCSS.get().fontSizeSp,
+                    controller.getTitle());
+            return;
+        }
+        if (TxtUtils.isNotEmpty(AppSP.get().lastBookPath) && AppSP.get().lastBookPage >= 0) {
+            playBookPage(
+                    AppSP.get().lastBookPage,
+                    AppSP.get().lastBookPath,
+                    "",
+                    AppSP.get().lastBookWidth > 0 ? AppSP.get().lastBookWidth : 1080,
+                    AppSP.get().lastBookHeight > 0 ? AppSP.get().lastBookHeight : 2400,
+                    AppSP.get().lastFontSize > 0 ? AppSP.get().lastFontSize : BookCSS.get().fontSizeSp,
+                    AppSP.get().lastBookTitle != null ? AppSP.get().lastBookTitle : "");
+        }
+    }
+
     @TargetApi(26)
     public static void playBookPage(int page, String path, String anchor, int width, int height, int fontSize,
                                     String title) {
@@ -875,7 +909,12 @@ import java.util.concurrent.Future;
             if (pageNumber != -1) {
                 boolean hasPageMarker = TxtUtils.isEmpty(anchor)
                         && TTSEngine.get().hasReadingMarkerForPage(AppSP.get().lastBookPath, pageNumber);
-                if (!hasPageMarker) {
+                boolean hasEdgeResume = TxtUtils.isEmpty(anchor)
+                        && AppSP.get().lastBookPath != null
+                        && AppSP.get().lastBookPath.equals(edgeResumeBookPath)
+                        && pageNumber == edgeResumePage
+                        && (edgeResumeSegIdx > 0 || edgeResumeBoundaryIdx > 0);
+                if (!hasPageMarker && !hasEdgeResume) {
                     resetEdgeResumeState();
                     TTSEngine.get().clearReadingMarker();
                     AppSP.get().lastBookParagraph = 0;
