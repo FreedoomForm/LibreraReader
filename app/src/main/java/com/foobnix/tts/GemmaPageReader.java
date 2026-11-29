@@ -117,6 +117,10 @@ public final class GemmaPageReader {
         return ru ? "GLM-4.7 + 4.6V Vision (Z.ai)" : "GLM-4.7 + 4.6V Vision (Z.ai)";
     }
 
+    public static String getActiveModelDisplayLabel(boolean ru) {
+        return getActiveProviderDisplayName(ru);
+    }
+
     public static String getActiveCacheModelTag() {
         return isGemmaProviderActive()
                 ? (PROVIDER_GEMMA + ":" + GEMMA_MODEL_ID)
