@@ -700,10 +700,10 @@ public class TtsMarkerAndVoiceFilterTest {
 
         assertTrue("System prompt must contain active persona name & style",
                 sysPrompt.contains("Альберт Эйнштейн") && sysPrompt.contains("великого физика"));
-        assertTrue("System prompt must include the rolling previous 10 pages (Pages 3..12) in matching Russian and exclude Page 1",
-                sysPrompt.contains("[Стр. 3]:") && sysPrompt.contains("[Стр. 12]:") && !sysPrompt.contains("[Стр. 1]:"));
+        assertTrue("System prompt must include the rolling previous 10 pages (Pages 3..12) and exclude Page 1",
+                sysPrompt.contains("[Page 3]:") && sysPrompt.contains("[Page 12]:") && !sysPrompt.contains("[Page 1]:"));
         assertTrue("System prompt must pinpoint exact stop page, segment, word, spoken text, and unread remainder",
-                sysPrompt.contains("Текущая страница: 13 из 120")
+                sysPrompt.contains("Current Page: 13 of 120")
                         && sysPrompt.contains("ключевому")
                         && sysPrompt.contains("Первый абзац тринадцатой страницы")
                         && sysPrompt.contains("мысленному эксперименту с поездом"));
@@ -1214,7 +1214,7 @@ public class TtsMarkerAndVoiceFilterTest {
         assertEquals("glm-4.7-flash", GemmaPageReader.MODEL_ID);
         assertEquals("https://api.z.ai/api/paas/v4/chat/completions", GemmaPageReader.ENDPOINT);
         assertEquals("https://api.z.ai/api/paas/v4/chat/completions", GemmaPageReader.STREAM_ENDPOINT);
-        assertFalse("glm-4.7-flash is text-only on Z.ai and must not attach vision payloads",
+        assertTrue("Z.ai now supports multimodal vision via glm-4.6v-flash alongside glm-4.7-flash",
                 GemmaPageReader.isVisionSupported());
 
         // Built-in Z.ai key & legacy Google AIza filtering
@@ -1225,14 +1225,16 @@ public class TtsMarkerAndVoiceFilterTest {
         assertEquals("0d31d1c7137c459aa577b8bd194ec2ad.M1CtlJzdUXvQ7JVz",
                 GemmaPageReader.getEffectiveApiKey());
 
-        // Verify Z.ai OpenAI-compatible v4 Chat Completions JSON request schema
+        // Verify Z.ai OpenAI-compatible v4 Chat Completions JSON request schema for text-only glm-4.7-flash
         byte[] dummyJpeg = new byte[]{1, 2, 3, 4};
         String streamReq = GemmaPageReader.buildRequestJson(
                 dummyJpeg, "Глава первая. Марсельский порт.", "ru-RU-DmitryNeural", "Читай тепло", "", true);
         org.json.JSONObject root = new org.json.JSONObject(streamReq);
         assertEquals("glm-4.7-flash", root.getString("model"));
         assertTrue(root.getBoolean("stream"));
-        assertEquals("disabled", root.getJSONObject("thinking").getString("type"));
+        assertEquals("enabled", root.getJSONObject("thinking").getString("type"));
+        assertEquals(16384, root.getInt("max_tokens"));
+        assertEquals(0.72, root.getDouble("temperature"), 0.001);
         assertEquals("json_object", root.getJSONObject("response_format").getString("type"));
         assertFalse("Must never send inlineData or image_url to text-only glm-4.7-flash",
                 streamReq.contains("inlineData") || streamReq.contains("image_url"));
@@ -1583,10 +1585,15 @@ public class TtsMarkerAndVoiceFilterTest {
                         String m = j.getString("model");
                         seenModels.add(m);
                         if ("glm-4.6v-flash".equals(m) && seenModels.size() == 1) {
-                            // Verify multimodal content array has image_url Data URL!
-                            String cStr = j.getJSONArray("messages").getJSONObject(0).get("content").toString();
+                            // Verify multimodal user message content array has image_url Data URL!
+                            String imgUrl = j.getJSONArray("messages")
+                                    .getJSONObject(1)
+                                    .getJSONArray("content")
+                                    .getJSONObject(0)
+                                    .getJSONObject("image_url")
+                                    .getString("url");
                             assertTrue("glm-4.6v-flash payload must attach data:image/jpeg;base64",
-                                    cStr.contains("data:image/jpeg;base64,"));
+                                    imgUrl.startsWith("data:image/jpeg;base64,"));
                             // Simulate HTTP 400 on vision attempt 1 to verify automatic fallback to glm-4.7-flash!
                             return new GemmaPageReader.MockHttpResponse(400, "{\"error\":\"vision temporary\"}", null);
                         }
@@ -1668,7 +1675,14 @@ public class TtsMarkerAndVoiceFilterTest {
                     "Ohm's law", "relates current.", "en-US-AndrewMultilingualNeural", "en",
                     VoiceFilterEngine.Params.NEUTRAL, Collections.<NarratorContextTracker.PageNarrationEntry>emptyList());
             String enGrounding = NarratorContextTracker.buildPageGroundingContextBlock(enSnap);
-            assertTrue(enGrounding.contains("Current Page: 3 of 20"));
+            assertTrue(enGrounding.contains("[CURRENT PAGE 3 of 20"));
+
+            NarratorContextTracker.StopSnapshot ruSnap = new NarratorContextTracker.StopSnapshot(
+                    "/books/ru.pdf", "Физика", 2, 20, 0, 1, "закон",
+                    "Закон Ома", "связывает силу тока.", "ru-RU-DmitryNeural", "ru",
+                    VoiceFilterEngine.Params.NEUTRAL, Collections.<NarratorContextTracker.PageNarrationEntry>emptyList());
+            String ruGrounding = NarratorContextTracker.buildPageGroundingContextBlock(ruSnap);
+            assertTrue(ruGrounding.contains("[КОНТЕКСТ ТЕКУЩЕЙ СТРАНИЦЫ 3 из 20"));
 
             String noVisSys = NarratorContextTracker.buildStableSessionSystemPrompt("Рассказчик", "", enSnap, false);
             String visSys = NarratorContextTracker.buildStableSessionSystemPrompt("Рассказчик", "", enSnap, true);
