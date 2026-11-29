@@ -5,6 +5,7 @@ import android.app.AlertDialog;
 import android.app.Dialog;
 import android.content.Context;
 import android.content.DialogInterface;
+import android.content.SharedPreferences;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
@@ -16,6 +17,7 @@ import android.text.Editable;
 import android.text.TextWatcher;
 import android.view.Gravity;
 import android.view.MotionEvent;
+import android.view.ScaleGestureDetector;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
@@ -1067,6 +1069,24 @@ public final class EditorialReaderSheets {
     // collapsible, and auto-dodging highlighted book illustrations) while persisting all page
     // conversations in BookmarksData!
     // =============================================================================================
+    public static int[] clampNotesDimensions(
+            int requestedW,
+            int requestedH,
+            int screenW,
+            int screenH,
+            int minW,
+            int minH,
+            int sideReservePx,
+            int vertReservePx) {
+        int safeMinW = Math.max(120, minW);
+        int safeMinH = Math.max(110, minH);
+        int maxW = Math.max(safeMinW, screenW - Math.max(0, sideReservePx));
+        int maxH = Math.max(safeMinH, screenH - Math.max(0, vertReservePx));
+        int clampedW = Math.max(safeMinW, Math.min(maxW, requestedW));
+        int clampedH = Math.max(safeMinH, Math.min(maxH, requestedH));
+        return new int[]{clampedW, clampedH};
+    }
+
     public static void showBookmarksModal(final Activity activity,
                                           final DocumentController dc,
                                           final Runnable onRefreshUI) {
@@ -1089,25 +1109,32 @@ public final class EditorialReaderSheets {
         }
 
         final FloatingPageNotesCard notesCard = new FloatingPageNotesCard(activity, dc, onRefreshUI);
-        int cardWidth = Math.min(Dips.dpToPx(302), (int) (Dips.screenWidth() * 0.76f));
-        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
-                cardWidth,
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                Gravity.BOTTOM | Gravity.END);
-        lp.rightMargin = Dips.dpToPx(10);
-        lp.bottomMargin = Dips.dpToPx(164);
+        FrameLayout.LayoutParams lp = notesCard.createInitialOverlayLayoutParams();
         contentRoot.addView(notesCard, lp);
+        notesCard.restoreSavedPositionIfAny();
         notesCard.bringToFront();
     }
 
-    public static final class FloatingPageNotesCard extends LinearLayout {
+    public static final class FloatingPageNotesCard extends FrameLayout {
+        private static final String PREFS_NAME = "EditorialFloatingNotesPrefs";
+        private static final String KEY_HAS_CUSTOM_SIZE = "has_custom_size";
+        private static final String KEY_CUSTOM_W = "custom_w";
+        private static final String KEY_CUSTOM_H = "custom_h";
+        private static final String KEY_CUSTOM_TX = "custom_tx";
+        private static final String KEY_CUSTOM_TY = "custom_ty";
+
         private final Activity activity;
         private DocumentController dc;
         private Runnable onRefreshUI;
 
+        private final LinearLayout mainColumn;
         private final TextView headerTitleTv;
+        private final TextView sizePresetBtn;
         private final TextView minimizeBtn;
         private final LinearLayout bodyContainer;
+        private final View resizeTopLeft;
+        private final View resizeBottomLeft;
+        private final View resizeBottomRight;
 
         // Live voice conversation section
         private final LinearLayout liveSection;
@@ -1127,10 +1154,16 @@ public final class EditorialReaderSheets {
 
         private boolean minimized = false;
         private boolean manuallyDragged = false;
+        private int customWidthPx = -1;
+        private int customHeightPx = -1;
+
         private float dragDownRawX;
         private float dragDownRawY;
         private float startTransX;
         private float startTransY;
+
+        private final ScaleGestureDetector pinchDetector;
+        private boolean pinching = false;
 
         FloatingPageNotesCard(final Activity activity, DocumentController dc, Runnable onRefreshUI) {
             super(activity);
@@ -1138,9 +1171,10 @@ public final class EditorialReaderSheets {
             this.dc = dc;
             this.onRefreshUI = onRefreshUI;
 
+            loadSavedSizePreferences();
+
             setId(R.id.editorialNotesOverlayCard);
             setTag("no_tint");
-            setOrientation(VERTICAL);
             setClickable(true);
             if (Build.VERSION.SDK_INT >= 21) {
                 setElevation(Dips.dpToPx(16));
@@ -1153,23 +1187,45 @@ public final class EditorialReaderSheets {
             cardBg.setStroke(Dips.dpToPx(1), Color.parseColor("#DECACF"));
             setBackground(cardBg);
 
+            mainColumn = new LinearLayout(activity);
+            mainColumn.setOrientation(LinearLayout.VERTICAL);
+            addView(mainColumn, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    customHeightPx > 0 ? ViewGroup.LayoutParams.MATCH_PARENT : ViewGroup.LayoutParams.WRAP_CONTENT));
+
             // 1. Compact Draggable Dusty-Rose Header (#B46973)
             LinearLayout header = new LinearLayout(activity);
-            header.setOrientation(HORIZONTAL);
+            header.setOrientation(LinearLayout.HORIZONTAL);
             header.setGravity(Gravity.CENTER_VERTICAL);
             GradientDrawable hBg = new GradientDrawable();
             hBg.setColor(ROSE);
             float r = Dips.dpToPx(18);
             hBg.setCornerRadii(new float[]{r, r, r, r, 0, 0, 0, 0});
             header.setBackground(hBg);
-            header.setPadding(Dips.dpToPx(12), Dips.dpToPx(8), Dips.dpToPx(8), Dips.dpToPx(8));
+            header.setPadding(Dips.dpToPx(16), Dips.dpToPx(8), Dips.dpToPx(8), Dips.dpToPx(8));
 
             headerTitleTv = new TextView(activity);
             headerTitleTv.setTypeface(Typeface.SERIF, Typeface.BOLD);
             headerTitleTv.setTextSize(14f);
             headerTitleTv.setTextColor(Color.WHITE);
             headerTitleTv.setSingleLine(true);
-            header.addView(headerTitleTv, new LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            header.addView(headerTitleTv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+            sizePresetBtn = new TextView(activity);
+            sizePresetBtn.setId(R.id.editorialNotesSizePresetBtn);
+            sizePresetBtn.setText(isExpandedPresetSize() ? "⤡" : "⤢");
+            sizePresetBtn.setContentDescription(activity.getString(R.string.ai_notes_toggle_size_desc));
+            sizePresetBtn.setGravity(Gravity.CENTER);
+            sizePresetBtn.setTextColor(Color.WHITE);
+            sizePresetBtn.setTextSize(13.5f);
+            sizePresetBtn.setTypeface(Typeface.DEFAULT_BOLD);
+            sizePresetBtn.setOnClickListener(new OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    toggleCompactOrExpandedPreset();
+                }
+            });
+            header.addView(sizePresetBtn, new LinearLayout.LayoutParams(Dips.dpToPx(28), Dips.dpToPx(28)));
 
             minimizeBtn = new TextView(activity);
             minimizeBtn.setId(R.id.editorialNotesMinimizeBtn);
@@ -1184,7 +1240,7 @@ public final class EditorialReaderSheets {
                     setMinimized(!minimized);
                 }
             });
-            header.addView(minimizeBtn, new LayoutParams(Dips.dpToPx(28), Dips.dpToPx(28)));
+            header.addView(minimizeBtn, new LinearLayout.LayoutParams(Dips.dpToPx(28), Dips.dpToPx(28)));
 
             ImageView closeBtn = new ImageView(activity);
             closeBtn.setId(R.id.editorialNotesCloseBtn);
@@ -1199,12 +1255,15 @@ public final class EditorialReaderSheets {
                     dismissOverlay();
                 }
             });
-            header.addView(closeBtn, new LayoutParams(Dips.dpToPx(28), Dips.dpToPx(28)));
+            header.addView(closeBtn, new LinearLayout.LayoutParams(Dips.dpToPx(28), Dips.dpToPx(28)));
 
             // Drag gesture on header so the user can reposition the Notes card anywhere if desired
             header.setOnTouchListener(new OnTouchListener() {
                 @Override
                 public boolean onTouch(View v, MotionEvent ev) {
+                    if (ev.getPointerCount() > 1) {
+                        return false;
+                    }
                     switch (ev.getActionMasked()) {
                         case MotionEvent.ACTION_DOWN:
                             dragDownRawX = ev.getRawX();
@@ -1217,42 +1276,44 @@ public final class EditorialReaderSheets {
                             float dy = ev.getRawY() - dragDownRawY;
                             if (Math.abs(dx) > Dips.dpToPx(4) || Math.abs(dy) > Dips.dpToPx(4)) {
                                 manuallyDragged = true;
-                                float maxLeft = -(Dips.screenWidth() - getWidth() - Dips.dpToPx(20));
-                                float clampedX = Math.max(maxLeft, Math.min(Dips.dpToPx(6), startTransX + dx));
-                                float maxUp = -(Dips.screenHeight() - getHeight() - Dips.dpToPx(220));
-                                float clampedY = Math.max(maxUp, Math.min(Dips.dpToPx(140), startTransY + dy));
-                                setTranslationX(clampedX);
-                                setTranslationY(clampedY);
+                                setTranslationX(clampTranslationX(startTransX + dx, getEffectiveCardWidth()));
+                                setTranslationY(clampTranslationY(startTransY + dy, getEffectiveCardHeight()));
+                            }
+                            return true;
+                        case MotionEvent.ACTION_UP:
+                        case MotionEvent.ACTION_CANCEL:
+                            if (manuallyDragged) {
+                                persistSizeAndPosition();
                             }
                             return true;
                     }
                     return false;
                 }
             });
-            addView(header);
-
-            // 2. Collapsible Body Container
-            bodyContainer = new LinearLayout(activity);
-            bodyContainer.setOrientation(VERTICAL);
-            addView(bodyContainer, new LayoutParams(
+            mainColumn.addView(header, new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+            // 2. Collapsible Body Container (stretches smoothly when customHeightPx > 0)
+            bodyContainer = new LinearLayout(activity);
+            bodyContainer.setOrientation(LinearLayout.VERTICAL);
+            mainColumn.addView(bodyContainer, createBodyLayoutParams());
 
             // 2a. Live Real-Time Voice Conversation Panel (User words + AI Narrator words)
             liveSection = new LinearLayout(activity);
             liveSection.setId(R.id.editorialNotesLiveSection);
-            liveSection.setOrientation(VERTICAL);
+            liveSection.setOrientation(LinearLayout.VERTICAL);
             liveSection.setPadding(Dips.dpToPx(10), Dips.dpToPx(8), Dips.dpToPx(10), Dips.dpToPx(8));
             GradientDrawable liveBg = new GradientDrawable();
             liveBg.setColor(Color.parseColor("#F5E8EB"));
             liveBg.setCornerRadius(Dips.dpToPx(12));
             liveBg.setStroke(Dips.dpToPx(1), Color.parseColor("#DFC3C9"));
             liveSection.setBackground(liveBg);
-            LayoutParams liveLp = new LayoutParams(
+            LinearLayout.LayoutParams liveLp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             liveLp.setMargins(Dips.dpToPx(8), Dips.dpToPx(8), Dips.dpToPx(8), Dips.dpToPx(2));
 
             LinearLayout liveHeaderRow = new LinearLayout(activity);
-            liveHeaderRow.setOrientation(HORIZONTAL);
+            liveHeaderRow.setOrientation(LinearLayout.HORIZONTAL);
             liveHeaderRow.setGravity(Gravity.CENTER_VERTICAL);
 
             liveDotView = new View(activity);
@@ -1260,7 +1321,7 @@ public final class EditorialReaderSheets {
             dotBg.setShape(GradientDrawable.OVAL);
             dotBg.setColor(Color.parseColor("#C45565"));
             liveDotView.setBackground(dotBg);
-            LayoutParams dotLp = new LayoutParams(Dips.dpToPx(8), Dips.dpToPx(8));
+            LinearLayout.LayoutParams dotLp = new LinearLayout.LayoutParams(Dips.dpToPx(8), Dips.dpToPx(8));
             dotLp.rightMargin = Dips.dpToPx(6);
             liveHeaderRow.addView(liveDotView, dotLp);
 
@@ -1269,7 +1330,7 @@ public final class EditorialReaderSheets {
             liveStatusTv.setTypeface(Typeface.SERIF, Typeface.BOLD);
             liveStatusTv.setTextSize(11.5f);
             liveStatusTv.setTextColor(INK);
-            liveHeaderRow.addView(liveStatusTv, new LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            liveHeaderRow.addView(liveStatusTv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
             sendNowBtn = new TextView(activity);
             sendNowBtn.setId(R.id.editorialNotesSendNowBtn);
@@ -1286,7 +1347,11 @@ public final class EditorialReaderSheets {
             sendNowBtn.setOnClickListener(new OnClickListener() {
                 @Override
                 public void onClick(View v) {
-                    GemmaLiveTalkController.get().forceCommitUserDraftNow();
+                    if (GemmaLiveTalkController.get().getState() == GemmaLiveTalkController.State.SPEAKING) {
+                        GemmaLiveTalkController.get().interruptReplyAndListenNow();
+                    } else {
+                        GemmaLiveTalkController.get().forceCommitUserDraftNow();
+                    }
                 }
             });
             liveHeaderRow.addView(sendNowBtn);
@@ -1316,7 +1381,7 @@ public final class EditorialReaderSheets {
 
             // 2b. Top "+ Bookmark current page" action bar
             LinearLayout topAction = new LinearLayout(activity);
-            topAction.setOrientation(HORIZONTAL);
+            topAction.setOrientation(LinearLayout.HORIZONTAL);
             topAction.setGravity(Gravity.CENTER_VERTICAL);
             topAction.setPadding(Dips.dpToPx(12), Dips.dpToPx(6), Dips.dpToPx(12), Dips.dpToPx(4));
 
@@ -1324,7 +1389,7 @@ public final class EditorialReaderSheets {
             countTv.setTypeface(Typeface.SERIF, Typeface.NORMAL);
             countTv.setTextSize(11.5f);
             countTv.setTextColor(INK_SUB);
-            topAction.addView(countTv, new LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            topAction.addView(countTv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
             TextView addBtn = new TextView(activity);
             addBtn.setText("+ Bookmark current page");
@@ -1338,22 +1403,24 @@ public final class EditorialReaderSheets {
                 }
             });
             topAction.addView(addBtn);
-            bodyContainer.addView(topAction);
+            bodyContainer.addView(topAction, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
             emptyHintTv = new TextView(activity);
             emptyHintTv.setText(R.string.ai_notes_empty_hint);
             emptyHintTv.setTypeface(Typeface.SERIF, Typeface.ITALIC);
             emptyHintTv.setTextSize(11f);
             emptyHintTv.setTextColor(INK_SUB);
-            emptyHintTv.setPadding(Dips.dpToPx(12), Dips.dpToPx(2), Dips.dpToPx(12), Dips.dpToPx(10));
-            bodyContainer.addView(emptyHintTv);
+            emptyHintTv.setPadding(Dips.dpToPx(12), Dips.dpToPx(2), Dips.dpToPx(12), Dips.dpToPx(14));
+            bodyContainer.addView(emptyHintTv, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-            // 2c. Compact Scrollable Notes & Saved AI Conversations List
+            // 2c. Scrollable Notes & Saved AI Conversations List (scales with window height!)
             listView = new ListView(activity);
             listView.setId(R.id.editorialNotesList);
             listView.setDivider(new ColorDrawable(Color.TRANSPARENT));
             listView.setDividerHeight(Dips.dpToPx(6));
-            listView.setPadding(Dips.dpToPx(10), Dips.dpToPx(4), Dips.dpToPx(10), Dips.dpToPx(10));
+            listView.setPadding(Dips.dpToPx(10), Dips.dpToPx(4), Dips.dpToPx(10), Dips.dpToPx(16));
             listView.setClipToPadding(false);
 
             bAdapter = new BaseAdapter() {
@@ -1385,7 +1452,7 @@ public final class EditorialReaderSheets {
                     final boolean isAiNote = bm.getText() != null && bm.getText().startsWith("💬");
 
                     LinearLayout row = new LinearLayout(activity);
-                    row.setOrientation(HORIZONTAL);
+                    row.setOrientation(LinearLayout.HORIZONTAL);
                     row.setGravity(Gravity.TOP);
                     row.setPadding(Dips.dpToPx(10), Dips.dpToPx(8), Dips.dpToPx(8), Dips.dpToPx(8));
                     GradientDrawable rBg = new GradientDrawable();
@@ -1397,13 +1464,13 @@ public final class EditorialReaderSheets {
                     ImageView bIcon = new ImageView(activity);
                     bIcon.setImageResource(isAiNote ? R.drawable.ic_editorial_mic : R.drawable.glyphicons_73_bookmark);
                     TintUtil.setTintImageNoAlpha(bIcon, ROSE);
-                    LayoutParams iLp = new LayoutParams(Dips.dpToPx(16), Dips.dpToPx(16));
+                    LinearLayout.LayoutParams iLp = new LinearLayout.LayoutParams(Dips.dpToPx(16), Dips.dpToPx(16));
                     iLp.rightMargin = Dips.dpToPx(8);
                     iLp.topMargin = Dips.dpToPx(2);
                     row.addView(bIcon, iLp);
 
                     LinearLayout col = new LinearLayout(activity);
-                    col.setOrientation(VERTICAL);
+                    col.setOrientation(LinearLayout.VERTICAL);
                     TextView pTitle = new TextView(activity);
                     pTitle.setText("Page " + pageNum);
                     pTitle.setTypeface(Typeface.SERIF, Typeface.BOLD);
@@ -1419,11 +1486,11 @@ public final class EditorialReaderSheets {
                     sub.setTextSize(11.5f);
                     sub.setTextColor(isAiNote ? INK : INK_SUB);
                     boolean expanded = (expandedBookmarkTime == bm.getTime()) || (isCurrentPage && isAiNote);
-                    sub.setMaxLines(expanded ? 24 : 3);
+                    sub.setMaxLines(expanded ? 28 : 4);
 
                     col.addView(pTitle);
                     col.addView(sub);
-                    row.addView(col, new LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+                    row.addView(col, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
                     ImageView del = new ImageView(activity);
                     del.setImageResource(R.drawable.ic_editorial_trash);
@@ -1443,7 +1510,7 @@ public final class EditorialReaderSheets {
                             }
                         }
                     });
-                    row.addView(del, new LayoutParams(Dips.dpToPx(26), Dips.dpToPx(26)));
+                    row.addView(del, new LinearLayout.LayoutParams(Dips.dpToPx(26), Dips.dpToPx(26)));
 
                     row.setOnClickListener(new OnClickListener() {
                         @Override
@@ -1460,10 +1527,342 @@ public final class EditorialReaderSheets {
                 }
             };
             listView.setAdapter(bAdapter);
-            bodyContainer.addView(listView, new LayoutParams(
+            bodyContainer.addView(listView, new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, Dips.dpToPx(150)));
 
+            // 3. Interactive Corner Resize Handles (matching Librera's DragingPopup + top-left grip!)
+            int gripPx = Dips.dpToPx(26);
+
+            resizeTopLeft = new View(activity);
+            resizeTopLeft.setId(R.id.editorialNotesResizeTopLeft);
+            resizeTopLeft.setContentDescription(activity.getString(R.string.ai_notes_resize_desc));
+            GradientDrawable tlArc = new GradientDrawable();
+            tlArc.setColor(Color.parseColor("#30FFFFFF"));
+            float tlR = Dips.dpToPx(18);
+            tlArc.setCornerRadii(new float[]{tlR, tlR, 0, 0, Dips.dpToPx(14), Dips.dpToPx(14), 0, 0});
+            resizeTopLeft.setBackground(tlArc);
+            attachCornerResizeTouch(resizeTopLeft, true, true);
+            addView(resizeTopLeft, new FrameLayout.LayoutParams(gripPx, gripPx, Gravity.TOP | Gravity.START));
+
+            resizeBottomLeft = new View(activity);
+            resizeBottomLeft.setId(R.id.editorialNotesResizeBottomLeft);
+            resizeBottomLeft.setContentDescription(activity.getString(R.string.ai_notes_resize_desc));
+            resizeBottomLeft.setBackgroundResource(R.drawable.bg_triangle_left);
+            attachCornerResizeTouch(resizeBottomLeft, true, false);
+            addView(resizeBottomLeft, new FrameLayout.LayoutParams(gripPx, gripPx, Gravity.BOTTOM | Gravity.START));
+
+            resizeBottomRight = new View(activity);
+            resizeBottomRight.setId(R.id.editorialNotesResizeBottomRight);
+            resizeBottomRight.setContentDescription(activity.getString(R.string.ai_notes_resize_desc));
+            resizeBottomRight.setBackgroundResource(R.drawable.bg_triangle_right);
+            attachCornerResizeTouch(resizeBottomRight, false, false);
+            addView(resizeBottomRight, new FrameLayout.LayoutParams(gripPx, gripPx, Gravity.BOTTOM | Gravity.END));
+
+            // 4. Two-finger pinch-to-resize anywhere on the Notes window
+            pinchDetector = new ScaleGestureDetector(activity, new ScaleGestureDetector.SimpleOnScaleGestureListener() {
+                @Override
+                public boolean onScaleBegin(ScaleGestureDetector detector) {
+                    if (minimized) {
+                        return false;
+                    }
+                    pinching = true;
+                    return true;
+                }
+
+                @Override
+                public boolean onScale(ScaleGestureDetector detector) {
+                    if (minimized) {
+                        return false;
+                    }
+                    float factor = detector.getScaleFactor();
+                    if (Math.abs(factor - 1.0f) < 0.008f) {
+                        return false;
+                    }
+                    int baseW = getEffectiveCardWidth();
+                    int baseH = getEffectiveCardHeight();
+                    applyInteractiveResize(
+                            Math.round(baseW * factor),
+                            Math.round(baseH * factor),
+                            getTranslationX(),
+                            getTranslationY());
+                    return true;
+                }
+
+                @Override
+                public void onScaleEnd(ScaleGestureDetector detector) {
+                    pinching = false;
+                    persistSizeAndPosition();
+                }
+            });
+
             refreshAll();
+        }
+
+        @Override
+        public boolean onInterceptTouchEvent(MotionEvent ev) {
+            if (!minimized && ev.getPointerCount() >= 2) {
+                pinchDetector.onTouchEvent(ev);
+                return true;
+            }
+            return super.onInterceptTouchEvent(ev);
+        }
+
+        @Override
+        public boolean onTouchEvent(MotionEvent ev) {
+            if (!minimized && (pinching || ev.getPointerCount() >= 2)) {
+                pinchDetector.onTouchEvent(ev);
+                if (ev.getActionMasked() == MotionEvent.ACTION_UP
+                        || ev.getActionMasked() == MotionEvent.ACTION_CANCEL) {
+                    pinching = false;
+                }
+                return true;
+            }
+            return super.onTouchEvent(ev);
+        }
+
+        private void attachCornerResizeTouch(final View grip, final boolean isLeftEdge, final boolean isTopEdge) {
+            grip.setOnTouchListener(new OnTouchListener() {
+                private float downRawX;
+                private float downRawY;
+                private int startW;
+                private int startH;
+                private float downTransX;
+                private float downTransY;
+
+                @Override
+                public boolean onTouch(View v, MotionEvent ev) {
+                    if (minimized && !isTopEdge) {
+                        return false;
+                    }
+                    switch (ev.getActionMasked()) {
+                        case MotionEvent.ACTION_DOWN:
+                            if (v.getParent() != null) {
+                                v.getParent().requestDisallowInterceptTouchEvent(true);
+                            }
+                            if (minimized) {
+                                setMinimized(false);
+                            }
+                            downRawX = ev.getRawX();
+                            downRawY = ev.getRawY();
+                            startW = getEffectiveCardWidth();
+                            startH = getEffectiveCardHeight();
+                            downTransX = getTranslationX();
+                            downTransY = getTranslationY();
+                            return true;
+
+                        case MotionEvent.ACTION_MOVE:
+                            int dx = Math.round(ev.getRawX() - downRawX);
+                            int dy = Math.round(ev.getRawY() - downRawY);
+
+                            int reqW = isLeftEdge ? (startW - dx) : (startW + dx);
+                            int reqH = isTopEdge ? (startH - dy) : (startH + dy);
+                            int[] clamped = clampToScreenBounds(reqW, reqH);
+                            int newW = clamped[0];
+                            int newH = clamped[1];
+
+                            // Keep the opposite edge anchored steadily under the finger!
+                            float targetTx = isLeftEdge
+                                    ? downTransX
+                                    : (downTransX + (newW - startW));
+                            float targetTy = isTopEdge
+                                    ? downTransY
+                                    : (downTransY + (newH - startH));
+
+                            manuallyDragged = true;
+                            applyInteractiveResize(newW, newH, targetTx, targetTy);
+                            return true;
+
+                        case MotionEvent.ACTION_UP:
+                        case MotionEvent.ACTION_CANCEL:
+                            persistSizeAndPosition();
+                            return true;
+                    }
+                    return false;
+                }
+            });
+        }
+
+        FrameLayout.LayoutParams createInitialOverlayLayoutParams() {
+            int defaultW = getDefaultCompactWidthPx();
+            int initW = customWidthPx > 0 ? customWidthPx : defaultW;
+            int initH = (customHeightPx > 0 && !minimized)
+                    ? customHeightPx
+                    : ViewGroup.LayoutParams.WRAP_CONTENT;
+            FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
+                    initW,
+                    initH,
+                    Gravity.BOTTOM | Gravity.END);
+            lp.rightMargin = Dips.dpToPx(10);
+            lp.bottomMargin = Dips.dpToPx(164);
+            return lp;
+        }
+
+        void restoreSavedPositionIfAny() {
+            SharedPreferences sp = activity.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+            if (sp.getBoolean(KEY_HAS_CUSTOM_SIZE, false)) {
+                float savedTx = sp.getFloat(KEY_CUSTOM_TX, 0f);
+                float savedTy = sp.getFloat(KEY_CUSTOM_TY, 0f);
+                int w = customWidthPx > 0 ? customWidthPx : getDefaultCompactWidthPx();
+                int h = customHeightPx > 0 ? customHeightPx : Dips.dpToPx(240);
+                setTranslationX(clampTranslationX(savedTx, w));
+                setTranslationY(clampTranslationY(savedTy, h));
+            }
+        }
+
+        private void loadSavedSizePreferences() {
+            SharedPreferences sp = activity.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+            if (sp.getBoolean(KEY_HAS_CUSTOM_SIZE, false)) {
+                int savedW = sp.getInt(KEY_CUSTOM_W, -1);
+                int savedH = sp.getInt(KEY_CUSTOM_H, -1);
+                if (savedW > 0 && savedH > 0) {
+                    int[] clamped = clampToScreenBounds(savedW, savedH);
+                    customWidthPx = clamped[0];
+                    customHeightPx = clamped[1];
+                }
+            }
+        }
+
+        private void persistSizeAndPosition() {
+            SharedPreferences.Editor ed = activity.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit();
+            if (customWidthPx > 0 && customHeightPx > 0) {
+                ed.putBoolean(KEY_HAS_CUSTOM_SIZE, true);
+                ed.putInt(KEY_CUSTOM_W, customWidthPx);
+                ed.putInt(KEY_CUSTOM_H, customHeightPx);
+            }
+            ed.putFloat(KEY_CUSTOM_TX, getTranslationX());
+            ed.putFloat(KEY_CUSTOM_TY, getTranslationY());
+            ed.apply();
+        }
+
+        private int getDefaultCompactWidthPx() {
+            return Math.min(Dips.dpToPx(302), (int) (Dips.screenWidth() * 0.76f));
+        }
+
+        private int getEffectiveCardWidth() {
+            if (getWidth() > 0) return getWidth();
+            return customWidthPx > 0 ? customWidthPx : getDefaultCompactWidthPx();
+        }
+
+        private int getEffectiveCardHeight() {
+            if (getHeight() > 0) return getHeight();
+            return customHeightPx > 0 ? customHeightPx : Dips.dpToPx(236);
+        }
+
+        private int[] clampToScreenBounds(int reqW, int reqH) {
+            return clampNotesDimensions(
+                    reqW,
+                    reqH,
+                    Dips.screenWidth(),
+                    Dips.screenHeight(),
+                    Dips.dpToPx(208),
+                    Dips.dpToPx(148),
+                    Dips.dpToPx(16),
+                    Dips.dpToPx(132));
+        }
+
+        private float clampTranslationX(float tx, int cardW) {
+            float maxLeft = -Math.max(0, Dips.screenWidth() - cardW - Dips.dpToPx(16));
+            return Math.max(maxLeft, Math.min(Dips.dpToPx(6), tx));
+        }
+
+        private float clampTranslationY(float ty, int cardH) {
+            float maxUp = -Math.max(0, Dips.screenHeight() - cardH - Dips.dpToPx(216));
+            return Math.max(maxUp, Math.min(Dips.dpToPx(148), ty));
+        }
+
+        private LinearLayout.LayoutParams createBodyLayoutParams() {
+            if (customHeightPx > 0) {
+                return new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
+            }
+            return new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        }
+
+        private boolean isExpandedPresetSize() {
+            return customWidthPx >= (int) (Dips.screenWidth() * 0.80f)
+                    || customHeightPx >= (int) (Dips.screenHeight() * 0.44f);
+        }
+
+        private void toggleCompactOrExpandedPreset() {
+            if (minimized) {
+                setMinimized(false);
+            }
+            if (isExpandedPresetSize() || customHeightPx > Dips.dpToPx(295)) {
+                // Reset to clean compact bottom-right default
+                resetToCompactDefault();
+            } else {
+                // Expand to generous reading & notes view
+                int targetW = Math.round(Dips.screenWidth() * 0.90f);
+                int targetH = Math.round(Dips.screenHeight() * 0.54f);
+                int[] clamped = clampToScreenBounds(targetW, targetH);
+                applyInteractiveResize(clamped[0], clamped[1], 0f, 0f);
+                persistSizeAndPosition();
+            }
+        }
+
+        void resetToCompactDefault() {
+            customWidthPx = -1;
+            customHeightPx = -1;
+            manuallyDragged = false;
+            SharedPreferences.Editor ed = activity.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit();
+            ed.clear().apply();
+
+            ViewGroup.LayoutParams rawLp = getLayoutParams();
+            if (rawLp != null) {
+                rawLp.width = getDefaultCompactWidthPx();
+                rawLp.height = ViewGroup.LayoutParams.WRAP_CONTENT;
+                setLayoutParams(rawLp);
+            }
+            ViewGroup.LayoutParams colLp = mainColumn.getLayoutParams();
+            if (colLp != null) {
+                colLp.height = ViewGroup.LayoutParams.WRAP_CONTENT;
+                mainColumn.setLayoutParams(colLp);
+            }
+            bodyContainer.setLayoutParams(createBodyLayoutParams());
+            setTranslationX(0f);
+            setTranslationY(0f);
+            sizePresetBtn.setText("⤢");
+            updateAdaptiveTranscriptLines();
+            updateListHeight();
+        }
+
+        void applyInteractiveResize(int requestedW, int requestedH, float rawTx, float rawTy) {
+            int[] clamped = clampToScreenBounds(requestedW, requestedH);
+            customWidthPx = clamped[0];
+            customHeightPx = clamped[1];
+
+            ViewGroup.LayoutParams rawLp = getLayoutParams();
+            if (rawLp != null) {
+                rawLp.width = customWidthPx;
+                rawLp.height = minimized ? ViewGroup.LayoutParams.WRAP_CONTENT : customHeightPx;
+                setLayoutParams(rawLp);
+            }
+            ViewGroup.LayoutParams colLp = mainColumn.getLayoutParams();
+            if (colLp != null) {
+                colLp.height = minimized
+                        ? ViewGroup.LayoutParams.WRAP_CONTENT
+                        : ViewGroup.LayoutParams.MATCH_PARENT;
+                mainColumn.setLayoutParams(colLp);
+            }
+            bodyContainer.setLayoutParams(createBodyLayoutParams());
+            setTranslationX(clampTranslationX(rawTx, customWidthPx));
+            setTranslationY(clampTranslationY(rawTy, customHeightPx));
+            sizePresetBtn.setText(isExpandedPresetSize() ? "⤡" : "⤢");
+            updateAdaptiveTranscriptLines();
+            updateListHeight();
+        }
+
+        private void updateAdaptiveTranscriptLines() {
+            if (customHeightPx >= Dips.dpToPx(340)) {
+                liveUserTv.setMaxLines(8);
+                liveAiTv.setMaxLines(11);
+            } else if (customHeightPx > 0 && customHeightPx <= Dips.dpToPx(220)) {
+                liveUserTv.setMaxLines(3);
+                liveAiTv.setMaxLines(3);
+            } else {
+                liveUserTv.setMaxLines(4);
+                liveAiTv.setMaxLines(5);
+            }
         }
 
         void bindController(DocumentController newDc, Runnable newOnRefresh) {
@@ -1478,7 +1877,24 @@ public final class EditorialReaderSheets {
         void setMinimized(boolean min) {
             this.minimized = min;
             bodyContainer.setVisibility(min ? GONE : VISIBLE);
+            resizeBottomLeft.setVisibility(min ? GONE : VISIBLE);
+            resizeBottomRight.setVisibility(min ? GONE : VISIBLE);
             minimizeBtn.setText(min ? "▢" : "—");
+
+            ViewGroup.LayoutParams rawLp = getLayoutParams();
+            if (rawLp != null) {
+                rawLp.height = (!min && customHeightPx > 0)
+                        ? customHeightPx
+                        : ViewGroup.LayoutParams.WRAP_CONTENT;
+                setLayoutParams(rawLp);
+            }
+            ViewGroup.LayoutParams colLp = mainColumn.getLayoutParams();
+            if (colLp != null) {
+                colLp.height = (!min && customHeightPx > 0)
+                        ? ViewGroup.LayoutParams.MATCH_PARENT
+                        : ViewGroup.LayoutParams.WRAP_CONTENT;
+                mainColumn.setLayoutParams(colLp);
+            }
         }
 
         void dismissOverlay() {
@@ -1491,7 +1907,6 @@ public final class EditorialReaderSheets {
             if (dc == null || dc.getCurrentBook() == null) return;
             AppBookmark created = TTSEngine.fastTTSBookmakr(dc);
             if (created == null) {
-                // If an AI conversation note already occupied this page's percent, still allow a quick bookmark!
                 int page1 = Math.max(1, dc.getCurentPageFirst1());
                 int pages = Math.max(1, dc.getPageCount());
                 String fastLabel = activity.getString(R.string.fast_bookmark);
@@ -1518,6 +1933,7 @@ public final class EditorialReaderSheets {
 
         void refreshAll() {
             updateHeaderPageLabel();
+            updateAdaptiveTranscriptLines();
             reloadBookmarks();
             GemmaLiveTalkController ctrl = GemmaLiveTalkController.get();
             applyLiveTalkStatus(new GemmaLiveTalkController.StatusEvent(
@@ -1563,21 +1979,42 @@ public final class EditorialReaderSheets {
         }
 
         private void updateListHeight() {
-            ViewGroup.LayoutParams lp = listView.getLayoutParams();
-            if (lp == null) return;
+            LinearLayout.LayoutParams listLp = (LinearLayout.LayoutParams) listView.getLayoutParams();
+            LinearLayout.LayoutParams emptyLp = (LinearLayout.LayoutParams) emptyHintTv.getLayoutParams();
+            if (listLp == null || emptyLp == null) return;
+
             boolean liveShown = liveSection.getVisibility() == VISIBLE;
             if (bookmarks.isEmpty()) {
                 emptyHintTv.setVisibility(VISIBLE);
                 listView.setVisibility(GONE);
+                if (customHeightPx > 0) {
+                    emptyLp.height = 0;
+                    emptyLp.weight = 1f;
+                } else {
+                    emptyLp.height = ViewGroup.LayoutParams.WRAP_CONTENT;
+                    emptyLp.weight = 0f;
+                }
+                emptyHintTv.setLayoutParams(emptyLp);
                 return;
             }
+
             emptyHintTv.setVisibility(GONE);
+            emptyLp.height = ViewGroup.LayoutParams.WRAP_CONTENT;
+            emptyLp.weight = 0f;
+            emptyHintTv.setLayoutParams(emptyLp);
+
             listView.setVisibility(VISIBLE);
-            int targetDp = (bookmarks.size() == 1)
-                    ? (liveShown ? 98 : 118)
-                    : (liveShown ? 136 : 172);
-            lp.height = Dips.dpToPx(targetDp);
-            listView.setLayoutParams(lp);
+            if (customHeightPx > 0) {
+                listLp.height = 0;
+                listLp.weight = 1f;
+            } else {
+                int targetDp = (bookmarks.size() == 1)
+                        ? (liveShown ? 98 : 118)
+                        : (liveShown ? 136 : 172);
+                listLp.height = Dips.dpToPx(targetDp);
+                listLp.weight = 0f;
+            }
+            listView.setLayoutParams(listLp);
         }
 
         private void applyLiveTalkStatus(GemmaLiveTalkController.StatusEvent ev) {
@@ -1601,6 +2038,7 @@ public final class EditorialReaderSheets {
             liveDotView.setBackground(dotBg);
 
             if (ev.state == GemmaLiveTalkController.State.LISTENING) {
+                sendNowBtn.setText(R.string.ai_live_send_now);
                 if (ev.pausingForThought && TxtUtils.isNotEmpty(ev.liveUserText)) {
                     liveStatusTv.setText(R.string.ai_live_pause_for_thought);
                     sendNowBtn.setVisibility(VISIBLE);
@@ -1617,7 +2055,8 @@ public final class EditorialReaderSheets {
                 sendNowBtn.setVisibility(GONE);
             } else {
                 liveStatusTv.setText(R.string.ai_live_speaking);
-                sendNowBtn.setVisibility(GONE);
+                sendNowBtn.setText(R.string.ai_live_ask_more);
+                sendNowBtn.setVisibility(VISIBLE);
             }
 
             if (TxtUtils.isNotEmpty(ev.liveUserText)) {

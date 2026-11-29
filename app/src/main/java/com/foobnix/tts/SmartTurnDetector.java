@@ -183,18 +183,20 @@ public final class SmartTurnDetector {
     private static final double B2 = -1.65;
 
     // --- Real-time Acoustic Prosody State ---
-    private double noiseFloorDb = -2.0;
-    private double peakSpeechDb = 6.0;
-    private double recentSpeechDb = 0.0;
-    private double lastRmsDb = -2.0;
+    private boolean noiseFloorInitialized = false;
+    private double noiseFloorDb = 2.0;
+    private double peakSpeechDb = 8.0;
+    private double recentSpeechDb = 2.0;
+    private double lastRmsDb = 2.0;
     private long lastVoiceActiveAtMs = 0L;
     private boolean voiceCurrentlyActive = false;
 
     public synchronized void reset() {
-        noiseFloorDb = -2.0;
-        peakSpeechDb = 6.0;
-        recentSpeechDb = 0.0;
-        lastRmsDb = -2.0;
+        noiseFloorInitialized = false;
+        noiseFloorDb = 2.0;
+        peakSpeechDb = 8.0;
+        recentSpeechDb = 2.0;
+        lastRmsDb = 2.0;
         lastVoiceActiveAtMs = 0L;
         voiceCurrentlyActive = false;
     }
@@ -206,19 +208,25 @@ public final class SmartTurnDetector {
 
     /**
      * Updates the rolling acoustic voice-activity & prosodic cadence tracker from SpeechRecognizer.onRmsChanged.
+     * Dynamically calibrates to each Android phone's real ambient room floor (typically +1.5..+4.5 dB).
      */
     public synchronized void onRmsChanged(float rmsdB, long nowMs) {
         if (Float.isNaN(rmsdB) || Float.isInfinite(rmsdB)) {
             return;
         }
         lastRmsDb = rmsdB;
-        if (rmsdB < noiseFloorDb + 1.5) {
-            noiseFloorDb = 0.92 * noiseFloorDb + 0.08 * rmsdB;
+        if (!noiseFloorInitialized) {
+            noiseFloorInitialized = true;
+            noiseFloorDb = Math.min(rmsdB, 4.5);
+            peakSpeechDb = Math.max(noiseFloorDb + 5.5, rmsdB);
+            recentSpeechDb = rmsdB;
+        } else if (rmsdB <= noiseFloorDb + 2.0) {
+            noiseFloorDb = 0.86 * noiseFloorDb + 0.14 * rmsdB;
         } else {
-            noiseFloorDb = 0.992 * noiseFloorDb + 0.008 * Math.min(rmsdB, noiseFloorDb + 3.0);
+            noiseFloorDb = 0.975 * noiseFloorDb + 0.025 * Math.min(rmsdB, noiseFloorDb + 3.5);
         }
 
-        double speechThreshold = noiseFloorDb + 4.2;
+        double speechThreshold = Math.max(noiseFloorDb + 4.4, 5.2);
         if (rmsdB >= speechThreshold) {
             voiceCurrentlyActive = true;
             lastVoiceActiveAtMs = nowMs;
@@ -227,8 +235,7 @@ public final class SmartTurnDetector {
                 peakSpeechDb = 0.7 * peakSpeechDb + 0.3 * rmsdB;
             }
         } else {
-            // Smoothly decay peak slowly; clear active voice flag after 220ms below threshold
-            if (nowMs - lastVoiceActiveAtMs > 220L) {
+            if (nowMs - lastVoiceActiveAtMs > 200L) {
                 voiceCurrentlyActive = false;
             }
         }
@@ -298,8 +305,9 @@ public final class SmartTurnDetector {
         boolean commit;
         if (silenceMs >= HARD_MAX_HOLD_MS) {
             commit = true;
-        } else if (activeVoice) {
-            // User is actively inhaling/vocalizing the next syllable right now -> hold!
+        } else if (activeVoice && silenceMs < requiredMs + 850L) {
+            // User just started vocalizing a new word -> give up to 850ms for SpeechRecognizer to emit it,
+            // but never let steady ambient room hum block turn commit indefinitely!
             commit = false;
         } else {
             commit = silenceMs >= requiredMs;

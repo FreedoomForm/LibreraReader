@@ -816,4 +816,79 @@ public class TtsMarkerAndVoiceFilterTest {
         assertEquals(0.88f, showRect.right, 0.001f);
         assertEquals(0.64f, showRect.bottom, 0.001f);
     }
+
+    @Test
+    public void smartTurnDetector_handlesPositiveAndroidAmbientRmsAndCommitsPromptlyWithoutHanging() {
+        SmartTurnDetector detector = new SmartTurnDetector();
+        long t = 50_000L;
+
+        // Real Android SpeechRecognizer reports quiet room noise around +3.2..+3.9 dB (positive dB!)
+        for (int i = 0; i < 6; i++) {
+            detector.onRmsChanged(3.6f, t + i * 80L);
+        }
+        assertFalse("Quiet room at +3.6 dB must NOT be misclassified as active speech",
+                detector.isVoiceCurrentlyActive(t + 450L));
+
+        // User speaks a complete question (+9.8 dB)
+        for (int i = 0; i < 10; i++) {
+            detector.onRmsChanged(9.8f, t + 500L + i * 100L);
+        }
+        assertTrue(detector.isVoiceCurrentlyActive(t + 1450L));
+
+        // User stops speaking; room returns to +3.7 dB ambient floor
+        long speechEndMs = t + 1500L;
+        for (int i = 1; i <= 22; i++) {
+            detector.onRmsChanged(3.7f, speechEndMs + i * 85L);
+        }
+        long checkMs = speechEndMs + 1900L;
+        assertFalse("Returning to +3.7 dB ambient floor must clear voiceActiveNow",
+                detector.isVoiceCurrentlyActive(checkMs));
+
+        SmartTurnDetector.Decision decision = detector.evaluate(
+                "Расскажи подробнее, что происходит в этой главе?",
+                1900L,
+                0,
+                checkMs);
+        assertTrue("Complete spoken question must commit promptly (~1.9s) on real Android positive RMS",
+                decision.shouldCommit);
+
+        // Even if background street/fan noise keeps RMS elevated with zero new words decoded,
+        // RMS-only hold is bounded so the user's finished thought is NEVER stuck waiting!
+        detector.onRmsChanged(8.9f, speechEndMs + 2850L);
+        SmartTurnDetector.Decision noisyEnvDecision = detector.evaluate(
+                "Расскажи подробнее, что происходит в этой главе?",
+                2950L,
+                0,
+                speechEndMs + 2950L);
+        assertTrue("Noisy room without new words must still commit cleanly within ~2.9s",
+                noisyEnvDecision.shouldCommit);
+    }
+
+    @Test
+    public void floatingNotesCard_clampDimensionsEnlargesAndShrinksWithinSafeScreenBounds() {
+        int screenW = 1080;
+        int screenH = 2400;
+        int minW = 520;
+        int minH = 380;
+        int sideReserve = 42;
+        int vertReserve = 340;
+
+        // 1. Shrinking smaller than minimum clamps safely to compact minimum
+        int[] shrunk = com.foobnix.pdf.info.view.EditorialReaderSheets.clampNotesDimensions(
+                280, 190, screenW, screenH, minW, minH, sideReserve, vertReserve);
+        assertEquals(minW, shrunk[0]);
+        assertEquals(minH, shrunk[1]);
+
+        // 2. Normal interactive enlarging preserves exact requested width & height
+        int[] medium = com.foobnix.pdf.info.view.EditorialReaderSheets.clampNotesDimensions(
+                860, 1180, screenW, screenH, minW, minH, sideReserve, vertReserve);
+        assertEquals(860, medium[0]);
+        assertEquals(1180, medium[1]);
+
+        // 3. Dragging beyond screen edges clamps safely to screen-safe maximum
+        int[] enlargedMax = com.foobnix.pdf.info.view.EditorialReaderSheets.clampNotesDimensions(
+                1800, 3000, screenW, screenH, minW, minH, sideReserve, vertReserve);
+        assertEquals(screenW - sideReserve, enlargedMax[0]);
+        assertEquals(screenH - vertReserve, enlargedMax[1]);
+    }
 }

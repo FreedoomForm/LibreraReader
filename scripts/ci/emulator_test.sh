@@ -369,12 +369,92 @@ sleep 1
 tap_id "ttsLiveTalkBtn"
 sleep 2
 
-# 13: Bookmarks / Notes window at bottom-right + add bookmark so a populated note card is rendered!
+# 13: Bookmarks / Notes window at bottom-right + add bookmark + interactive enlarge & shrink verification!
 tap_id "ttsQuickBookmark"
 sleep 1
 tap_text "+ Bookmark current page"
 sleep 2
 snap "13_reader_bookmarks_modal"
+if ! grep -q "editorialNotesResizeBottomLeft" uidump.xml || ! grep -q "editorialNotesResizeBottomRight" uidump.xml || ! grep -q "editorialNotesResizeTopLeft" uidump.xml; then
+  echo "::error::RESIZE HANDLES MISSING ON FLOATING NOTES WINDOW"
+  exit 1
+fi
+
+read -r W0 H0 TLX TLY < <(python3 - <<'PY'
+import re
+xml = open('uidump.xml', errors='ignore').read()
+def get_bounds(rid):
+    for m in re.finditer(r'<node [^>]+>', xml):
+        s = m.group(0)
+        if rid in s:
+            b = re.search(r'bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', s)
+            if b:
+                return tuple(map(int, b.groups()))
+    return (0, 0, 0, 0)
+cx1, cy1, cx2, cy2 = get_bounds('editorialNotesOverlayCard')
+gx1, gy1, gx2, gy2 = get_bounds('editorialNotesResizeTopLeft')
+print(cx2 - cx1, cy2 - cy1, (gx1 + gx2) // 2, (gy1 + gy2) // 2)
+PY
+)
+echo "Initial Notes Card size: ${W0}x${H0} (top-left grip at ${TLX},${TLY})"
+
+# 13b: Drag corner resize handle up-and-left to ENLARGE width & height interactively!
+TARGET_X=$(( TLX > 220 ? TLX - 180 : 60 ))
+TARGET_Y=$(( TLY > 420 ? TLY - 320 : 220 ))
+adb shell input swipe "$TLX" "$TLY" "$TARGET_X" "$TARGET_Y" 450
+sleep 1
+snap "13b_reader_bookmarks_resized_larger"
+
+read -r W1 H1 TLX2 TLY2 < <(python3 - <<'PY'
+import re
+xml = open('uidump.xml', errors='ignore').read()
+def get_bounds(rid):
+    for m in re.finditer(r'<node [^>]+>', xml):
+        s = m.group(0)
+        if rid in s:
+            b = re.search(r'bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', s)
+            if b:
+                return tuple(map(int, b.groups()))
+    return (0, 0, 0, 0)
+cx1, cy1, cx2, cy2 = get_bounds('editorialNotesOverlayCard')
+gx1, gy1, gx2, gy2 = get_bounds('editorialNotesResizeTopLeft')
+print(cx2 - cx1, cy2 - cy1, (gx1 + gx2) // 2, (gy1 + gy2) // 2)
+PY
+)
+echo "Enlarged Notes Card size: ${W1}x${H1}"
+if [ "$W1" -le $(( W0 + 60 )) ] || [ "$H1" -le $(( H0 + 100 )) ]; then
+  echo "::error::NOTES WINDOW DID NOT ENLARGE ON CORNER DRAG (initial=${W0}x${H0}, after=${W1}x${H1})"
+  exit 1
+fi
+
+# 13c: Drag corner resize handle down-and-right to SHRINK width & height interactively!
+SHRINK_X=$(( TLX2 + 140 ))
+SHRINK_Y=$(( TLY2 + 220 ))
+adb shell input swipe "$TLX2" "$TLY2" "$SHRINK_X" "$SHRINK_Y" 450
+sleep 1
+snap "13c_reader_bookmarks_resized_smaller"
+
+read -r W2 H2 < <(python3 - <<'PY'
+import re
+xml = open('uidump.xml', errors='ignore').read()
+for m in re.finditer(r'<node [^>]+>', xml):
+    s = m.group(0)
+    if 'editorialNotesOverlayCard' in s:
+        b = re.search(r'bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', s)
+        if b:
+            x1, y1, x2, y2 = map(int, b.groups())
+            print(x2 - x1, y2 - y1)
+            break
+else:
+    print(0, 0)
+PY
+)
+echo "Shrunk Notes Card size: ${W2}x${H2}"
+if [ "$W2" -ge $(( W1 - 50 )) ] || [ "$H2" -ge $(( H1 - 80 )) ]; then
+  echo "::error::NOTES WINDOW DID NOT SHRINK ON CORNER DRAG (enlarged=${W1}x${H1}, shrunk=${W2}x${H2})"
+  exit 1
+fi
+
 tap_desc "Close modal"
 sleep 1
 

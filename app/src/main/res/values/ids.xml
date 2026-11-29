@@ -8,7 +8,11 @@
     <item name="editorialNotesLiveUserText" type="id" />
     <item name="editorialNotesLiveAiText" type="id" />
     <item name="editorialNotesSendNowBtn" type="id" />
+    <item name="editorialNotesSizePresetBtn" type="id" />
     <item name="editorialNotesMinimizeBtn" type="id" />
     <item name="editorialNotesCloseBtn" type="id" />
+    <item name="editorialNotesResizeTopLeft" type="id" />
+    <item name="editorialNotesResizeBottomLeft" type="id" />
+    <item name="editorialNotesResizeBottomRight" type="id" />
     <item name="editorialNotesList" type="id" />
 </resources>

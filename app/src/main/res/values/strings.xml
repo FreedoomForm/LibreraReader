@@ -807,7 +807,10 @@
     <string name="ai_live_listening_countdown">Listening… (book resumes in %1$ds)</string>
     <string name="ai_live_pause_for_thought">Pausing so you can think / continue…</string>
     <string name="ai_live_send_now">Send ↵</string>
+    <string name="ai_live_ask_more">Ask 🎙</string>
     <string name="ai_notes_empty_hint">Voice dialogues about this page are saved here automatically.</string>
+    <string name="ai_notes_resize_desc">Resize notes window</string>
+    <string name="ai_notes_toggle_size_desc">Toggle notes window size</string>
     <string name="ai_live_thinking">Gemma is thinking…</string>
     <string name="ai_live_speaking">Gemma is speaking…</string>
     <string name="ai_live_permission_needed">Microphone permission is required for live voice conversation</string>
