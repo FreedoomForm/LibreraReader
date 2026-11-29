@@ -484,7 +484,7 @@ public final class Mp3BookExporter {
                                     cp = finalDoc.getPage(page0);
                                     if (cp != null && !cp.isRecycled()) {
                                         rawText = TxtUtils.replaceHTMLforTTS(cp.getPageHTML());
-                                        if (effectiveUseGemma) {
+                                        if (effectiveUseGemma && GemmaPageReader.isVisionSupported()) {
                                             jpegBytes = renderExportPageJpeg(cp);
                                         }
                                     }

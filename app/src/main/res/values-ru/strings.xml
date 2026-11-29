@@ -723,8 +723,8 @@
     <string name="tts_engine_google_local">Google TTS (локальный)</string>
     <string name="tts_installed">установлен</string>
     <string name="tts_edge_ai_title">Чтение через Edge TTS (нейроголос)</string>
-    <string name="tts_gemma_page_ai_title">Обработка страницы с помощью Gemma</string>
-    <string name="tts_gemma_prompt_label">Промпт для чтения Gemma:</string>
+    <string name="tts_gemma_page_ai_title">Обработка страницы с помощью GLM-4.7-Flash</string>
+    <string name="tts_gemma_prompt_label">Промпт для чтения GLM-4.7-Flash:</string>
     <string name="tts_gemma_prompt_hint">Как именно читать? Напр.: как учитель по физике с примерами из жизни и паузами, или как Эйнштейн…</string>
     <string name="tts_gemma_preset_default">Обычно</string>
     <string name="tts_gemma_preset_physics">Учитель физики</string>
@@ -733,9 +733,9 @@
     <string name="tts_gemma_preset_physics_prompt">Читай страницу как увлечённый учитель по физике: доступно поясняй сложные места яркими примерами из реальной жизни, делай естественные смысловые остановки для размышления и говори живо и понятно.</string>
     <string name="tts_gemma_preset_einstein_prompt">Читай и объясняй страницу голосом и в образе Альберта Эйнштейна: настрой голосовой DSP-фильтр на его тёплый, глубоковатый тембр пожилого мыслителя с мягкой подачей и размеренным темпом, рассуждай с любопытством, мысленными экспериментами, аналогиями и паузами.</string>
     <string name="tts_gemma_preset_storyteller_prompt">Читай как выразительный диктор аудиокниги с живой интонацией, смысловыми паузами и наглядным описанием иллюстраций.</string>
-    <string name="tts_clear_page_cache">Очистить кэш озвученных страниц (Gemma + Edge TTS)</string>
+    <string name="tts_clear_page_cache">Очистить кэш озвученных страниц (GLM-4.7-Flash + Edge TTS)</string>
     <string name="tts_page_cache_cleared">Кэш озвученных страниц очищен</string>
-    <string name="tts_bg_music_switch">Фоновая музыка для чтеца (автовыбор Gemma)</string>
+    <string name="tts_bg_music_switch">Фоновая музыка для чтеца (автовыбор GLM-4.7-Flash)</string>
     <string name="tts_bg_music_volume">Громкость фона</string>
     <string name="editorial_search_books_hint">Поиск книг...</string>
     <string name="editorial_filter_by_tag">+ фильтр по тегам</string>
@@ -776,11 +776,11 @@
     <string name="ai_filter_male">Мужские</string>
     <string name="ai_filter_multilingual">Авто-голос</string>
     <string name="ai_design_narrator_title">Создать свой голос-сценарий</string>
-    <string name="ai_design_narrator_subtitle">Опишите, кого хотите услышать — Gemma сама подберёт голос и сохранит его</string>
-    <string name="ai_trending_voices_title">Сценарии и образы Gemma</string>
+    <string name="ai_design_narrator_subtitle">Опишите, кого хотите услышать — GLM-4.7-Flash сама подберёт голос и сохранит его</string>
+    <string name="ai_trending_voices_title">Сценарии и образы ИИ</string>
     <string name="ai_voice_collections_title">Подборки голосов</string>
     <string name="ai_my_saved_voices_title">Мои сохранённые голоса</string>
-    <string name="ai_gemma_auto_voice_badge">Gemma сама подбирает голос и тембр под язык книги</string>
+    <string name="ai_gemma_auto_voice_badge">GLM-4.7-Flash сама подбирает голос и тембр под язык книги</string>
     <string name="ai_voice_name_hint">Название голоса (напр.: Альберт Эйнштейн, Добрая бабушка…)</string>
     <string name="ai_voice_scenario_hint">Опишите образ рассказчика, тембр и то, как он объясняет рисунки и идеи…</string>
     <string name="ai_save_new_voice_btn">Сохранить как голос и выбрать</string>
@@ -793,7 +793,7 @@
     <string name="ai_reset">Сбросить</string>
     <string name="ai_apply_save">Сохранить</string>
     <string name="ai_sleep_timer_off">Таймер сна: Выкл</string>
-    <string name="ai_live_talk_btn">Включить микрофон (разговор с Gemma)</string>
+    <string name="ai_live_talk_btn">Включить микрофон (разговор с GLM-4.7-Flash)</string>
     <string name="ai_live_mic_off">Выключить микрофон</string>
     <string name="ai_live_listening">Слушаю вас…</string>
     <string name="ai_live_listening_countdown">Слушаю… (чтение через %1$d с)</string>
@@ -803,8 +803,8 @@
     <string name="ai_notes_empty_hint">Разговоры с ИИ об этой странице автоматически сохраняются здесь.</string>
     <string name="ai_notes_resize_desc">Изменить размер окна заметок</string>
     <string name="ai_notes_toggle_size_desc">Развернуть или уменьшить окно заметок</string>
-    <string name="ai_live_thinking">Gemma думает…</string>
-    <string name="ai_live_speaking">Gemma отвечает…</string>
+    <string name="ai_live_thinking">GLM-4.7-Flash думает…</string>
+    <string name="ai_live_speaking">GLM-4.7-Flash отвечает…</string>
     <string name="ai_live_permission_needed">Для живого разговора нужен доступ к микрофону</string>
     <string name="ai_live_end_btn">Готово</string>
 </resources>

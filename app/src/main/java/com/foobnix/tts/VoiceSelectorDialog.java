@@ -286,7 +286,7 @@ public final class VoiceSelectorDialog {
                 if (low.contains("sherlock") || low.contains("noir")) {
                     return "Вглядитесь в мельчайшие детали на этой странице. Ни одна улика и ни одна иллюстрация не ускользнёт от нашего внимания.";
                 }
-                return "Привет! Я — «" + p.getName(true) + "». Gemma сама подберёт идеальный голос и тембр под язык вашей книги.";
+                return "Привет! Я — «" + p.getName(true) + "». GLM-4.7-Flash сама подберёт идеальный голос и тембр под язык вашей книги.";
             } else {
                 if (low.contains("einstein")) {
                     return "Imagine riding alongside a beam of light... Let us read this page faithfully together and explore its ideas with curiosity.";
@@ -297,7 +297,7 @@ public final class VoiceSelectorDialog {
                 if (low.contains("sherlock") || low.contains("noir")) {
                     return "Observe the subtle details on this page. Not a single clue or illustration will escape our attention.";
                 }
-                return "Hello, I am " + p.getName(false) + ". Gemma will automatically match my voice and timbre to your book's language.";
+                return "Hello, I am " + p.getName(false) + ". GLM-4.7-Flash will automatically match my voice and timbre to your book's language.";
             }
         }
     }
@@ -754,12 +754,12 @@ public final class VoiceSelectorDialog {
                 0, Dips.dpToPx(42), 1f));
         gemmaStudio.addView(studioActions);
 
-        // Optional Gemini API key link inside Studio
+        // Optional Z.ai API key link inside Studio
         TextView apiKeyLink = new TextView(activity);
         boolean hasKey = !GemmaPageReader.getEffectiveApiKey().isEmpty();
         apiKeyLink.setText(ru
-                ? (hasKey ? "✓ Ключ Gemini API подключён (изменить)" : "⚙ Указать свой ключ Gemini API (необязательно)")
-                : (hasKey ? "✓ Gemini API Key active (change)" : "⚙ Set custom Gemini API key (optional)"));
+                ? (hasKey ? "✓ Ключ Z.ai API (GLM-4.7-Flash) активен (изменить)" : "⚙ Указать свой ключ Z.ai API (необязательно)")
+                : (hasKey ? "✓ Z.ai API Key (GLM-4.7-Flash) active (change)" : "⚙ Set custom Z.ai API key (optional)"));
         apiKeyLink.setTextSize(12f);
         apiKeyLink.setTextColor(INK_SECONDARY);
         apiKeyLink.setPadding(0, Dips.dpToPx(12), 0, 0);
@@ -907,8 +907,8 @@ public final class VoiceSelectorDialog {
 
         TextView offlineTitle = new TextView(activity);
         offlineTitle.setText(ru
-                ? "Локальный офлайн-синтезатор устройства (без интернета и Gemma)"
-                : "Offline Device Synthesizer (no internet / no Gemma)");
+                ? "Локальный офлайн-синтезатор устройства (без интернета и ИИ)"
+                : "Offline Device Synthesizer (no internet / no AI)");
         offlineTitle.setTextSize(13f);
         offlineTitle.setTextColor(INK_SECONDARY);
         localTtsCard.addView(offlineTitle, new LinearLayout.LayoutParams(

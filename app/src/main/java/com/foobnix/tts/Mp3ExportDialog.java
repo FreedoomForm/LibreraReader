@@ -259,7 +259,7 @@ public final class Mp3ExportDialog {
         gemmaSwitch.setChecked(AppState.get().ttsUseGemma);
         configContainer.addView(makeToggleRow(
                 activity,
-                ru ? "Умный пересказ формул и схем (Gemma 4)" : "Gemma 4 AI Adaptation (math & figures)",
+                ru ? "Умный пересказ формул и схем (GLM-4.7-Flash)" : "GLM-4.7-Flash AI Adaptation (math & figures)",
                 ru ? "Если выключено — быстрый прямой синтез текста без ИИ"
                         : "When off — fast direct text synthesis without AI",
                 gemmaSwitch));

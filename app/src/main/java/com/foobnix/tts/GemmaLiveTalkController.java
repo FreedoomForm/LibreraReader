@@ -62,13 +62,13 @@ import okhttp3.Response;
 import okio.BufferedSource;
 
 /**
- * Pure-Gemma Real-Time Voice Conversation Engine (`gemma-4-26b-a4b-it` ONLY + Edge Neural TTS).
+ * Real-Time Voice Conversation Engine powered by Z.ai (`glm-4.7-flash` + Edge Neural TTS).
  *
  * Key UX & Architecture:
- * 1. Zero Gemini quota consumption:
- *    - Uses Android's built-in system {@link SpeechRecognizer} (`EXTRA_PARTIAL_RESULTS = true`),
- *      making ZERO calls to `gemini-3.5-transcribe-live` or any `gemini-*` model.
- *    - Calls ONLY `gemma-4-26b-a4b-it:streamGenerateContent?alt=sse`.
+ * 1. Speech recognition + Z.ai Chat Completions SSE:
+ *    - Uses Android's built-in system {@link SpeechRecognizer} (`EXTRA_PARTIAL_RESULTS = true`).
+ *    - Streams replies from `https://api.z.ai/api/paas/v4/chat/completions` (`glm-4.7-flash`) with
+ *      unlimited retry while no answer has arrived.
  * 2. Clean Microphone ON/OFF Toggle + 5-Second Silence Auto-Resume:
  *    - Tapping the Microphone button turns the mic ON (pauses book narration at exact word/segment,
  *      opens the compact bottom-right Notes window, and listens).
@@ -195,10 +195,9 @@ public final class GemmaLiveTalkController {
             });
 
     /**
-     * Strictly uses ONLY Gemma (`gemma-4-26b-a4b-it`) — never calls any `gemini-*` model!
+     * Streams live voice replies from Z.ai {@code glm-4.7-flash} via OpenAI-compatible SSE.
      */
-    public static final String GEMMA_ONLY_STREAM_ENDPOINT =
-            "https://generativelanguage.googleapis.com/v1beta/models/" + GemmaPageReader.MODEL_ID + ":streamGenerateContent?alt=sse";
+    public static final String GEMMA_ONLY_STREAM_ENDPOINT = GemmaPageReader.STREAM_ENDPOINT;
     private static final MediaType JSON_MEDIA = MediaType.parse("application/json; charset=utf-8");
     private static final int SAMPLE_RATE_HZ = 16000;
     private static final long WARM_SESSION_TTL_MS = 20L * 60L * 1000L; // 20 minutes warm session reuse per book
@@ -743,7 +742,10 @@ public final class GemmaLiveTalkController {
                     } catch (Throwable ignored) {
                     }
                 }
-                if (needPageImage && TxtUtils.isNotEmpty(pageImgBookPath) && sessionGen.get() == mySession) {
+                if (GemmaPageReader.isVisionSupported()
+                        && needPageImage
+                        && TxtUtils.isNotEmpty(pageImgBookPath)
+                        && sessionGen.get() == mySession) {
                     activePageImageBase64 = capturePageThumbnailBase64(appCtx, pageImgBookPath, pageImgIndex0);
                 }
             }
@@ -1722,118 +1724,153 @@ public final class GemmaLiveTalkController {
         StringBuilder pendingClause = new StringBuilder();
         int lastHttpErrorCode = 0;
         try {
-            // Up to 2 attempts: Attempt 0 keeps exact multimodal prefix; Attempt 1 falls back to text-only
-            for (int attempt = 0; attempt < 2 && !combinedCancel.isCancelled(); attempt++) {
-                if (attempt > 0) {
+            JSONObject reqRoot = new JSONObject();
+            reqRoot.put("model", GemmaPageReader.MODEL_ID);
+            reqRoot.put("stream", true);
+            reqRoot.put("thinking", new JSONObject().put("type", "disabled"));
+            reqRoot.put("temperature", 0.55);
+            reqRoot.put("max_tokens", 2048);
+
+            JSONArray messagesArr = new JSONArray();
+            if (TxtUtils.isNotEmpty(activeSystemPrompt)) {
+                messagesArr.put(new JSONObject()
+                        .put("role", "system")
+                        .put("content", activeSystemPrompt));
+            }
+            for (ChatTurn t : historySnapshot) {
+                if (t == null || TxtUtils.isEmpty(t.text)) continue;
+                String mappedRole = "model".equals(t.role) || "assistant".equals(t.role) ? "assistant" : "user";
+                messagesArr.put(new JSONObject()
+                        .put("role", mappedRole)
+                        .put("content", t.text));
+            }
+            messagesArr.put(new JSONObject()
+                    .put("role", "user")
+                    .put("content", contextualUserMessage));
+            reqRoot.put("messages", messagesArr);
+
+            final String reqPayloadJson = reqRoot.toString();
+            final String authHeader = "Bearer " + apiKey.trim();
+
+            // Unlimited retry loop while GLM-4.7-Flash hasn't answered, until cancelled!
+            int attempt = 0;
+            while (!combinedCancel.isCancelled()) {
+                attempt++;
+                pendingClause.setLength(0);
+                rawModelAccum.setLength(0);
+                String retryAfterHeader = null;
+
+                try {
+                    GemmaPageReader.acquireZaiSlot(GemmaPageReader.PRIORITY_LIVE_TALK, combinedCancel);
                     try {
-                        Thread.sleep(400L);
-                    } catch (InterruptedException ignored) {
-                        break;
-                    }
-                }
-                JSONObject reqRoot = new JSONObject();
-                JSONObject sysInst = new JSONObject();
-                sysInst.put("parts", new JSONArray().put(new JSONObject().put("text", activeSystemPrompt)));
-                reqRoot.put("systemInstruction", sysInst);
-
-                JSONArray contentsArr = new JSONArray();
-                for (ChatTurn t : historySnapshot) {
-                    JSONObject c = new JSONObject();
-                    c.put("role", t.role);
-                    JSONArray parts = new JSONArray();
-                    if (attempt == 0 && !t.imageBase64.isEmpty()) {
-                        JSONObject inlineData = new JSONObject();
-                        inlineData.put("mimeType", "image/jpeg");
-                        inlineData.put("data", t.imageBase64);
-                        parts.put(new JSONObject().put("inlineData", inlineData));
-                    }
-                    parts.put(new JSONObject().put("text", t.text));
-                    c.put("parts", parts);
-                    contentsArr.put(c);
-                }
-
-                JSONArray userParts = new JSONArray();
-                if (attempt == 0 && !turnImageBase64.isEmpty()) {
-                    JSONObject inlineData = new JSONObject();
-                    inlineData.put("mimeType", "image/jpeg");
-                    inlineData.put("data", turnImageBase64);
-                    userParts.put(new JSONObject().put("inlineData", inlineData));
-                }
-                userParts.put(new JSONObject().put("text", contextualUserMessage));
-                JSONObject userContent = new JSONObject();
-                userContent.put("role", "user");
-                userContent.put("parts", userParts);
-                contentsArr.put(userContent);
-                reqRoot.put("contents", contentsArr);
-
-                JSONObject genCfg = new JSONObject();
-                genCfg.put("temperature", 0.55);
-                JSONObject thinkingCfg = new JSONObject();
-                thinkingCfg.put("thinkingLevel", "minimal");
-                genCfg.put("thinkingConfig", thinkingCfg);
-                reqRoot.put("generationConfig", genCfg);
-
-                Request req = new Request.Builder()
-                        .url(GEMMA_ONLY_STREAM_ENDPOINT)
-                        .header("Content-Type", "application/json")
-                        .header("Accept", "text/event-stream")
-                        .header("x-goog-api-key", apiKey.trim())
-                        .post(RequestBody.create(JSON_MEDIA, reqRoot.toString()))
-                        .build();
-
-                Call call = GemmaPageReader.getSharedHttpClient().newCall(req);
-                callRef.set(call);
-
-                try (Response resp = call.execute()) {
-                    if (resp.isSuccessful() && resp.body() != null) {
-                        BufferedSource src = resp.body().source();
-                        while (!src.exhausted() && !combinedCancel.isCancelled()) {
-                            String line = src.readUtf8Line();
-                            if (line == null) continue;
-                            String trimmed = line.trim();
-                            if (!trimmed.startsWith("data:")) continue;
-                            String payload = trimmed.substring(5).trim();
-                            if (payload.isEmpty() || "[DONE]".equals(payload)) continue;
-                            String delta = GemmaPageReader.IncrementalPageStreamParser
-                                    .extractTextDeltaFromSsePayload(payload);
-                            if (!delta.isEmpty()) {
-                                pendingClause.append(delta);
-                                rawModelAccum.append(delta);
-
-                                if (!firedVisualBox[0]) {
-                                    RectF box = new RectF();
-                                    extractShowBoxAndStripTags(rawModelAccum.toString(), box);
-                                    if ((box.right - box.left) > 0f && (box.bottom - box.top) > 0f) {
-                                        firedVisualBox[0] = true;
-                                        fireVisualShowHighlightOnPage(activePage0, box);
+                        GemmaPageReader.TestHttpTransport mockTransport = GemmaPageReader.testTransportOverride;
+                        if (mockTransport != null) {
+                            GemmaPageReader.MockHttpResponse mockResp = mockTransport.execute(
+                                    GEMMA_ONLY_STREAM_ENDPOINT, authHeader, reqPayloadJson, true);
+                            retryAfterHeader = mockResp.retryAfterHeader;
+                            if (mockResp.statusCode >= 200 && mockResp.statusCode < 300) {
+                                for (String line : mockResp.bodyOrSseLines.split("\n")) {
+                                    if (combinedCancel.isCancelled()) break;
+                                    String trimmed = line.trim();
+                                    if (!trimmed.startsWith("data:")) continue;
+                                    String payload = trimmed.substring(5).trim();
+                                    if (payload.isEmpty() || "[DONE]".equals(payload)) continue;
+                                    String delta = GemmaPageReader.IncrementalPageStreamParser
+                                            .extractTextDeltaFromSsePayload(payload);
+                                    if (!delta.isEmpty()) {
+                                        pendingClause.append(delta);
+                                        rawModelAccum.append(delta);
                                     }
                                 }
+                            } else {
+                                lastHttpErrorCode = mockResp.statusCode;
+                            }
+                        } else {
+                            Request req = new Request.Builder()
+                                    .url(GEMMA_ONLY_STREAM_ENDPOINT)
+                                    .header("Content-Type", "application/json")
+                                    .header("Accept", "text/event-stream")
+                                    .header("Accept-Language", "en-US,en")
+                                    .header("Authorization", authHeader)
+                                    .post(RequestBody.create(JSON_MEDIA, reqPayloadJson))
+                                    .build();
 
-                                liveAiTranscript = sanitizeSpokenReplyChunk(rawModelAccum.toString());
-                                // Two-gear clause chunker: fast-flush Clause #0 (~3-5 words) for sub-second TTFA!
-                                List<String> readyClauses = drainSpeakableClauses(
-                                        pendingClause, false, clauseCounter == 0);
-                                for (final String clause : readyClauses) {
-                                    final int cIdx = clauseCounter++;
-                                    postStatus(State.SPEAKING, clause);
-                                    synthQueue.offer(submitLiveClauseSynthesis(
-                                            SHARED_CLAUSE_SYNTH_POOL, liveDir, myTurn, cIdx, clause, combinedCancel));
+                            Call call = GemmaPageReader.getSharedHttpClient().newCall(req);
+                            callRef.set(call);
+
+                            try (Response resp = call.execute()) {
+                                retryAfterHeader = resp.header("Retry-After");
+                                if (resp.isSuccessful() && resp.body() != null) {
+                                    BufferedSource src = resp.body().source();
+                                    while (!src.exhausted() && !combinedCancel.isCancelled()) {
+                                        String line = src.readUtf8Line();
+                                        if (line == null) continue;
+                                        String trimmed = line.trim();
+                                        if (!trimmed.startsWith("data:")) continue;
+                                        String payload = trimmed.substring(5).trim();
+                                        if (payload.isEmpty() || "[DONE]".equals(payload)) continue;
+                                        String delta = GemmaPageReader.IncrementalPageStreamParser
+                                                .extractTextDeltaFromSsePayload(payload);
+                                        if (!delta.isEmpty()) {
+                                            pendingClause.append(delta);
+                                            rawModelAccum.append(delta);
+
+                                            if (!firedVisualBox[0]) {
+                                                RectF box = new RectF();
+                                                extractShowBoxAndStripTags(rawModelAccum.toString(), box);
+                                                if ((box.right - box.left) > 0f && (box.bottom - box.top) > 0f) {
+                                                    firedVisualBox[0] = true;
+                                                    fireVisualShowHighlightOnPage(activePage0, box);
+                                                }
+                                            }
+
+                                            liveAiTranscript = sanitizeSpokenReplyChunk(rawModelAccum.toString());
+                                            // Two-gear clause chunker: fast-flush Clause #0 (~3-5 words) for sub-second TTFA!
+                                            List<String> readyClauses = drainSpeakableClauses(
+                                                    pendingClause, false, clauseCounter == 0);
+                                            for (final String clause : readyClauses) {
+                                                final int cIdx = clauseCounter++;
+                                                postStatus(State.SPEAKING, clause);
+                                                synthQueue.offer(submitLiveClauseSynthesis(
+                                                        SHARED_CLAUSE_SYNTH_POOL, liveDir, myTurn, cIdx, clause, combinedCancel));
+                                            }
+                                            if (readyClauses.isEmpty() && !liveAiTranscript.isEmpty()) {
+                                                postStatus(State.SPEAKING, liveAiTranscript);
+                                            }
+                                        }
+                                    }
+                                } else {
+                                    lastHttpErrorCode = resp.code();
+                                    String errBody = resp.body() != null ? resp.body().string() : "";
+                                    LOG.d("GemmaLiveTalk GLM-4.7-Flash HTTP " + lastHttpErrorCode
+                                            + " (attempt " + attempt + "): " + errBody);
                                 }
-                                if (readyClauses.isEmpty() && !liveAiTranscript.isEmpty()) {
-                                    postStatus(State.SPEAKING, liveAiTranscript);
-                                }
+                            } catch (Throwable netErr) {
+                                LOG.e(netErr, "GemmaLiveTalk GLM-4.7-Flash stream attempt " + attempt);
                             }
                         }
-                    } else {
-                        lastHttpErrorCode = resp.code();
-                        String errBody = resp.body() != null ? resp.body().string() : "";
-                        LOG.d("GemmaLiveTalk HTTP " + lastHttpErrorCode + " (attempt " + attempt + "): " + errBody);
+                    } finally {
+                        GemmaPageReader.releaseZaiSlot();
                     }
-                } catch (Throwable netErr) {
-                    LOG.e(netErr, "GemmaLiveTalk stream attempt " + attempt);
+                } catch (GemmaPageReader.CancelledException cancelledEx) {
+                    break;
                 }
 
-                if (rawModelAccum.length() > 0) {
+                // Exit retry loop as soon as GLM-4.7-Flash produced a non-empty spoken reply!
+                if (!sanitizeSpokenReplyChunk(rawModelAccum.toString()).isEmpty() || clauseCounter > 0) {
+                    break;
+                }
+
+                if (combinedCancel.isCancelled()) {
+                    break;
+                }
+
+                postStatus(State.THINKING, activeRuLocale
+                        ? ("“" + userUtterance + "” · ожидание ответа GLM-4.7-Flash (#" + (attempt + 1) + ")…")
+                        : ("“" + userUtterance + "” · retrying GLM-4.7-Flash (#" + (attempt + 1) + ")…"));
+                try {
+                    GemmaPageReader.sleepRetryBackoff(attempt, retryAfterHeader, combinedCancel);
+                } catch (GemmaPageReader.CancelledException cancelledEx) {
                     break;
                 }
             }
@@ -1875,9 +1912,9 @@ public final class GemmaLiveTalkController {
                 saveTurnToPageNotes(userUtterance, fullReply);
             } else if (!combinedCancel.isCancelled()) {
                 String fallbackErr = activeRuLocale
-                        ? "⚠️ Не удалось получить ответ от Gemma"
+                        ? "⚠️ Не удалось получить ответ от GLM-4.7-Flash"
                         + (lastHttpErrorCode > 0 ? " (код " + lastHttpErrorCode + ")." : " (проверьте сеть).")
-                        : "⚠️ Could not get a reply from Gemma"
+                        : "⚠️ Could not get a reply from GLM-4.7-Flash"
                         + (lastHttpErrorCode > 0 ? " (HTTP " + lastHttpErrorCode + ")." : " (check network).");
                 liveAiTranscript = fallbackErr;
                 postStatus(State.SPEAKING, fallbackErr);

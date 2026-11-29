@@ -556,10 +556,10 @@ public final class EditorialReaderSheets {
         final Runnable refreshVoiceLabels = new Runnable() {
             @Override public void run() {
                 engineSub.setText(AppState.get().ttsUseEdgeAi
-                        ? (ru ? "Gemma AI + Edge Neural (Онлайн)" : "Gemma AI + Edge Neural Speech (Online)")
+                        ? (ru ? "GLM-4.7-Flash (Z.ai) + Edge Neural (Онлайн)" : "GLM-4.7-Flash (Z.ai) + Edge Neural Speech (Online)")
                         : (ru ? "Локальный синтезатор устройства" : "Local Device Speech Synthesizer"));
                 langSub.setText(AppState.get().ttsUseEdgeAi
-                        ? (ru ? "Авто (определяется Gemma по языку книги)" : "Auto (matched by Gemma to book language)")
+                        ? (ru ? "Авто (определяется GLM-4.7-Flash по языку книги)" : "Auto (matched by GLM-4.7-Flash to book language)")
                         : Locale.getDefault().getDisplayLanguage());
                 voiceSub.setText(VoiceSelectorDialog.getActivePersonaLabel(activity));
             }
@@ -569,7 +569,7 @@ public final class EditorialReaderSheets {
         addSelectorRow(activity, col, ru ? "Голосовой движок" : "Engine", engineSub, new View.OnClickListener() {
             @Override public void onClick(View v) {
                 String[] items = new String[]{
-                        ru ? "Gemma AI + Edge Neural (Онлайн)" : "Gemma AI + Edge Neural Speech (Online)",
+                        ru ? "GLM-4.7-Flash (Z.ai) + Edge Neural (Онлайн)" : "GLM-4.7-Flash (Z.ai) + Edge Neural Speech (Online)",
                         ru ? "Локальный синтезатор устройства (Офлайн)" : "Local Device Speech Synthesizer (Offline)"
                 };
                 new AlertDialog.Builder(activity)
@@ -598,8 +598,8 @@ public final class EditorialReaderSheets {
             }
         });
 
-        // Voice & AI Persona row -> opens Gemma Persona Voice Studio
-        addSelectorRow(activity, col, ru ? "Голос и образ Gemma" : "Voice & Persona", voiceSub, new View.OnClickListener() {
+        // Voice & AI Persona row -> opens AI Persona Voice Studio
+        addSelectorRow(activity, col, ru ? "Голос и образ ИИ" : "Voice & Persona", voiceSub, new View.OnClickListener() {
             @Override public void onClick(View v) {
                 VoiceSelectorDialog.show(activity, dc, refreshVoiceLabels);
             }

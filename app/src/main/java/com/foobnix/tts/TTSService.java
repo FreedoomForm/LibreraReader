@@ -1268,7 +1268,7 @@ import java.util.concurrent.Future;
                                         : nextRawText;
                                 boolean alreadyCached = useGemma && GemmaPageReader.isPageCachedOnDisk(
                                         bookPath, nextPage, nextRawText, customPrompt);
-                                if (useGemma && hasGeminiKey && !alreadyCached) {
+                                if (useGemma && hasGeminiKey && !alreadyCached && GemmaPageReader.isVisionSupported()) {
                                     nextJpeg = capturePageJpeg(np);
                                 }
                             } finally {
@@ -1823,10 +1823,10 @@ import java.util.concurrent.Future;
                         TTSEngine.get().setTTSSourceWords(null, 0, 0);
                     }
 
-                    // Capture full-page JPEG before any anchor slicing so Gemma sees the complete page layout
+                    // Capture full-page JPEG only when the active AI model accepts vision inputs
                     gemmaCachedOnDisk = wantGemma && GemmaPageReader.isPageCachedOnDisk(
                             AppSP.get().lastBookPath, pageNumber, rawPageText, AppState.get().ttsGemmaPrompt);
-                    if (wantGemma && hasGeminiKey && !gemmaCachedOnDisk) {
+                    if (wantGemma && hasGeminiKey && !gemmaCachedOnDisk && GemmaPageReader.isVisionSupported()) {
                         pageJpegBytes = capturePageJpeg(page);
                     }
                 } finally {
@@ -1900,7 +1900,8 @@ import java.util.concurrent.Future;
 
             LOG.d(TAG, pageHTML);
 
-            if (TxtUtils.isEmpty(pageHTML) && !(wantGemma && (gemmaCachedOnDisk || (hasGeminiKey && pageJpegBytes != null)))) {
+            if (TxtUtils.isEmpty(pageHTML) && !(wantGemma && (gemmaCachedOnDisk
+                    || (hasGeminiKey && GemmaPageReader.isVisionSupported() && pageJpegBytes != null)))) {
                 LOG.d("empty page play next one", emptyPageCount);
                 emptyPageCount++;
                 if (emptyPageCount < 3) {

@@ -649,6 +649,17 @@ if [ "${STEP_ELEMS:-0}" = "0" ]; then
   echo "::error::INNER TRANSPORT BUTTONS (ttsPrev / ttsNext) DID NOT STEP PARAGRAPH/IMAGE POINTER"
   exit 1
 fi
+ZAI_OK=$(grep -c "tts zai complete: model=glm-4.7-flash" logcat-tts.txt || true)
+echo "Live Z.ai glm-4.7-flash page narrations completed: ${ZAI_OK:-0}"
+grep -m 5 "tts zai " logcat-tts.txt || true
+if [ "${ZAI_OK:-0}" = "0" ]; then
+  echo "::error::LIVE Z.AI glm-4.7-flash NARRATION DID NOT COMPLETE DURING EMULATOR TTS TEST"
+  exit 1
+fi
+if grep -q "generativelanguage.googleapis.com" logcat-tts.txt; then
+  echo "::error::LEGACY GOOGLE GEMINI/GEMMA ENDPOINT DETECTED IN LOGCAT"
+  exit 1
+fi
 ULE=$(grep -c "UnsatisfiedLinkError" logcat-tts.txt || true)
 if [ "$ULE" != "0" ]; then
   echo "::error::UnsatisfiedLinkError during TTS - native libs broken"

@@ -736,9 +736,9 @@ public class TtsMarkerAndVoiceFilterTest {
         assertEquals(1, clausesTail.size());
         assertEquals("Давай разберём этот момент прямо здесь", clausesTail.get(0));
 
-        // Verify pure Gemma-only endpoint & Android SpeechRecognizer BCP-47 language resolution
-        // (zero calls to gemini-3.5-transcribe-live or any gemini-* model!)
-        assertTrue(GemmaLiveTalkController.GEMMA_ONLY_STREAM_ENDPOINT.contains("gemma-4-26b-a4b-it:streamGenerateContent?alt=sse"));
+        // Verify Z.ai glm-4.7-flash endpoint & Android SpeechRecognizer BCP-47 language resolution
+        assertEquals("https://api.z.ai/api/paas/v4/chat/completions", GemmaLiveTalkController.GEMMA_ONLY_STREAM_ENDPOINT);
+        assertFalse(GemmaLiveTalkController.GEMMA_ONLY_STREAM_ENDPOINT.contains("googleapis.com"));
         assertFalse(GemmaLiveTalkController.GEMMA_ONLY_STREAM_ENDPOINT.contains("gemini-"));
         assertEquals("ru-RU", GemmaLiveTalkController.resolveSpeechRecognizerLocaleTag("ru", java.util.Locale.US));
         assertEquals("en-US", GemmaLiveTalkController.resolveSpeechRecognizerLocaleTag("en", java.util.Locale.US));
@@ -1207,5 +1207,277 @@ public class TtsMarkerAndVoiceFilterTest {
                 parentW, parentH, minTopH, minBotH, true, true, 0.45f);
         assertEquals(0, tallExtras[0]);
         assertEquals(0, tallExtras[1]);
+    }
+
+    @Test
+    public void zaiGlm47FlashKeyEndpointAndPayload_decodesEmbeddedKeyIgnoresLegacyGoogleKeyAndEmitsZaiSchema() throws Exception {
+        assertEquals("glm-4.7-flash", GemmaPageReader.MODEL_ID);
+        assertEquals("https://api.z.ai/api/paas/v4/chat/completions", GemmaPageReader.ENDPOINT);
+        assertEquals("https://api.z.ai/api/paas/v4/chat/completions", GemmaPageReader.STREAM_ENDPOINT);
+        assertFalse("glm-4.7-flash is text-only on Z.ai and must not attach vision payloads",
+                GemmaPageReader.isVisionSupported());
+
+        // Built-in Z.ai key & legacy Google AIza filtering
+        assertTrue(GemmaPageReader.isUsableZaiKey("0d31d1c7137c459aa577b8bd194ec2ad.M1CtlJzdUXvQ7JVz"));
+        assertFalse(GemmaPageReader.isUsableZaiKey("AIzaSyLegacyGoogleKeyShouldBeIgnored123"));
+        assertFalse(GemmaPageReader.isUsableZaiKey("   "));
+        assertFalse(GemmaPageReader.isUsableZaiKey(null));
+        assertEquals("0d31d1c7137c459aa577b8bd194ec2ad.M1CtlJzdUXvQ7JVz",
+                GemmaPageReader.getEffectiveApiKey());
+
+        // Verify Z.ai OpenAI-compatible v4 Chat Completions JSON request schema
+        byte[] dummyJpeg = new byte[]{1, 2, 3, 4};
+        String streamReq = GemmaPageReader.buildRequestJson(
+                dummyJpeg, "Глава первая. Марсельский порт.", "ru-RU-DmitryNeural", "Читай тепло", "", true);
+        org.json.JSONObject root = new org.json.JSONObject(streamReq);
+        assertEquals("glm-4.7-flash", root.getString("model"));
+        assertTrue(root.getBoolean("stream"));
+        assertEquals("disabled", root.getJSONObject("thinking").getString("type"));
+        assertEquals("json_object", root.getJSONObject("response_format").getString("type"));
+        assertFalse("Must never send inlineData or image_url to text-only glm-4.7-flash",
+                streamReq.contains("inlineData") || streamReq.contains("image_url"));
+        org.json.JSONArray messages = root.getJSONArray("messages");
+        assertEquals(2, messages.length());
+        assertEquals("system", messages.getJSONObject(0).getString("role"));
+        assertEquals("user", messages.getJSONObject(1).getString("role"));
+        assertTrue(messages.getJSONObject(1).getString("content").contains("Марсельский порт"));
+
+        // Verify Z.ai non-streaming response parsing (choices[0].message.content)
+        String zaiCompletionJson = "{"
+                + "\"id\":\"chatcmpl-zai-1\","
+                + "\"model\":\"glm-4.7-flash\","
+                + "\"choices\":[{\"index\":0,\"finish_reason\":\"stop\",\"message\":{\"role\":\"assistant\","
+                + "\"content\":\"{\\\"languageCode\\\":\\\"ru\\\",\\\"recommendedVoice\\\":\\\"ru-RU-DmitryNeural\\\","
+                + "\\\"bgMusic\\\":\\\"calm_ambient\\\",\\\"bgVolume\\\":0.16,"
+                + "\\\"segments\\\":[{\\\"kind\\\":\\\"text\\\",\\\"text\\\":\\\"Двадцать четвёртого февраля тысяча восемьсот пятнадцатого года.\\\",\\\"box\\\":[100,80,220,920]}]}\""
+                + "}}]}";
+        GemmaPageReader.PageResult parsed = GemmaPageReader.parseGeminiResponse(zaiCompletionJson, "");
+        assertNotNull(parsed);
+        assertEquals("ru", parsed.languageCode);
+        assertEquals("ru-RU-DmitryNeural", parsed.recommendedVoice);
+        assertEquals(1, parsed.segments.size());
+        assertTrue(parsed.segments.get(0).spokenText.contains("Двадцать четвёртого февраля"));
+
+        // Verify Z.ai SSE chunk parsing (choices[0].delta.content + [DONE])
+        final List<GemmaPageReader.Segment> streamed = new ArrayList<GemmaPageReader.Segment>();
+        final String[] headerVoice = new String[]{""};
+        GemmaPageReader.IncrementalPageStreamParser sseParser = new GemmaPageReader.IncrementalPageStreamParser(
+                "",
+                new GemmaPageReader.StreamListener() {
+                    @Override
+                    public void onHeaderReady(String languageCode, String recommendedVoice,
+                                              VoiceFilterEngine.Params voiceFilter, String bgMusic, float bgVolume) {
+                        headerVoice[0] = recommendedVoice;
+                    }
+
+                    @Override
+                    public void onSegmentReady(int index, GemmaPageReader.Segment segment) {
+                        streamed.add(segment);
+                    }
+                });
+        sseParser.feedSseDataLine("data: {\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"{\\\"languageCode\\\":\\\"ru\\\",\\\"recommendedVoice\\\":\\\"ru-RU-SvetlanaNeural\\\",\"}}]}");
+        sseParser.feedSseDataLine("data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"\\\"segments\\\":[{\\\"kind\\\":\\\"text\\\",\\\"text\\\":\\\"Дозорный Нотр-Дам-де-ла-Гард подал сигнал.\\\",\\\"box\\\":[120,90,240,910]}]\"}}]}");
+        sseParser.feedSseDataLine("data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"}\"},\"finish_reason\":\"stop\"}]}");
+        sseParser.feedSseDataLine("data: [DONE]");
+        assertEquals("ru-RU-SvetlanaNeural", headerVoice[0]);
+        assertEquals(1, streamed.size());
+        assertEquals("Дозорный Нотр-Дам-де-ла-Гард подал сигнал.", streamed.get(0).spokenText);
+    }
+
+    @Test
+    public void zaiUnlimitedRetryLoop_retriesIndefinitelyUntilGlm47FlashAnswersAndAbortsInstantlyOnCancel() throws Exception {
+        GemmaPageReader.clearCache();
+        GemmaPageReader.testRetryDelayOverrideMs = 1L;
+        try {
+            // 1. Streaming analyzePageStreaming: 6 consecutive non-answers (429, 502, 503, IOException, empty SSE, empty segments)
+            //    followed by a valid glm-4.7-flash SSE answer on attempt 7!
+            final java.util.concurrent.atomic.AtomicInteger streamAttempts = new java.util.concurrent.atomic.AtomicInteger(0);
+            final List<String> seenAuthHeaders = Collections.synchronizedList(new ArrayList<String>());
+            GemmaPageReader.testTransportOverride = new GemmaPageReader.TestHttpTransport() {
+                @Override
+                public GemmaPageReader.MockHttpResponse execute(String url, String authHeader, String requestJson, boolean stream) throws java.io.IOException {
+                    seenAuthHeaders.add(authHeader);
+                    int n = streamAttempts.incrementAndGet();
+                    switch (n) {
+                        case 1:
+                            return new GemmaPageReader.MockHttpResponse(429, "{\"error\":{\"code\":\"1302\",\"message\":\"Rate limit\"}}", "1");
+                        case 2:
+                            return new GemmaPageReader.MockHttpResponse(502, "Bad Gateway", null);
+                        case 3:
+                            return new GemmaPageReader.MockHttpResponse(503, "Service Unavailable", null);
+                        case 4:
+                            throw new java.io.IOException("Simulated Z.ai read timeout before first token");
+                        case 5:
+                            return new GemmaPageReader.MockHttpResponse(200, "data: [DONE]\n", null);
+                        case 6:
+                            return new GemmaPageReader.MockHttpResponse(200,
+                                    "data: {\"choices\":[{\"delta\":{\"content\":\"{\\\"languageCode\\\":\\\"en\\\",\\\"segments\\\":[]}\"}}]}\ndata: [DONE]\n",
+                                    null);
+                        default:
+                            return new GemmaPageReader.MockHttpResponse(200,
+                                    "data: {\"choices\":[{\"delta\":{\"content\":\"{\\\"languageCode\\\":\\\"en\\\",\\\"recommendedVoice\\\":\\\"en-US-BrianMultilingualNeural\\\",\"}}]}\n"
+                                            + "data: {\"choices\":[{\"delta\":{\"content\":\"\\\"segments\\\":[{\\\"kind\\\":\\\"text\\\",\\\"text\\\":\\\"On the twenty-fourth of February the look-out signalled the three-master Pharaon.\\\",\\\"box\\\":[100,100,220,900]}]}\"}}]}\n"
+                                            + "data: [DONE]\n",
+                                    null);
+                    }
+                }
+            };
+
+            final List<GemmaPageReader.Segment> liveSegments = new ArrayList<GemmaPageReader.Segment>();
+            // Also pass a legacy "AIza..." key to prove analyzePageStreaming automatically falls back to the Z.ai key!
+            GemmaPageReader.PageResult streamRes = GemmaPageReader.analyzePageStreaming(
+                    "AIzaLegacyKeyIgnored",
+                    "/books/monte_cristo_retry_stream.txt",
+                    0,
+                    null,
+                    "On the 24th of February, 1815, the look-out at Notre-Dame de la Garde signalled the three-master, the Pharaon.",
+                    "",
+                    "",
+                    "",
+                    new GemmaPageReader.StreamListener() {
+                        @Override
+                        public void onHeaderReady(String languageCode, String recommendedVoice,
+                                                  VoiceFilterEngine.Params voiceFilter, String bgMusic, float bgVolume) {
+                        }
+
+                        @Override
+                        public void onSegmentReady(int index, GemmaPageReader.Segment segment) {
+                            liveSegments.add(segment);
+                        }
+                    },
+                    null);
+
+            assertEquals("Must retry across all 6 non-answers and succeed on attempt 7", 7, streamAttempts.get());
+            assertEquals("Bearer 0d31d1c7137c459aa577b8bd194ec2ad.M1CtlJzdUXvQ7JVz", seenAuthHeaders.get(0));
+            assertNotNull(streamRes);
+            assertEquals(1, streamRes.segments.size());
+            assertEquals(1, liveSegments.size());
+            assertTrue(streamRes.segments.get(0).spokenText.contains("Pharaon"));
+
+            // 2. Non-streaming analyzePage: 5 consecutive non-answers before succeeding on attempt 6!
+            final java.util.concurrent.atomic.AtomicInteger syncAttempts = new java.util.concurrent.atomic.AtomicInteger(0);
+            GemmaPageReader.testTransportOverride = new GemmaPageReader.TestHttpTransport() {
+                @Override
+                public GemmaPageReader.MockHttpResponse execute(String url, String authHeader, String requestJson, boolean stream) throws java.io.IOException {
+                    int n = syncAttempts.incrementAndGet();
+                    if (n == 1) return new GemmaPageReader.MockHttpResponse(429, "{\"code\":1302,\"message\":\"Concurrency high\"}", null);
+                    if (n == 2) return new GemmaPageReader.MockHttpResponse(500, "Internal Server Error", null);
+                    if (n == 3) throw new java.io.IOException("Connection reset by peer");
+                    if (n == 4) return new GemmaPageReader.MockHttpResponse(200, "{}", null);
+                    if (n == 5) return new GemmaPageReader.MockHttpResponse(200,
+                            "{\"choices\":[{\"message\":{\"content\":\"{\\\"segments\\\":[]}\"}}]}", null);
+                    return new GemmaPageReader.MockHttpResponse(200,
+                            "{\"choices\":[{\"message\":{\"content\":\"{\\\"languageCode\\\":\\\"ru\\\",\\\"recommendedVoice\\\":\\\"ru-RU-DmitryNeural\\\",\\\"segments\\\":[{\\\"kind\\\":\\\"text\\\",\\\"text\\\":\\\"Корабль вошёл в гавань.\\\",\\\"box\\\":[100,100,200,900]}]}\"}}]}",
+                            null);
+                }
+            };
+
+            GemmaPageReader.PageResult syncRes = GemmaPageReader.analyzePage(
+                    "",
+                    "/books/monte_cristo_retry_sync.txt",
+                    1,
+                    null,
+                    "Корабль вошёл в гавань.",
+                    "",
+                    "",
+                    "",
+                    null);
+            assertEquals(6, syncAttempts.get());
+            assertEquals(1, syncRes.segments.size());
+            assertEquals("Корабль вошёл в гавань.", syncRes.segments.get(0).spokenText);
+
+            // 3. Cancellation responsiveness during unlimited retry: flips cancel after attempt 3 -> throws CancelledException immediately!
+            final java.util.concurrent.atomic.AtomicInteger cancelAttempts = new java.util.concurrent.atomic.AtomicInteger(0);
+            final java.util.concurrent.atomic.AtomicBoolean cancelledFlag = new java.util.concurrent.atomic.AtomicBoolean(false);
+            GemmaPageReader.testTransportOverride = new GemmaPageReader.TestHttpTransport() {
+                @Override
+                public GemmaPageReader.MockHttpResponse execute(String url, String authHeader, String requestJson, boolean stream) {
+                    if (cancelAttempts.incrementAndGet() >= 3) {
+                        cancelledFlag.set(true);
+                    }
+                    return new GemmaPageReader.MockHttpResponse(503, "Model busy", null);
+                }
+            };
+
+            boolean threwCancelled = false;
+            try {
+                GemmaPageReader.analyzePageStreaming(
+                        "",
+                        "/books/cancel_during_retry.txt",
+                        2,
+                        null,
+                        "Text that gets cancelled when user turns page.",
+                        "",
+                        "",
+                        "",
+                        null,
+                        new EdgeTtsClient.CancelCheck() {
+                            @Override
+                            public boolean isCancelled() {
+                                return cancelledFlag.get();
+                            }
+                        });
+            } catch (GemmaPageReader.CancelledException expected) {
+                threwCancelled = true;
+            }
+            assertTrue("Unlimited retry loop must abort cleanly with CancelledException when cancelled", threwCancelled);
+            assertEquals(3, cancelAttempts.get());
+
+            // 4. Priority single-flight gate: LIVE_TALK (0) preempts FOREGROUND (1), which preempts PREFETCH (2)
+            GemmaPageReader.acquireZaiSlot(GemmaPageReader.PRIORITY_FOREGROUND, null);
+            final List<String> wakeOrder = Collections.synchronizedList(new ArrayList<String>());
+            final java.util.concurrent.CountDownLatch queuedLatch = new java.util.concurrent.CountDownLatch(2);
+            final java.util.concurrent.CountDownLatch doneLatch = new java.util.concurrent.CountDownLatch(2);
+
+            Thread prefetchThread = new Thread(new Runnable() {
+                @Override
+                public void run() {
+                    queuedLatch.countDown();
+                    try {
+                        GemmaPageReader.acquireZaiSlot(GemmaPageReader.PRIORITY_PREFETCH, null);
+                        try {
+                            wakeOrder.add("prefetch");
+                        } finally {
+                            GemmaPageReader.releaseZaiSlot();
+                        }
+                    } catch (java.io.IOException ignored) {
+                    } finally {
+                        doneLatch.countDown();
+                    }
+                }
+            });
+            Thread liveTalkThread = new Thread(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        Thread.sleep(25);
+                    } catch (InterruptedException ignored) {
+                    }
+                    queuedLatch.countDown();
+                    try {
+                        GemmaPageReader.acquireZaiSlot(GemmaPageReader.PRIORITY_LIVE_TALK, null);
+                        try {
+                            wakeOrder.add("live_talk");
+                        } finally {
+                            GemmaPageReader.releaseZaiSlot();
+                        }
+                    } catch (java.io.IOException ignored) {
+                    } finally {
+                        doneLatch.countDown();
+                    }
+                }
+            });
+            prefetchThread.start();
+            liveTalkThread.start();
+            queuedLatch.await(2, java.util.concurrent.TimeUnit.SECONDS);
+            Thread.sleep(50);
+            GemmaPageReader.releaseZaiSlot();
+            doneLatch.await(2, java.util.concurrent.TimeUnit.SECONDS);
+            assertEquals(Arrays.asList("live_talk", "prefetch"), wakeOrder);
+        } finally {
+            GemmaPageReader.testTransportOverride = null;
+            GemmaPageReader.testRetryDelayOverrideMs = -1L;
+            GemmaPageReader.clearCache();
+        }
     }
 }

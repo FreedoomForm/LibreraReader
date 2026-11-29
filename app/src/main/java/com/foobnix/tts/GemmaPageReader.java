@@ -1,7 +1,6 @@
 package com.foobnix.tts;
 
 import android.graphics.RectF;
-import android.util.Base64;
 
 import com.foobnix.android.utils.LOG;
 
@@ -12,8 +11,12 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.PriorityQueue;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.locks.Condition;
+import java.util.concurrent.locks.ReentrantLock;
 
 import okhttp3.Call;
 import okhttp3.MediaType;
@@ -24,12 +27,30 @@ import okhttp3.Response;
 
 public final class GemmaPageReader {
 
-    public static final String MODEL_ID = "gemma-4-26b-a4b-it";
-    private static final String ENDPOINT =
-            "https://generativelanguage.googleapis.com/v1beta/models/" + MODEL_ID + ":generateContent";
-    private static final String STREAM_ENDPOINT =
-            "https://generativelanguage.googleapis.com/v1beta/models/" + MODEL_ID + ":streamGenerateContent?alt=sse";
+    public static final String MODEL_ID = "glm-4.7-flash";
+    public static final String ENDPOINT = "https://api.z.ai/api/paas/v4/chat/completions";
+    public static final String STREAM_ENDPOINT = "https://api.z.ai/api/paas/v4/chat/completions";
+    private static final String MODELS_PREWARM_URL = "https://api.z.ai/api/paas/v4/models";
     private static final MediaType JSON_MEDIA = MediaType.parse("application/json; charset=utf-8");
+
+    public static final int PRIORITY_LIVE_TALK = 0;
+    public static final int PRIORITY_FOREGROUND = 1;
+    public static final int PRIORITY_PREFETCH = 2;
+
+    /**
+     * GLM-4.7-Flash on Z.ai accepts text modalities only (no inline image/vision payload).
+     */
+    public static boolean isVisionSupported() {
+        return false;
+    }
+
+    private static void diagLog(String msg) {
+        try {
+            android.util.Log.i("TtsDiag", msg);
+        } catch (Throwable ignored) {
+            // Unmocked android.util.Log in plain JVM unit tests
+        }
+    }
 
     public interface StreamListener {
         void onHeaderReady(
@@ -42,6 +63,33 @@ public final class GemmaPageReader {
         void onSegmentReady(int index, Segment segment);
     }
 
+    /**
+     * Package-private HTTP transport hook used solely by JUnit tests to deterministically verify
+     * unlimited retry behavior across HTTP 429/5xx, network drops, and empty answers.
+     */
+    interface TestHttpTransport {
+        MockHttpResponse execute(String url, String authHeader, String requestJson, boolean stream) throws IOException;
+    }
+
+    static final class MockHttpResponse {
+        final int statusCode;
+        final String bodyOrSseLines;
+        final String retryAfterHeader;
+
+        MockHttpResponse(int statusCode, String bodyOrSseLines) {
+            this(statusCode, bodyOrSseLines, null);
+        }
+
+        MockHttpResponse(int statusCode, String bodyOrSseLines, String retryAfterHeader) {
+            this.statusCode = statusCode;
+            this.bodyOrSseLines = bodyOrSseLines != null ? bodyOrSseLines : "";
+            this.retryAfterHeader = retryAfterHeader;
+        }
+    }
+
+    static volatile TestHttpTransport testTransportOverride = null;
+    static volatile long testRetryDelayOverrideMs = -1L;
+
     public static OkHttpClient getSharedHttpClient() {
         return HTTP_CLIENT;
     }
@@ -53,27 +101,45 @@ public final class GemmaPageReader {
             .build();
 
     private static final byte KEY_MASK = 0x5a;
-    private static final byte[] EMBEDDED_KEY_BYTES = /* GEMINI_KEY_BYTES */ new byte[] { 27, 19, 32, 59, 9, 35, 30, 0, 12, 8, 105, 111, 18, 51, 29, 12, 27, 21, 50, 19, 24, 31, 9, 5, 48, 49, 48, 46, 42, 20, 14, 0, 41, 18, 59, 53, 0, 55, 49 };
+    // Built-in Z.ai API key (XOR 0x5a): 0d31d1c7137c459aa577b8bd194ec2ad.M1CtlJzdUXvQ7JVz
+    private static final byte[] EMBEDDED_KEY_BYTES = new byte[] {
+            106, 62, 105, 107, 62, 107, 57, 109, 107, 105, 109, 57, 110, 111, 99, 59, 59,
+            111, 109, 109, 56, 98, 56, 62, 107, 99, 110, 63, 57, 104, 59, 62, 116, 23,
+            107, 25, 46, 54, 16, 32, 62, 15, 2, 44, 11, 109, 16, 12, 32
+    };
+
+    private static boolean isUsableZaiKey(String candidate) {
+        if (candidate == null) {
+            return false;
+        }
+        String trimmed = candidate.trim();
+        // Ignore empty keys or legacy Google AI Studio keys ("AIza...") saved from older versions
+        return !trimmed.isEmpty() && !trimmed.startsWith("AIza");
+    }
 
     public static String getEffectiveApiKey() {
         try {
             String userKey = com.foobnix.model.AppState.get().geminiApiKey;
-            if (com.foobnix.android.utils.TxtUtils.isNotEmpty(userKey)) {
+            if (isUsableZaiKey(userKey)) {
                 return userKey.trim();
             }
         } catch (Throwable ignored) {}
 
         try {
-            String sysProp = System.getProperty("gemini.api.key");
-            if (com.foobnix.android.utils.TxtUtils.isNotEmpty(sysProp)) {
+            String sysProp = System.getProperty("zai.api.key");
+            if (isUsableZaiKey(sysProp)) {
                 return sysProp.trim();
+            }
+            String legacyProp = System.getProperty("gemini.api.key");
+            if (isUsableZaiKey(legacyProp)) {
+                return legacyProp.trim();
             }
         } catch (Throwable ignored) {}
 
         try {
             java.io.File[] candidates = new java.io.File[] {
-                new java.io.File("/sdcard/gemini_key.txt"),
-                new java.io.File("/storage/emulated/0/gemini_key.txt")
+                new java.io.File("/sdcard/zai_key.txt"),
+                new java.io.File("/storage/emulated/0/zai_key.txt")
             };
             for (java.io.File f : candidates) {
                 if (f.exists() && f.canRead()) {
@@ -85,7 +151,7 @@ public final class GemmaPageReader {
                             sb.append(line);
                         }
                         String content = sb.toString().trim();
-                        if (com.foobnix.android.utils.TxtUtils.isNotEmpty(content)) {
+                        if (isUsableZaiKey(content)) {
                             return content;
                         }
                     }
@@ -93,10 +159,14 @@ public final class GemmaPageReader {
             }
         } catch (Throwable ignored) {}
 
+        return getBuiltInDefaultKey();
+    }
+
+    static String getBuiltInDefaultKey() {
         if (EMBEDDED_KEY_BYTES != null && EMBEDDED_KEY_BYTES.length > 0) {
             byte[] decoded = new byte[EMBEDDED_KEY_BYTES.length];
             for (int i = 0; i < EMBED_KEY_LEN(); i++) {
-                decoded[i] = (byte) (EMBEDDED_KEY_BYTES[i] ^ KEY_MASK);
+                decoded[i] = (byte) ((EMBEDDED_KEY_BYTES[i] & 0xff) ^ KEY_MASK);
             }
             return new String(decoded, java.nio.charset.StandardCharsets.UTF_8).trim();
         }
@@ -107,15 +177,150 @@ public final class GemmaPageReader {
         return EMBEDDED_KEY_BYTES != null ? EMBEDDED_KEY_BYTES.length : 0;
     }
 
-    private static final java.util.concurrent.atomic.AtomicLong LAST_HTTP_PREWARM_MS =
-            new java.util.concurrent.atomic.AtomicLong(0L);
+    // ==================== FAIR PRIORITY SINGLE-FLIGHT GATE FOR Z.AI ====================
+    // Prevents self-inflicted HTTP 429 (Z.ai code 1302 High concurrency) when Live Talk,
+    // foreground current-page streaming, and background next-page prefetch overlap.
+    private static final ReentrantLock GATE_LOCK = new ReentrantLock();
+    private static final AtomicLong GATE_SEQ = new AtomicLong(0L);
+    private static boolean gateBusy = false;
+
+    private static final class GateWaiter implements Comparable<GateWaiter> {
+        final int priority;
+        final long seq;
+        final Condition cond;
+
+        GateWaiter(int priority, long seq, Condition cond) {
+            this.priority = priority;
+            this.seq = seq;
+            this.cond = cond;
+        }
+
+        @Override
+        public int compareTo(GateWaiter other) {
+            if (this.priority != other.priority) {
+                return Integer.compare(this.priority, other.priority);
+            }
+            return Long.compare(this.seq, other.seq);
+        }
+    }
+
+    private static final PriorityQueue<GateWaiter> GATE_WAITERS = new PriorityQueue<GateWaiter>();
+
+    public static void acquireZaiSlot(int priority, EdgeTtsClient.CancelCheck cancel) throws CancelledException {
+        GATE_LOCK.lock();
+        try {
+            if (!gateBusy && GATE_WAITERS.isEmpty()) {
+                gateBusy = true;
+                return;
+            }
+            GateWaiter me = new GateWaiter(priority, GATE_SEQ.incrementAndGet(), GATE_LOCK.newCondition());
+            GATE_WAITERS.offer(me);
+            try {
+                while (gateBusy || GATE_WAITERS.peek() != me) {
+                    if (cancel != null && cancel.isCancelled()) {
+                        throw new CancelledException();
+                    }
+                    if (Thread.currentThread().isInterrupted()) {
+                        throw new CancelledException();
+                    }
+                    try {
+                        me.cond.await(100L, TimeUnit.MILLISECONDS);
+                    } catch (InterruptedException ie) {
+                        Thread.currentThread().interrupt();
+                        throw new CancelledException();
+                    }
+                }
+                GATE_WAITERS.poll();
+                gateBusy = true;
+            } catch (CancelledException ce) {
+                GATE_WAITERS.remove(me);
+                GateWaiter head = GATE_WAITERS.peek();
+                if (!gateBusy && head != null) {
+                    head.cond.signal();
+                }
+                throw ce;
+            }
+        } finally {
+            GATE_LOCK.unlock();
+        }
+    }
+
+    public static void releaseZaiSlot() {
+        GATE_LOCK.lock();
+        try {
+            gateBusy = false;
+            GateWaiter next = GATE_WAITERS.peek();
+            if (next != null) {
+                next.cond.signal();
+            }
+        } finally {
+            GATE_LOCK.unlock();
+        }
+    }
+
+    public static long computeRetryDelayMs(int attempt, String retryAfterHeader) {
+        long testOverride = testRetryDelayOverrideMs;
+        if (testOverride >= 0L) {
+            return testOverride;
+        }
+        if (retryAfterHeader != null && !retryAfterHeader.trim().isEmpty()) {
+            try {
+                long secs = Long.parseLong(retryAfterHeader.trim());
+                if (secs > 0) {
+                    return Math.min(10_000L, secs * 1000L);
+                }
+            } catch (NumberFormatException ignored) {
+            }
+        }
+        // Fast capped backoff (1.0s -> 1.8s -> 2.8s -> 3.8s max) so unlimited retries recover quickly!
+        if (attempt <= 1) return 1_000L;
+        if (attempt == 2) return 1_800L;
+        if (attempt == 3) return 2_800L;
+        return 3_800L;
+    }
+
+    public static void sleepRetryBackoff(
+            int attempt,
+            String retryAfterHeader,
+            EdgeTtsClient.CancelCheck cancel) throws CancelledException {
+        long delayMs = computeRetryDelayMs(attempt, retryAfterHeader);
+        if (delayMs <= 0L) {
+            if (cancel != null && cancel.isCancelled()) {
+                throw new CancelledException();
+            }
+            return;
+        }
+        long end = System.currentTimeMillis() + delayMs;
+        while (System.currentTimeMillis() < end) {
+            if (cancel != null && cancel.isCancelled()) {
+                throw new CancelledException();
+            }
+            if (Thread.currentThread().isInterrupted()) {
+                throw new CancelledException();
+            }
+            long rem = end - System.currentTimeMillis();
+            if (rem <= 0L) {
+                break;
+            }
+            try {
+                Thread.sleep(Math.min(100L, rem));
+            } catch (InterruptedException ie) {
+                Thread.currentThread().interrupt();
+                throw new CancelledException();
+            }
+        }
+    }
+
+    private static final AtomicLong LAST_HTTP_PREWARM_MS = new AtomicLong(0L);
 
     /**
-     * Speculatively establishes a pooled HTTP/2 + TLS 1.3 connection to
-     * {@code generativelanguage.googleapis.com} in the background while the user is speaking,
-     * eliminating ~150-300ms of cold TCP+TLS handshake latency when the utterance commits.
+     * Speculatively establishes a pooled HTTP/2 + TLS 1.3 connection to {@code api.z.ai}
+     * in the background, eliminating cold TCP+TLS handshake latency when narration or Live Talk starts.
      */
     public static void prewarmConnectionAsync() {
+        if (testTransportOverride != null) {
+            return;
+        }
         long now = System.currentTimeMillis();
         long prev = LAST_HTTP_PREWARM_MS.get();
         if (now - prev < 25_000L || !LAST_HTTP_PREWARM_MS.compareAndSet(prev, now)) {
@@ -130,11 +335,12 @@ public final class GemmaPageReader {
             public void run() {
                 try {
                     Request req = new Request.Builder()
-                            .url("https://generativelanguage.googleapis.com/v1beta/models/" + MODEL_ID + "?key=" + key)
+                            .url(MODELS_PREWARM_URL)
+                            .header("Authorization", "Bearer " + key)
+                            .header("Accept-Language", "en-US,en")
                             .get()
                             .build();
                     try (Response resp = HTTP_CLIENT.newCall(req).execute()) {
-                        // Drain body quietly so OkHttp returns the warm HTTP/2 socket to ConnectionPool
                         if (resp.body() != null) {
                             resp.body().close();
                         }
@@ -142,14 +348,12 @@ public final class GemmaPageReader {
                 } catch (Throwable ignored) {
                 }
             }
-        }, "gemma-http2-prewarm");
+        }, "zai-http2-prewarm");
         t.setDaemon(true);
         t.start();
     }
 
     // Small thread-safe LRU cache (current page + prefetched next page) + in-flight deduplication
-    // so if page N+1 prefetch is still in flight when page N finishes, page N+1 joins the existing
-    // call instead of sending a duplicate Gemini request!
     private static final int MEM_CACHE_MAX = 4;
     private static final java.util.Map<String, PageResult> memCache =
             java.util.Collections.synchronizedMap(new java.util.LinkedHashMap<String, PageResult>(8, 0.75f, true) {
@@ -270,10 +474,11 @@ public final class GemmaPageReader {
     }
 
     /**
-     * Incremental SSE parser state for {@code :streamGenerateContent?alt=sse} JSON output.
+     * Incremental SSE parser state for Z.ai OpenAI-compatible {@code stream=true} JSON output
+     * (plus backward-compatible Gemini SSE parsing for unit tests).
      * Emits {@link StreamListener#onHeaderReady} as soon as the header fields precede {@code "segments":[}
      * and {@link StreamListener#onSegmentReady} immediately as each segment {@code {...}} closes,
-     * so Edge TTS starts synthesizing Segment 0 while Gemma is still streaming Segments 1..N!
+     * so Edge TTS starts synthesizing Segment 0 while GLM-4.7-Flash is still streaming Segments 1..N!
      */
     static final class IncrementalPageStreamParser {
         private final String customPrompt;
@@ -318,6 +523,31 @@ public final class GemmaPageReader {
         static String extractTextDeltaFromSsePayload(String jsonPayload) {
             try {
                 JSONObject root = new JSONObject(jsonPayload);
+                // 1. Z.ai / OpenAI Chat Completions SSE format: choices[0].delta.content
+                JSONArray choices = root.optJSONArray("choices");
+                if (choices != null && choices.length() > 0) {
+                    JSONObject firstChoice = choices.optJSONObject(0);
+                    if (firstChoice == null) {
+                        return "";
+                    }
+                    JSONObject delta = firstChoice.optJSONObject("delta");
+                    if (delta != null) {
+                        String content = delta.optString("content", "");
+                        if (!content.isEmpty()) {
+                            return content;
+                        }
+                    }
+                    JSONObject message = firstChoice.optJSONObject("message");
+                    if (message != null) {
+                        String content = message.optString("content", "");
+                        if (!content.isEmpty()) {
+                            return content;
+                        }
+                    }
+                    return "";
+                }
+
+                // 2. Fallback compatibility with legacy candidates[0].content.parts format
                 JSONArray candidates = root.optJSONArray("candidates");
                 if (candidates == null || candidates.length() == 0) {
                     return "";
@@ -600,10 +830,8 @@ public final class GemmaPageReader {
     }
 
     /**
-     * Real-time SSE streaming version of {@link #analyzePage}: connects to
-     * {@code :streamGenerateContent?alt=sse} and fires {@link StreamListener#onSegmentReady}
-     * immediately as each segment arrives, eliminating full-page waiting in normal reader mode!
-     * Automatically caches the completed {@link PageResult} on disk & memory.
+     * Real-time SSE streaming page preparation powered by Z.ai {@code glm-4.7-flash} with
+     * unlimited retry while the model has not answered (aborting immediately on cancellation).
      */
     public static PageResult analyzePageStreaming(
             final String apiKey,
@@ -622,6 +850,9 @@ public final class GemmaPageReader {
         }
 
         final String trimmedText = rawText == null ? "" : rawText.trim();
+        if (trimmedText.isEmpty()) {
+            return new PageResult("", "", new ArrayList<Segment>());
+        }
         final String safeText = trimmedText.length() > 9000 ? trimmedText.substring(0, 9000) : trimmedText;
         final String safePrompt = customPrompt == null ? "" : customPrompt.trim();
         final String diskKey = TtsPageDiskCache.buildGemmaKey(bookPath, pageNumber, safeText, safePrompt);
@@ -640,8 +871,9 @@ public final class GemmaPageReader {
             return diskCached;
         }
 
-        if (apiKey == null || apiKey.trim().isEmpty()) {
-            throw new AuthException("Gemini API key is empty");
+        final String effectiveKey = isUsableZaiKey(apiKey) ? apiKey.trim() : getEffectiveApiKey();
+        if (effectiveKey.isEmpty()) {
+            throw new AuthException("Z.ai API key is empty");
         }
 
         InFlightCall existing = inFlightCalls.get(diskKey);
@@ -688,76 +920,108 @@ public final class GemmaPageReader {
             }
         }
 
+        final int priority = (listener != null) ? PRIORITY_FOREGROUND : PRIORITY_PREFETCH;
+
         try {
             final String requestJson = buildRequestJson(
-                    pageJpegBytes, safeText, configuredVoice, safePrompt, previousPageSpokenSummary);
-            final String cleanKey = apiKey.trim();
+                    pageJpegBytes, safeText, configuredVoice, safePrompt, previousPageSpokenSummary, true);
+            final String authHeader = "Bearer " + effectiveKey;
 
             int attempt = 0;
+            // Unlimited retry loop while GLM-4.7-Flash hasn't answered, until cancelled!
             while (true) {
                 if (cancel != null && cancel.isCancelled()) {
+                    throw new CancelledException();
+                }
+                if (Thread.currentThread().isInterrupted()) {
                     throw new CancelledException();
                 }
                 attempt++;
                 final AtomicReference<Call> callRef = new AtomicReference<Call>();
                 final IncrementalPageStreamParser streamParser =
                         new IncrementalPageStreamParser(safePrompt, listener);
+                String retryAfterHeader = null;
+
+                acquireZaiSlot(priority, cancel);
                 try {
-                    Request req = new Request.Builder()
-                            .url(STREAM_ENDPOINT)
-                            .header("Content-Type", "application/json")
-                            .header("Accept", "text/event-stream")
-                            .header("x-goog-api-key", cleanKey)
-                            .post(RequestBody.create(JSON_MEDIA, requestJson))
-                            .build();
-
-                    Call call = HTTP_CLIENT.newCall(req);
-                    callRef.set(call);
-
-                    final boolean[] callFinished = new boolean[]{false};
-                    if (cancel != null) {
-                        Thread watcher = new Thread(new Runnable() {
-                            @Override
-                            public void run() {
-                                while (!callFinished[0]) {
-                                    if (cancel.isCancelled()) {
-                                        Call c = callRef.get();
-                                        if (c != null) {
-                                            c.cancel();
-                                        }
-                                        return;
-                                    }
-                                    try {
-                                        Thread.sleep(100);
-                                    } catch (InterruptedException ignored) {
-                                        return;
-                                    }
-                                }
-                            }
-                        }, "gemma-stream-cancel-watch");
-                        watcher.start();
-                    }
-
+                    diagLog("tts zai start: model=" + MODEL_ID + " page=" + pageNumber + " stream=true attempt=" + attempt);
                     int statusCode;
                     String errorBody = "";
-                    try (Response resp = call.execute()) {
-                        statusCode = resp.code();
-                        if (statusCode >= 200 && statusCode < 300 && resp.body() != null) {
-                            okio.BufferedSource source = resp.body().source();
-                            while (!source.exhausted()) {
+                    TestHttpTransport mockTransport = testTransportOverride;
+                    if (mockTransport != null) {
+                        MockHttpResponse mockResp = mockTransport.execute(
+                                STREAM_ENDPOINT, authHeader, requestJson, true);
+                        statusCode = mockResp.statusCode;
+                        retryAfterHeader = mockResp.retryAfterHeader;
+                        if (statusCode >= 200 && statusCode < 300) {
+                            String[] lines = mockResp.bodyOrSseLines.split("\n");
+                            for (String line : lines) {
                                 if (cancel != null && cancel.isCancelled()) {
                                     throw new CancelledException();
                                 }
-                                String line = source.readUtf8Line();
-                                if (line != null) {
-                                    streamParser.feedSseDataLine(line);
-                                }
+                                streamParser.feedSseDataLine(line);
                             }
                         } else {
-                            errorBody = resp.body() != null ? resp.body().string() : "";
+                            errorBody = mockResp.bodyOrSseLines;
                         }
-                    } finally {
-                        callFinished[0] = true;
+                    } else {
+                        Request req = new Request.Builder()
+                                .url(STREAM_ENDPOINT)
+                                .header("Content-Type", "application/json")
+                                .header("Accept", "text/event-stream")
+                                .header("Accept-Language", "en-US,en")
+                                .header("Authorization", authHeader)
+                                .post(RequestBody.create(JSON_MEDIA, requestJson))
+                                .build();
+
+                        Call call = HTTP_CLIENT.newCall(req);
+                        callRef.set(call);
+
+                        final boolean[] callFinished = new boolean[]{false};
+                        if (cancel != null) {
+                            Thread watcher = new Thread(new Runnable() {
+                                @Override
+                                public void run() {
+                                    while (!callFinished[0]) {
+                                        if (cancel.isCancelled()) {
+                                            Call c = callRef.get();
+                                            if (c != null) {
+                                                c.cancel();
+                                            }
+                                            return;
+                                        }
+                                        try {
+                                            Thread.sleep(100);
+                                        } catch (InterruptedException ignored) {
+                                            return;
+                                        }
+                                    }
+                                }
+                            }, "glm-stream-cancel-watch");
+                            watcher.setDaemon(true);
+                            watcher.start();
+                        }
+
+                        try (Response resp = call.execute()) {
+                            statusCode = resp.code();
+                            retryAfterHeader = resp.header("Retry-After");
+                            if (statusCode >= 200 && statusCode < 300 && resp.body() != null) {
+                                okio.BufferedSource source = resp.body().source();
+                                while (!source.exhausted()) {
+                                    if (cancel != null && cancel.isCancelled()) {
+                                        throw new CancelledException();
+                                    }
+                                    String line = source.readUtf8Line();
+                                    if (line != null) {
+                                        streamParser.feedSseDataLine(line);
+                                    }
+                                }
+                            } else {
+                                errorBody = resp.body() != null ? resp.body().string() : "";
+                            }
+                        } finally {
+                            callFinished[0] = true;
+                        }
                     }
 
                     if (cancel != null && cancel.isCancelled()) {
@@ -767,22 +1031,22 @@ public final class GemmaPageReader {
                     if (statusCode >= 200 && statusCode < 300) {
                         PageResult parsed = streamParser.buildFinalResult();
                         if (parsed != null && !parsed.segments.isEmpty()) {
+                            diagLog("tts zai complete: model=" + MODEL_ID + " page=" + pageNumber
+                                    + " segments=" + parsed.segments.size() + " attempt=" + attempt);
                             memCache.put(diskKey, parsed);
                             TtsPageDiskCache.putGemmaPage(diskKey, parsed);
                             myCall.result = parsed;
                             return parsed;
                         }
-                        if (attempt >= 3) {
-                            throw new IOException("Gemma SSE stream returned empty segments");
-                        }
-                    } else if (statusCode == 400 || statusCode == 401 || statusCode == 403 || statusCode == 404) {
-                        throw new AuthException("Gemini API error (" + statusCode + "): " + extractApiError(errorBody));
+                        diagLog("tts zai retry: model=" + MODEL_ID + " page=" + pageNumber
+                                + " attempt=" + attempt + " reason=empty_stream_segments");
+                        LOG.d("GemmaPageReader GLM-4.7-Flash SSE empty answer on attempt", attempt, "- retrying");
                     } else {
-                        LOG.d("GemmaPageReader SSE retryable HTTP", statusCode, "attempt", attempt);
+                        diagLog("tts zai retry: model=" + MODEL_ID + " page=" + pageNumber
+                                + " attempt=" + attempt + " status=" + statusCode);
+                        LOG.d("GemmaPageReader GLM-4.7-Flash SSE HTTP", statusCode,
+                                "attempt", attempt, extractApiError(errorBody));
                     }
-                } catch (AuthException ae) {
-                    myCall.error = ae;
-                    throw ae;
                 } catch (CancelledException ce) {
                     myCall.error = ce;
                     throw ce;
@@ -799,26 +1063,12 @@ public final class GemmaPageReader {
                             return partial;
                         }
                     }
-                    LOG.d("GemmaPageReader SSE network/retryable error attempt", attempt, ioe.getMessage());
+                    LOG.d("GemmaPageReader GLM-4.7-Flash SSE network error attempt", attempt, ioe.getMessage());
+                } finally {
+                    releaseZaiSlot();
                 }
 
-                long delayMs = Math.min(10_000L, 1_500L * (1L << Math.min(attempt - 1, 3)));
-                long end = System.currentTimeMillis() + delayMs;
-                while (System.currentTimeMillis() < end) {
-                    if (cancel != null && cancel.isCancelled()) {
-                        CancelledException ce = new CancelledException();
-                        myCall.error = ce;
-                        throw ce;
-                    }
-                    try {
-                        Thread.sleep(150);
-                    } catch (InterruptedException ie) {
-                        Thread.currentThread().interrupt();
-                        CancelledException ce = new CancelledException();
-                        myCall.error = ce;
-                        throw ce;
-                    }
-                }
+                sleepRetryBackoff(attempt, retryAfterHeader, cancel);
             }
         } finally {
             myCall.latch.countDown();
@@ -854,6 +1104,9 @@ public final class GemmaPageReader {
         }
 
         final String trimmedText = rawText == null ? "" : rawText.trim();
+        if (trimmedText.isEmpty()) {
+            return new PageResult("", "", new ArrayList<Segment>());
+        }
         final String safeText = trimmedText.length() > 9000 ? trimmedText.substring(0, 9000) : trimmedText;
         final String safePrompt = customPrompt == null ? "" : customPrompt.trim();
         final String diskKey = TtsPageDiskCache.buildGemmaKey(bookPath, pageNumber, safeText, safePrompt);
@@ -870,12 +1123,11 @@ public final class GemmaPageReader {
             return diskCached;
         }
 
-        if (apiKey == null || apiKey.trim().isEmpty()) {
-            throw new AuthException("Gemini API key is empty");
+        final String effectiveKey = isUsableZaiKey(apiKey) ? apiKey.trim() : getEffectiveApiKey();
+        if (effectiveKey.isEmpty()) {
+            throw new AuthException("Z.ai API key is empty");
         }
 
-        // Deduplicate concurrent requests for the exact same page (e.g. background prefetch of page N+1
-        // still in flight when page N finishes reading -> join the in-flight call!)
         InFlightCall existing = inFlightCalls.get(diskKey);
         if (existing != null) {
             LOG.d("GemmaPageReader joining in-flight prefetch for page", pageNumber);
@@ -895,7 +1147,6 @@ public final class GemmaPageReader {
             if (existing.result != null && !existing.result.segments.isEmpty()) {
                 return existing.result;
             }
-            // If the earlier prefetch was cancelled or failed transiently, fall through and run cleanly
         }
 
         final InFlightCall myCall = new InFlightCall();
@@ -921,60 +1172,77 @@ public final class GemmaPageReader {
 
         try {
             final String requestJson = buildRequestJson(
-                    pageJpegBytes, safeText, configuredVoice, safePrompt, previousPageSpokenSummary);
-            final String cleanKey = apiKey.trim();
+                    pageJpegBytes, safeText, configuredVoice, safePrompt, previousPageSpokenSummary, false);
+            final String authHeader = "Bearer " + effectiveKey;
 
             int attempt = 0;
+            // Unlimited retry loop while GLM-4.7-Flash hasn't answered, until cancelled!
             while (true) {
                 if (cancel != null && cancel.isCancelled()) {
                     throw new CancelledException();
                 }
+                if (Thread.currentThread().isInterrupted()) {
+                    throw new CancelledException();
+                }
                 attempt++;
                 final AtomicReference<Call> callRef = new AtomicReference<Call>();
+                String retryAfterHeader = null;
+
+                acquireZaiSlot(PRIORITY_FOREGROUND, cancel);
                 try {
-                    Request req = new Request.Builder()
-                            .url(ENDPOINT)
-                            .header("Content-Type", "application/json")
-                            .header("x-goog-api-key", cleanKey)
-                            .post(RequestBody.create(JSON_MEDIA, requestJson))
-                            .build();
-
-                    Call call = HTTP_CLIENT.newCall(req);
-                    callRef.set(call);
-
-                    // Monitor cancellation while HTTP call is in flight
-                    Thread watcher = null;
-                    final boolean[] callFinished = new boolean[]{false};
-                    if (cancel != null) {
-                        watcher = new Thread(new Runnable() {
-                            @Override
-                            public void run() {
-                                while (!callFinished[0]) {
-                                    if (cancel.isCancelled()) {
-                                        Call c = callRef.get();
-                                        if (c != null) {
-                                            c.cancel();
-                                        }
-                                        return;
-                                    }
-                                    try {
-                                        Thread.sleep(120);
-                                    } catch (InterruptedException ignored) {
-                                        return;
-                                    }
-                                }
-                            }
-                        }, "gemma-cancel-watch");
-                        watcher.start();
-                    }
-
                     int statusCode;
                     String respBody;
-                    try (Response resp = call.execute()) {
-                        statusCode = resp.code();
-                        respBody = resp.body() != null ? resp.body().string() : "";
-                    } finally {
-                        callFinished[0] = true;
+                    TestHttpTransport mockTransport = testTransportOverride;
+                    if (mockTransport != null) {
+                        MockHttpResponse mockResp = mockTransport.execute(
+                                ENDPOINT, authHeader, requestJson, false);
+                        statusCode = mockResp.statusCode;
+                        respBody = mockResp.bodyOrSseLines;
+                        retryAfterHeader = mockResp.retryAfterHeader;
+                    } else {
+                        Request req = new Request.Builder()
+                                .url(ENDPOINT)
+                                .header("Content-Type", "application/json")
+                                .header("Accept-Language", "en-US,en")
+                                .header("Authorization", authHeader)
+                                .post(RequestBody.create(JSON_MEDIA, requestJson))
+                                .build();
+
+                        Call call = HTTP_CLIENT.newCall(req);
+                        callRef.set(call);
+
+                        final boolean[] callFinished = new boolean[]{false};
+                        if (cancel != null) {
+                            Thread watcher = new Thread(new Runnable() {
+                                @Override
+                                public void run() {
+                                    while (!callFinished[0]) {
+                                        if (cancel.isCancelled()) {
+                                            Call c = callRef.get();
+                                            if (c != null) {
+                                                c.cancel();
+                                            }
+                                            return;
+                                        }
+                                        try {
+                                            Thread.sleep(120);
+                                        } catch (InterruptedException ignored) {
+                                            return;
+                                        }
+                                    }
+                                }
+                            }, "glm-cancel-watch");
+                            watcher.setDaemon(true);
+                            watcher.start();
+                        }
+
+                        try (Response resp = call.execute()) {
+                            statusCode = resp.code();
+                            retryAfterHeader = resp.header("Retry-After");
+                            respBody = resp.body() != null ? resp.body().string() : "";
+                        } finally {
+                            callFinished[0] = true;
+                        }
                     }
 
                     if (cancel != null && cancel.isCancelled()) {
@@ -984,22 +1252,22 @@ public final class GemmaPageReader {
                     if (statusCode >= 200 && statusCode < 300) {
                         PageResult parsed = parseGeminiResponse(respBody, safePrompt);
                         if (parsed != null && !parsed.segments.isEmpty()) {
+                            diagLog("tts zai complete: model=" + MODEL_ID + " page=" + pageNumber
+                                    + " segments=" + parsed.segments.size() + " attempt=" + attempt);
                             memCache.put(diskKey, parsed);
                             TtsPageDiskCache.putGemmaPage(diskKey, parsed);
                             myCall.result = parsed;
                             return parsed;
                         }
-                        if (attempt >= 3) {
-                            throw new IOException("Gemma returned empty segments");
-                        }
-                    } else if (statusCode == 400 || statusCode == 401 || statusCode == 403 || statusCode == 404) {
-                        throw new AuthException("Gemini API error (" + statusCode + "): " + extractApiError(respBody));
+                        diagLog("tts zai retry: model=" + MODEL_ID + " page=" + pageNumber
+                                + " attempt=" + attempt + " reason=empty_segments");
+                        LOG.d("GemmaPageReader GLM-4.7-Flash empty answer on attempt", attempt, "- retrying");
                     } else {
-                        LOG.d("GemmaPageReader retryable HTTP", statusCode, "attempt", attempt);
+                        diagLog("tts zai retry: model=" + MODEL_ID + " page=" + pageNumber
+                                + " attempt=" + attempt + " status=" + statusCode);
+                        LOG.d("GemmaPageReader GLM-4.7-Flash HTTP", statusCode,
+                                "attempt", attempt, extractApiError(respBody));
                     }
-                } catch (AuthException ae) {
-                    myCall.error = ae;
-                    throw ae;
                 } catch (CancelledException ce) {
                     myCall.error = ce;
                     throw ce;
@@ -1009,26 +1277,12 @@ public final class GemmaPageReader {
                         myCall.error = ce;
                         throw ce;
                     }
-                    LOG.d("GemmaPageReader network/retryable error attempt", attempt, ioe.getMessage());
+                    LOG.d("GemmaPageReader GLM-4.7-Flash network error attempt", attempt, ioe.getMessage());
+                } finally {
+                    releaseZaiSlot();
                 }
 
-                long delayMs = Math.min(10_000L, 1_500L * (1L << Math.min(attempt - 1, 3)));
-                long end = System.currentTimeMillis() + delayMs;
-                while (System.currentTimeMillis() < end) {
-                    if (cancel != null && cancel.isCancelled()) {
-                        CancelledException ce = new CancelledException();
-                        myCall.error = ce;
-                        throw ce;
-                    }
-                    try {
-                        Thread.sleep(150);
-                    } catch (InterruptedException ie) {
-                        Thread.currentThread().interrupt();
-                        CancelledException ce = new CancelledException();
-                        myCall.error = ce;
-                        throw ce;
-                    }
-                }
+                sleepRetryBackoff(attempt, retryAfterHeader, cancel);
             }
         } finally {
             myCall.latch.countDown();
@@ -1042,11 +1296,21 @@ public final class GemmaPageReader {
             String configuredVoice,
             String customPrompt,
             String previousPageSpokenSummary) {
+        return buildRequestJson(pageJpegBytes, rawText, configuredVoice, customPrompt, previousPageSpokenSummary, false);
+    }
+
+    static String buildRequestJson(
+            byte[] pageJpegBytes,
+            String rawText,
+            String configuredVoice,
+            String customPrompt,
+            String previousPageSpokenSummary,
+            boolean stream) {
         try {
             final boolean hasCustomPrompt = customPrompt != null && !customPrompt.trim().isEmpty();
-            StringBuilder prompt = new StringBuilder();
-            prompt.append("You are preparing a SINGLE book/PDF page for natural spoken narration via Microsoft Edge Neural TTS paired with our Physical TD-PSOLA Vocal-Tract & Acoustic Studio Engine.\n")
-                    .append("Inspect both the attached page image (if present) and the extracted OCR/HTML text below.\n\n")
+            StringBuilder systemPrompt = new StringBuilder();
+            systemPrompt.append("You are preparing a SINGLE book/PDF page for natural spoken narration via Microsoft Edge Neural TTS paired with our Physical TD-PSOLA Vocal-Tract & Acoustic Studio Engine.\n")
+                    .append("Inspect the extracted book page text below and format it for living human narration.\n\n")
                     .append("Tasks:\n")
                     .append("1. STRICT BOOK LANGUAGE RULE (`languageCode`, e.g. \"ru\", \"en\", \"uk\", \"de\", \"fr\", \"es\"):\n")
                     .append("   - ALWAYS output ALL segments (`text` AND `visual` commentary/descriptions) in the EXACT language in which the book page itself is written!\n")
@@ -1055,9 +1319,9 @@ public final class GemmaPageReader {
                     .append("2. Recommend the best base Edge Neural voice matching that target speaking language and persona (`recommendedVoice`, e.g. \"ru-RU-DmitryNeural\", \"en-US-AndrewMultilingualNeural\", \"de-DE-FlorianMultilingualNeural\", \"de-DE-ConradNeural\", \"en-GB-RyanNeural\"). ")
                     .append("Note: Edge `*MultilingualNeural` voices (such as `de-DE-FlorianMultilingualNeural`, `en-US-AndrewMultilingualNeural`, `fr-FR-RemyMultilingualNeural`) can speak ANY language while carrying subtle native vocal character!");
             if (configuredVoice != null && !configuredVoice.trim().isEmpty()) {
-                prompt.append(" (User preferred base voice: ").append(configuredVoice.trim()).append(").");
+                systemPrompt.append(" (User preferred base voice: ").append(configuredVoice.trim()).append(").");
             }
-            prompt.append("\n")
+            systemPrompt.append("\n")
                     .append("3. Configure our Physical Vocal-Tract & Neural Prosody Filter (`voiceFilter`) to shape the voice organically WITHOUT any robotic artifacts:\n")
                     .append("   - `pitch` (float 0.82..1.20, 1.0 = unchanged): passed directly to Edge Neural SSML prosody! Keep subtle & human: ~0.89-0.93 for older/deeper male voices (e.g. Albert Einstein, wise professor), ~0.83-0.88 for deep bass, ~1.06-1.15 for younger voices.\n")
                     .append("   - `rate` (float 0.84..1.20, 1.0 = unchanged): neural speaking cadence (~0.90-0.95 for thoughtful thinkers like Einstein).\n")
@@ -1082,65 +1346,55 @@ public final class GemmaPageReader {
                     .append("(for example, in Russian: \"теперь давайте возьмём предыдущий вектор и прибавим к нему вот этот новый вектор — их соответствующие координаты складываются…\" or \"возьмём произвольный трёхмерный вектор и посмотрим, как матрица действует на него…\"; in English: \"now let's take the previous vector we just looked at and add this second vector to it component by component…\"). ")
                     .append("Keep surrounding plain-prose sentences verbatim in `kind`: \"text\" so word highlighting stays aligned, and emit your natural plain-language explanation of vector/matrix formulas or coordinate operations as `kind`: \"visual\" (with `box` framing that exact formula/vector/matrix on the page) so the reader highlights the math expression while you explain it naturally!\n");
             if (hasCustomPrompt) {
-                prompt.append("   - USER CUSTOM READING INSTRUCTION / PERSONA (HIGHEST PRIORITY FOR VOICE FILTER & EXTRA COMMENTARY):\n")
+                systemPrompt.append("   - USER CUSTOM READING INSTRUCTION / PERSONA (HIGHEST PRIORITY FOR VOICE FILTER & EXTRA COMMENTARY):\n")
                         .append("     \"\"\"\n")
                         .append(customPrompt.trim()).append("\n")
                         .append("     \"\"\"\n")
-                        .append("   - Follow the user's custom reading instruction! Adapt `voiceFilter` and `recommendedVoice` to the requested persona. Remember Rule 1: speak EVERYTHING in the book's own language UNLESS the user instruction above explicitly asks to read/translate in a specific language! Keep the printed book paragraphs (`kind`: \"text\") word-for-word faithful to the printed book (with natural spoken numbers/units as above) so every read word highlights accurately on screen; whenever the persona adds its own real-life examples, analogies, thought experiments, or explanations of illustrations/photos, emit those additions as `kind`: \"visual\" segments (pointing `box` to the relevant illustration or paragraph) so word-by-word book tracking never loses sync!\n")
+                        .append("   - Follow the user's custom reading instruction! Adapt `voiceFilter` and `recommendedVoice` to the requested persona. Remember Rule 1: speak EVERYTHING in the book's own language UNLESS the user instruction above explicitly asks to read/translate in a specific language! Keep the printed book paragraphs (`kind`: \"text\") word-for-word faithful to the printed book (with natural spoken numbers/units as above) so every read word highlights accurately on screen; whenever the persona adds its own real-life examples, analogies, thought experiments, or explanations of illustrations/figures, emit those additions as `kind`: \"visual\" segments (pointing `box` to the relevant block) so word-by-word book tracking never loses sync!\n")
                         .append("   - IMPORTANT FOR TTS: Write `text` purely as spoken words ready to be read aloud (no stage directions in brackets like [pause], no markdown `*` or `#`). To make a natural pause/stop in speech, split into a new segment or use punctuation (`...`, `—`). Include `box`: [ymin, xmin, ymax, xmax] (integers 0..1000) covering that paragraph/block on the page.\n");
             } else {
-                prompt.append("   - For every `kind`: \"text\" block, include `box`: [ymin, xmin, ymax, xmax] (integers 0..1000) covering that exact paragraph/block on the page.\n");
+                systemPrompt.append("   - For every `kind`: \"text\" block, include `box`: [ymin, xmin, ymax, xmax] (integers 0..1000) covering that exact paragraph/block on the page.\n");
             }
-            prompt.append("   - For meaningful figures, diagrams, charts, tables, equations rendered as graphics, photos, or illustrations (`kind`: \"visual\"): insert them at the exact point in reading order where the narrator should point to and describe/explain the visual")
-                    .append(hasCustomPrompt ? " (in the requested persona/style, e.g. \"Look at this photo/diagram...\")" : " (naturally inviting the listener to look at the illustration/diagram and explaining what it shows)")
-                    .append(". Set `box` to the exact normalized bounding box [ymin, xmin, ymax, xmax] (0..1000 integers) around ONLY that visual element on the page image so the highlight glow frames that exact picture/diagram while you speak about it!\n")
-                    .append("   - CAPTION RULE (ONLY SKIP REDUNDANT PICTURE CAPTIONS): Often right underneath or beside a photo/figure/diagram there is a short printed caption (e.g. \"Рис. 1.2 ...\", \"Fig. 3: ...\", or a 1-sentence photo label) that says essentially the same thing you ALREADY explained in your `kind`: \"visual\" segment. Do NOT read that redundant caption a second time after describing the image — simply omit that short caption! Do NOT skip any normal body text of the book.\n")
-                    .append("   - Skip purely decorative page borders or tiny icons.\n")
+            systemPrompt.append("   - CAPTION RULE (ONLY SKIP REDUNDANT PICTURE CAPTIONS): If a short figure caption repeats what you already explained in an adjacent `kind`: \"visual\" segment, do NOT read that redundant caption twice. Do NOT skip any normal body text of the book.\n")
+                    .append("   - Skip purely decorative page numbers or running headers/footers.\n")
                     .append(NarratorMusicCatalog.buildGemmaPromptSection())
                     .append("\n")
-                    .append("Return STRICT JSON ONLY with this schema:\n")
-                    .append("{\"languageCode\":\"...\",\"recommendedVoice\":\"...\",\"bgMusic\":\"...\",\"bgVolume\":0.18,\"voiceFilter\":{\"pitch\":1.0,\"rate\":1.0,\"formantScale\":1.0,\"bassDb\":0.0,\"midWarmthDb\":0.0,\"presenceDb\":0.0,\"trebleDb\":0.0,\"warmthDrive\":0.0,\"breathiness\":0.0,\"vibratoDepth\":0.0,\"vibratoHz\":5.0,\"roomMix\":0.0,\"presetLabel\":\"...\"},\"segments\":[{\"kind\":\"text\"|\"visual\",\"text\":\"...\",\"box\":[ymin,xmin,ymax,xmax],\"bgMusic\":\"...\",\"bgVolume\":0.18}]}\n\n");
+                    .append("Return STRICT JSON ONLY with this exact top-level key order (`languageCode`, `recommendedVoice`, `bgMusic`, `bgVolume`, `voiceFilter` BEFORE `segments`):\n")
+                    .append("{\"languageCode\":\"...\",\"recommendedVoice\":\"...\",\"bgMusic\":\"...\",\"bgVolume\":0.18,\"voiceFilter\":{\"pitch\":1.0,\"rate\":1.0,\"formantScale\":1.0,\"bassDb\":0.0,\"midWarmthDb\":0.0,\"presenceDb\":0.0,\"trebleDb\":0.0,\"warmthDrive\":0.0,\"breathiness\":0.0,\"vibratoDepth\":0.0,\"vibratoHz\":5.0,\"roomMix\":0.0,\"presetLabel\":\"...\"},\"segments\":[{\"kind\":\"text\"|\"visual\",\"text\":\"...\",\"box\":[ymin,xmin,ymax,xmax],\"bgMusic\":\"...\",\"bgVolume\":0.18}]}");
 
+            StringBuilder userPrompt = new StringBuilder();
             if (previousPageSpokenSummary != null && !previousPageSpokenSummary.trim().isEmpty()) {
                 String trimmedPrev = previousPageSpokenSummary.trim();
                 if (trimmedPrev.length() > 1400) {
                     trimmedPrev = "…" + trimmedPrev.substring(trimmedPrev.length() - 1400);
                 }
-                prompt.append("PREVIOUS SPOKEN NARRATION CONTEXT (your own recent words from the preceding page — use this continuity when referring back to \"the previous vector\", \"the formula we just discussed\", or continuing a sentence across page boundaries, WITHOUT re-reading the previous page):\n\"\"\"\n")
+                userPrompt.append("PREVIOUS SPOKEN NARRATION CONTEXT (your own recent words from the preceding page — use this continuity when referring back to \"the previous vector\", \"the formula we just discussed\", or continuing a sentence across page boundaries, WITHOUT re-reading the previous page):\n\"\"\"\n")
                         .append(trimmedPrev)
                         .append("\n\"\"\"\n\n");
             }
 
-            if (!rawText.isEmpty()) {
-                prompt.append("Extracted page text:\n\"\"\"\n").append(rawText).append("\n\"\"\"");
+            if (rawText != null && !rawText.isEmpty()) {
+                userPrompt.append("Extracted page text:\n\"\"\"\n").append(rawText).append("\n\"\"\"");
             } else {
-                prompt.append("Extracted page text is empty (this may be a scanned page or full-page illustration/diagram). Read or describe everything visible on the page.");
+                userPrompt.append("Extracted page text is empty.");
             }
 
-            JSONArray parts = new JSONArray();
-            if (pageJpegBytes != null && pageJpegBytes.length > 0) {
-                JSONObject inlineData = new JSONObject();
-                inlineData.put("mimeType", "image/jpeg");
-                inlineData.put("data", Base64.encodeToString(pageJpegBytes, Base64.NO_WRAP));
-                JSONObject imgPart = new JSONObject();
-                imgPart.put("inlineData", inlineData);
-                parts.put(imgPart);
-            }
-            JSONObject textPart = new JSONObject();
-            textPart.put("text", prompt.toString());
-            parts.put(textPart);
-
-            JSONObject content = new JSONObject();
-            content.put("role", "user");
-            content.put("parts", parts);
-
-            JSONObject genCfg = new JSONObject();
-            genCfg.put("temperature", hasCustomPrompt ? 0.35 : 0.15);
-            genCfg.put("responseMimeType", "application/json");
+            JSONArray messages = new JSONArray();
+            messages.put(new JSONObject()
+                    .put("role", "system")
+                    .put("content", systemPrompt.toString()));
+            messages.put(new JSONObject()
+                    .put("role", "user")
+                    .put("content", userPrompt.toString()));
 
             JSONObject root = new JSONObject();
-            root.put("contents", new JSONArray().put(content));
-            root.put("generationConfig", genCfg);
+            root.put("model", MODEL_ID);
+            root.put("messages", messages);
+            root.put("stream", stream);
+            root.put("thinking", new JSONObject().put("type", "disabled"));
+            root.put("temperature", hasCustomPrompt ? 0.35 : 0.15);
+            root.put("max_tokens", 8192);
+            root.put("response_format", new JSONObject().put("type", "json_object"));
             return root.toString();
         } catch (Exception e) {
             throw new IllegalStateException(e);
@@ -1154,6 +1408,30 @@ public final class GemmaPageReader {
     static PageResult parseGeminiResponse(String responseBody, String customPrompt) {
         try {
             JSONObject root = new JSONObject(responseBody);
+
+            // 1. Z.ai / OpenAI Chat Completions format: choices[0].message.content
+            JSONArray choices = root.optJSONArray("choices");
+            if (choices != null && choices.length() > 0) {
+                JSONObject firstChoice = choices.optJSONObject(0);
+                if (firstChoice == null) {
+                    return null;
+                }
+                JSONObject message = firstChoice.optJSONObject("message");
+                String contentText = message != null ? message.optString("content", "") : "";
+                if (contentText.isEmpty()) {
+                    JSONObject delta = firstChoice.optJSONObject("delta");
+                    if (delta != null) {
+                        contentText = delta.optString("content", "");
+                    }
+                }
+                String jsonText = stripJsonFences(contentText);
+                if (jsonText.isEmpty()) {
+                    return null;
+                }
+                return parseJsonRootObject(jsonText, customPrompt);
+            }
+
+            // 2. Fallback compatibility with candidates[0].content.parts format
             JSONArray candidates = root.optJSONArray("candidates");
             if (candidates == null || candidates.length() == 0) {
                 return null;
@@ -1242,19 +1520,6 @@ public final class GemmaPageReader {
         }
     }
 
-    /**
-     * Safety net against duplicate visual-caption reading: if a {@code text} segment immediately
-     * before or after a {@code visual} segment (or any consecutive segment) is substantially
-     * contained in or near-identical (>=72% normalized word overlap) to the neighbor segment,
-     * drops the shorter redundant caption segment so the listener never hears the same thing twice.
-     */
-    /**
-     * Safety net strictly for figure captions right underneath/beside a {@code visual} segment:
-     * ONLY when {@code prev} is {@code visual} and {@code cur} is a short caption-like {@code text}
-     * segment (or {@code cur} is {@code visual} right after a short caption {@code prev}) whose
-     * words are already >=72% contained in the visual description, drops that short caption so
-     * normal body paragraphs of the book are NEVER removed!
-     */
     static List<Segment> deduplicateAdjacentCaptionSegments(List<Segment> raw) {
         if (raw == null || raw.size() <= 1) {
             return raw;
@@ -1268,11 +1533,9 @@ public final class GemmaPageReader {
             if (!out.isEmpty()) {
                 Segment prev = out.get(out.size() - 1);
                 if (prev.isVisual && !cur.isVisual && isShortCaptionCoveredByVisual(cur, prev)) {
-                    // Drop the redundant figure caption right below the visual!
                     continue;
                 }
                 if (!prev.isVisual && cur.isVisual && isShortCaptionCoveredByVisual(prev, cur)) {
-                    // Replace a short pre-caption right above the visual with the visual itself
                     out.set(out.size() - 1, cur);
                     continue;
                 }
@@ -1287,11 +1550,9 @@ public final class GemmaPageReader {
                 || captionCandidate.text == null || visualSeg.text == null) {
             return false;
         }
-        // A real book paragraph is longer; figure captions are short labels/1-sentence descriptions
         if (captionCandidate.text.length() > 220) {
             return false;
         }
-        // If both have vertical boxes, ensure the caption is spatially adjacent to the visual (not far away)
         if (captionCandidate.box != null && visualSeg.box != null) {
             float gapAbove = visualSeg.box.top - captionCandidate.box.bottom;
             float gapBelow = captionCandidate.box.top - visualSeg.box.bottom;
@@ -1354,7 +1615,6 @@ public final class GemmaPageReader {
         if (ymin < 0 || xmin < 0 || ymax <= ymin || xmax <= xmin) {
             return null;
         }
-        // Normalize from 0..1000 (or keep 0..1 if already normalized)
         float scale = (ymax > 1.5f || xmax > 1.5f) ? 1000f : 1f;
         float left = clamp01(xmin / scale);
         float top = clamp01(ymin / scale);
@@ -1400,6 +1660,8 @@ public final class GemmaPageReader {
                 String msg = err.optString("message", "");
                 if (!msg.isEmpty()) return msg;
             }
+            String directMsg = obj.optString("message", "");
+            if (!directMsg.isEmpty()) return directMsg;
         } catch (Throwable ignored) {
         }
         return body != null && body.length() > 160 ? body.substring(0, 160) : (body == null ? "" : body);
