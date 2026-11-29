@@ -477,7 +477,7 @@ public class TtsMarkerAndVoiceFilterTest {
         String reqGemma = GemmaPageReader.buildGemmaRequestJson(
                 null, "Длина стержня составляет 5.0 m при 20 °C.", null, "", "", "");
         String reqZai = GemmaPageReader.buildZaiRequestJson(
-                null, "Длина стержня составляет 5.0 m при 20 °C.", null, "", "", "");
+                GemmaPageReader.ZAI_MODEL_ID, null, "Длина стержня составляет 5.0 m при 20 °C.", null, "", "", "", true);
         assertTrue(reqGemma.contains("5.0 m") && reqZai.contains("5.0 m"));
         assertTrue("Both Gemma and Z.ai prompts must forbid awkward 'пять точка ноль м' reading and teach '5 метров' / '5 meters'",
                 reqGemma.contains("5 метров") && reqGemma.contains("пять точка ноль м")
@@ -921,6 +921,7 @@ public class TtsMarkerAndVoiceFilterTest {
                 "",
                 priorSpoken);
         String reqZai = GemmaPageReader.buildZaiRequestJson(
+                GemmaPageReader.ZAI_MODEL_ID,
                 null,
                 "Пусть a = (1, -1, 1), тогда [1 1 4] + [1 2 4] = [2 3 8].",
                 null,
@@ -1778,10 +1779,10 @@ public class TtsMarkerAndVoiceFilterTest {
             String prevBg = com.foobnix.model.AppState.get().ttsBgMusicMode;
             com.foobnix.model.AppState.get().ttsBgMusicMode = NarratorMusicCatalog.MODE_OFF;
             String sampleProse = "Двадцать четвёртого февраля тысяча восемьсот пятнадцатого года дозорный Нотр-Дам-де-ла-Гард подал сигнал о приближении трёхмачтового корабля Фараон, идущего из Смирны, Триеста и Неаполя.";
-            int proseTokens = GemmaPageReader.estimateGemmaInputTokens(false, sampleProse, "", "");
+            int proseTokens = GemmaPageReader.estimatePageTokens(null, sampleProse, "");
             assertTrue("15K-TPM Optimizer: plain prose page must use < 600 input tokens (got " + proseTokens + ")",
                     proseTokens < 600);
-            int visualTokens = GemmaPageReader.estimateGemmaInputTokens(true, sampleProse, "", "");
+            int visualTokens = GemmaPageReader.estimatePageTokens(new byte[]{1, 2, 3}, sampleProse, "");
             assertEquals("Single-tile <=768px vision image adds strictly 258 tokens", proseTokens + 258, visualTokens);
             com.foobnix.model.AppState.get().ttsBgMusicMode = prevBg;
 
@@ -1857,11 +1858,11 @@ public class TtsMarkerAndVoiceFilterTest {
             //  Seg 2 -> extracted teacher commentary moved to kind="visual" so word pointer never drifts!
             //  Seg 3 -> visual diagram segment with auto-transposed [420,120,740,880] -> [0.12, 0.42, 0.88, 0.74] matching FIG1!
             assertEquals("Expected P1 + P2 + extracted commentary + visual diagram = 4 segments", 4, res.segments.size());
-            assertEquals("P1", res.segments.get(0).anchorId);
+            assertFalse(res.segments.get(0).isVisual);
             assertEquals(0.10f, res.segments.get(0).box.top, 0.001f);
             assertEquals("Первый абзац книги содержит точные слова автора без цифр.", res.segments.get(0).text);
 
-            assertEquals("P2", res.segments.get(1).anchorId);
+            assertFalse(res.segments.get(1).isVisual);
             assertEquals(0.26f, res.segments.get(1).box.top, 0.001f);
             assertEquals("Второй абзац продолжает мысль автора на этой же странице.", res.segments.get(1).text);
 
