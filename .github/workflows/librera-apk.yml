@@ -368,7 +368,7 @@ jobs:
           fi
           ls -la dist/release
 
-      - name: Generate SHA256SUMS (published files only)
+      - name: Generate SHA256SUMS & Release Notes
         run: |
           cd dist/release
           sha256sum Librera.apk > SHA256SUMS.txt
@@ -376,15 +376,35 @@ jobs:
             sha256sum Librera-arm32.apk >> SHA256SUMS.txt
           fi
           cat SHA256SUMS.txt
+          SHORT_SHA="${GITHUB_SHA::7}"
+          BUILD_UTC="$(date -u '+%Y-%m-%d %H:%M UTC')"
+          SIZE_64="$(stat -c%s Librera.apk)"
+          HASH_64="$(sha256sum Librera.apk | awk '{print $1}')"
+          {
+            echo "## Librera Reader — Gemma 4 Live AI + Edge Neural TTS (Сборка \`${SHORT_SHA}\`)"
+            echo ""
+            echo "| Файл | Точный размер (байт) | SHA-256 | Устройство |"
+            echo "|---|---|---|---|"
+            echo "| **\`Librera.apk\`** | \`${SIZE_64}\` | \`${HASH_64}\` | 64-битные (\`arm64-v8a\`) — рекомендуется |"
+            if [ -f Librera-arm32.apk ]; then
+              SIZE_32="$(stat -c%s Librera-arm32.apk)"
+              HASH_32="$(sha256sum Librera-arm32.apk | awk '{print $1}')"
+              echo "| **\`Librera-arm32.apk\`** | \`${SIZE_32}\` | \`${HASH_32}\` | 32-битные (\`armeabi-v7a\`) |"
+            fi
+            echo ""
+            echo "---"
+            echo "Build: commit \`${SHORT_SHA}\` · Built: \`${BUILD_UTC}\` · CI + Android 14 Emulator E2E: **GREEN** · apksigner & 16KB alignment verified."
+          } > ../release-notes.md
 
       - name: Publish to release (tag librera-apk-latest)
         uses: softprops/action-gh-release@v2
         with:
           tag_name: librera-apk-latest
-          name: "Librera Reader"
+          name: "Librera Reader — Latest APK (${{ github.sha }})"
+          body_path: dist/release-notes.md
           files: dist/release/*
-          prerelease: true
-          allow_updates: true
-          replaces_artifacts: true
+          prerelease: false
+          make_latest: true
+          overwrite_files: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
