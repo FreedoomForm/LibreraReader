@@ -273,7 +273,7 @@ public final class Mp3ExportDialog {
         configContainer.addView(aiModelRow, aiModelRowLp);
 
         boolean initGemma = GemmaPageReader.isGemmaProviderActive();
-        final TextView exportGlmChip = makeModeChip(activity, "✦ GLM-4.7 + Vision", !initGemma);
+        final TextView exportGlmChip = makeModeChip(activity, "✦ GLM-4.6V-Flash", !initGemma);
         final TextView exportGemmaChip = makeModeChip(activity, "✦ Gemma 4 26B", initGemma);
         LinearLayout.LayoutParams emLp1 = new LinearLayout.LayoutParams(0, Dips.dpToPx(36), 1f);
         emLp1.rightMargin = Dips.dpToPx(5);

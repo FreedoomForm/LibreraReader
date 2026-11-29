@@ -724,9 +724,9 @@
     <string name="tts_installed">installed</string>
     <string name="tts_continues_in_background">Reading continues in the background - tap the notification to return</string>
     <string name="tts_edge_ai_title">Edge TTS (neural voice)</string>
-    <string name="tts_gemma_page_ai_title">Process page with GLM-4.7-Flash AI</string>
-    <string name="tts_gemma_prompt_label">GLM-4.7-Flash reading prompt / style:</string>
-    <string name="tts_gemma_prompt_hint">How should GLM-4.7-Flash read? E.g.: like a physics teacher with real-life examples and pauses, or like Einstein…</string>
+    <string name="tts_gemma_page_ai_title">Process page with GLM-4.6V-Flash AI</string>
+    <string name="tts_gemma_prompt_label">GLM-4.6V-Flash reading prompt / style:</string>
+    <string name="tts_gemma_prompt_hint">How should GLM-4.6V-Flash read? E.g.: like a physics teacher with real-life examples and pauses, or like Einstein…</string>
     <string name="tts_gemma_preset_default">Default</string>
     <string name="tts_gemma_preset_physics">Physics teacher</string>
     <string name="tts_gemma_preset_einstein">Einstein</string>
@@ -734,7 +734,7 @@
     <string name="tts_gemma_preset_physics_prompt">Read like an engaging physics teacher: explain difficult ideas along the way with vivid real-life examples, natural pauses for reflection, and clear, lively intonation.</string>
     <string name="tts_gemma_preset_einstein_prompt">Read in the voice and persona of Albert Einstein: configure the real-time voice filter for his warm, slightly deeper older baritone timbre with gentle vocal warmth and unhurried cadence, and narrate thoughtfully using intuitive thought experiments, vivid analogies, and reflective pauses.</string>
     <string name="tts_gemma_preset_storyteller_prompt">Read like an expressive audiobook narrator with dramatic pacing, natural pauses between ideas, and vivid descriptions of illustrations.</string>
-    <string name="tts_gemini_api_key">Z.ai API Key (GLM-4.7-Flash)</string>
+    <string name="tts_gemini_api_key">Z.ai API Key (GLM-4.6V-Flash)</string>
     <string name="tts_gemini_key_hint">Paste custom Z.ai API key (built-in key active by default)</string>
     <string name="tts_gemini_key_not_set">Not set (Edge TTS only)</string>
     <string name="tts_edge_voice">Edge AI Voice</string>
@@ -743,7 +743,7 @@
     <string name="tts_clear">Clear</string>
     <string name="tts_clear_page_cache">Clear AI &amp; TTS page cache</string>
     <string name="tts_page_cache_cleared">Cached AI &amp; TTS pages cleared</string>
-    <string name="tts_bg_music_switch">GLM-4.7-Flash dynamic background music &amp; soundscapes</string>
+    <string name="tts_bg_music_switch">GLM-4.6V-Flash dynamic background music &amp; soundscapes</string>
     <string name="tts_bg_music_volume">Background music</string>
     <string name="editorial_search_books_hint">Search books...</string>
     <string name="editorial_filter_by_tag">+ filter by tag</string>
@@ -788,7 +788,7 @@
     <string name="ai_trending_voices_title">AI Persona Scenarios</string>
     <string name="ai_voice_collections_title">Voice Collections</string>
     <string name="ai_my_saved_voices_title">My Saved Voices</string>
-    <string name="ai_gemma_auto_voice_badge">GLM-4.7 + 4.6V Vision / Gemma 4 picks ideal voice &amp; timbre automatically</string>
+    <string name="ai_gemma_auto_voice_badge">GLM-4.6V-Flash / Gemma 4 picks ideal voice &amp; timbre automatically</string>
     <string name="ai_voice_name_hint">Voice name (e.g. Albert Einstein, Cozy Grandmother…)</string>
     <string name="ai_voice_scenario_hint">Describe who you want to hear &amp; how they explain illustrations and ideas…</string>
     <string name="ai_save_new_voice_btn">Save as Voice &amp; Select</string>

@@ -286,7 +286,7 @@ public final class VoiceSelectorDialog {
                 if (low.contains("sherlock") || low.contains("noir")) {
                     return "Вглядитесь в мельчайшие детали на этой странице. Ни одна улика и ни одна иллюстрация не ускользнёт от нашего внимания.";
                 }
-                return "Привет! Я — «" + p.getName(true) + "». GLM-4.7-Flash сама подберёт идеальный голос и тембр под язык вашей книги.";
+                return "Привет! Я — «" + p.getName(true) + "». " + GemmaPageReader.getActiveModelBrandName() + " сама подберёт идеальный голос и тембр под язык вашей книги.";
             } else {
                 if (low.contains("einstein")) {
                     return "Imagine riding alongside a beam of light... Let us read this page faithfully together and explore its ideas with curiosity.";
@@ -297,7 +297,7 @@ public final class VoiceSelectorDialog {
                 if (low.contains("sherlock") || low.contains("noir")) {
                     return "Observe the subtle details on this page. Not a single clue or illustration will escape our attention.";
                 }
-                return "Hello, I am " + p.getName(false) + ". GLM-4.7-Flash will automatically match my voice and timbre to your book's language.";
+                return "Hello, I am " + p.getName(false) + ". " + GemmaPageReader.getActiveModelBrandName() + " will automatically match my voice and timbre to your book's language.";
             }
         }
     }
@@ -491,7 +491,7 @@ public final class VoiceSelectorDialog {
         body.setOrientation(LinearLayout.VERTICAL);
         body.setPadding(Dips.dpToPx(20), Dips.dpToPx(4), Dips.dpToPx(20), Dips.dpToPx(24));
 
-        // 0. AI Model Switcher Card: GLM-4.7 + 4.6V Vision (Z.ai) <-> Gemma 4 26B Vision (Google)
+        // 0. AI Model Switcher Card: GLM-4.6V-Flash (Z.ai) <-> Gemma 4 26B Vision (Google)
         LinearLayout modelSwitcherCard = new LinearLayout(activity);
         modelSwitcherCard.setOrientation(LinearLayout.VERTICAL);
         modelSwitcherCard.setPadding(Dips.dpToPx(14), Dips.dpToPx(11), Dips.dpToPx(14), Dips.dpToPx(12));
@@ -514,7 +514,7 @@ public final class VoiceSelectorDialog {
         LinearLayout msPillRow = new LinearLayout(activity);
         msPillRow.setOrientation(LinearLayout.HORIZONTAL);
         final TextView glmPill = new TextView(activity);
-        glmPill.setText(ru ? "✦ GLM-4.7 + Vision (Z.ai)" : "✦ GLM-4.7 + Vision (Z.ai)");
+        glmPill.setText(ru ? "✦ GLM-4.6V-Flash (Z.ai)" : "✦ GLM-4.6V-Flash (Z.ai)");
         glmPill.setGravity(Gravity.CENTER);
         glmPill.setTextSize(12.5f);
         glmPill.setTypeface(Typeface.DEFAULT_BOLD);
@@ -837,15 +837,15 @@ public final class VoiceSelectorDialog {
                             : "Describe a persona or scenario — Gemma 4 26B shapes voice, timbre & style");
                 } else {
                     autoBadgeText.setText(ru
-                            ? "GLM-4.7-Flash (с мышлением) + GLM-4.6V Vision разбирают текст, схемы и подбирают голос"
-                            : "GLM-4.7-Flash (Thinking) + GLM-4.6V Vision read text, diagrams & match voice automatically");
+                            ? "GLM-4.6V-Flash (с мышлением и зрением) разбирает текст, схемы и подбирает голос"
+                            : "GLM-4.6V-Flash (Vision + Thinking) reads text, diagrams & matches voice automatically");
                     dSub.setText(ru
-                            ? "Опишите характер или роль — GLM-4.7 настроит голос, тембр и живую подачу"
-                            : "Describe a persona or scenario — GLM-4.7 shapes voice, timbre & style");
+                            ? "Опишите характер или роль — GLM-4.6V-Flash настроит голос, тембр и живую подачу"
+                            : "Describe a persona or scenario — GLM-4.6V-Flash shapes voice, timbre & style");
                 }
 
                 boolean hasKey = !GemmaPageReader.getEffectiveApiKey().isEmpty();
-                String keyName = isGemma ? "Google Gemini (Gemma 4)" : "Z.ai (GLM-4.7 / 4.6V)";
+                String keyName = isGemma ? "Google Gemini (Gemma 4)" : "Z.ai (GLM-4.6V-Flash)";
                 apiKeyLink.setText(ru
                         ? (hasKey
                                 ? ("✓ Ключ API " + keyName + " активен (настроить ключи Z.ai / Gemma)")
@@ -1992,7 +1992,7 @@ public final class VoiceSelectorDialog {
         box.addView(note);
 
         TextView zaiLabel = new TextView(activity);
-        zaiLabel.setText(ru ? "Ключ Z.ai (GLM-4.7-Flash / GLM-4.6V-Flash)" : "Z.ai API Key (GLM-4.7-Flash / GLM-4.6V-Flash)");
+        zaiLabel.setText(ru ? "Ключ Z.ai (GLM-4.6V-Flash)" : "Z.ai API Key (GLM-4.6V-Flash)");
         zaiLabel.setTypeface(Typeface.DEFAULT_BOLD);
         zaiLabel.setTextSize(12.5f);
         zaiLabel.setTextColor(INK_PRIMARY);

@@ -1211,11 +1211,16 @@ public class TtsMarkerAndVoiceFilterTest {
 
     @Test
     public void zaiGlm47FlashKeyEndpointAndPayload_decodesEmbeddedKeyIgnoresLegacyGoogleKeyAndEmitsZaiSchema() throws Exception {
-        assertEquals("glm-4.7-flash", GemmaPageReader.MODEL_ID);
+        assertEquals("glm-4.6v-flash", GemmaPageReader.MODEL_ID);
+        assertEquals("glm-4.6v-flash", GemmaPageReader.ZAI_MODEL_ID);
+        assertEquals("glm-4.6v-flash", GemmaPageReader.ZAI_VISION_MODEL_ID);
+        assertEquals("glm-4.6v-flash", GemmaPageReader.ZAI_TEXT_MODEL_ID);
         assertEquals("https://api.z.ai/api/paas/v4/chat/completions", GemmaPageReader.ENDPOINT);
         assertEquals("https://api.z.ai/api/paas/v4/chat/completions", GemmaPageReader.STREAM_ENDPOINT);
-        assertTrue("Z.ai now supports multimodal vision via glm-4.6v-flash alongside glm-4.7-flash",
+        assertTrue("Z.ai uses unified multimodal glm-4.6v-flash by default",
                 GemmaPageReader.isVisionSupported());
+        assertTrue("shouldCapturePageVision must always be true for unified glm-4.6v-flash",
+                GemmaPageReader.shouldCapturePageVision(false, "Обычный абзац без формул."));
 
         // Built-in Z.ai key & legacy Google AIza filtering
         assertTrue(GemmaPageReader.isUsableZaiKey("0d31d1c7137c459aa577b8bd194ec2ad.M1CtlJzdUXvQ7JVz"));
@@ -1225,17 +1230,16 @@ public class TtsMarkerAndVoiceFilterTest {
         assertEquals("0d31d1c7137c459aa577b8bd194ec2ad.M1CtlJzdUXvQ7JVz",
                 GemmaPageReader.getEffectiveApiKey());
 
-        // Verify Z.ai OpenAI-compatible v4 Chat Completions JSON request schema for text-only glm-4.7-flash AND vision glm-4.6v-flash
+        // Verify unified Z.ai OpenAI-compatible v4 Chat Completions JSON request schema for glm-4.6v-flash (both text-only & image)
         String streamReq = GemmaPageReader.buildRequestJson(
                 null, "Глава первая. Марсельский порт.", "ru-RU-DmitryNeural", "Читай тепло", "", true);
         org.json.JSONObject root = new org.json.JSONObject(streamReq);
-        assertEquals("glm-4.7-flash", root.getString("model"));
+        assertEquals("glm-4.6v-flash", root.getString("model"));
         assertTrue(root.getBoolean("stream"));
         assertEquals("enabled", root.getJSONObject("thinking").getString("type"));
-        assertEquals(16384, root.getInt("max_tokens"));
+        assertEquals(8192, root.getInt("max_tokens"));
         assertEquals(0.72, root.getDouble("temperature"), 0.001);
-        assertEquals("json_object", root.getJSONObject("response_format").getString("type"));
-        assertFalse("Must never send inlineData or image_url to text-only glm-4.7-flash",
+        assertFalse("Text-only call without JPEG bytes omits image_url while keeping glm-4.6v-flash",
                 streamReq.contains("inlineData") || streamReq.contains("image_url"));
         org.json.JSONArray messages = root.getJSONArray("messages");
         assertEquals(2, messages.length());
@@ -1248,12 +1252,13 @@ public class TtsMarkerAndVoiceFilterTest {
                 dummyJpeg, "Рис. 1. Схема порта.", "ru-RU-DmitryNeural", "Читай тепло", "", true);
         org.json.JSONObject visRoot = new org.json.JSONObject(visionReq);
         assertEquals("glm-4.6v-flash", visRoot.getString("model"));
+        assertTrue(visRoot.getBoolean("stream"));
         assertTrue(visionReq.contains("image_url"));
 
         // Verify Z.ai non-streaming response parsing (choices[0].message.content)
         String zaiCompletionJson = "{"
                 + "\"id\":\"chatcmpl-zai-1\","
-                + "\"model\":\"glm-4.7-flash\","
+                + "\"model\":\"glm-4.6v-flash\","
                 + "\"choices\":[{\"index\":0,\"finish_reason\":\"stop\",\"message\":{\"role\":\"assistant\","
                 + "\"content\":\"{\\\"languageCode\\\":\\\"ru\\\",\\\"recommendedVoice\\\":\\\"ru-RU-DmitryNeural\\\","
                 + "\\\"bgMusic\\\":\\\"calm_ambient\\\",\\\"bgVolume\\\":0.16,"
@@ -1561,9 +1566,10 @@ public class TtsMarkerAndVoiceFilterTest {
                     null);
 
             JSONObject stdReq = new JSONObject(capturedRequests.get(0));
-            assertEquals("glm-4.7-flash", stdReq.getString("model"));
+            assertEquals("glm-4.6v-flash", stdReq.getString("model"));
+            assertTrue(stdReq.getBoolean("stream"));
             assertEquals("enabled", stdReq.getJSONObject("thinking").getString("type"));
-            assertEquals(16384, stdReq.getInt("max_tokens"));
+            assertEquals(8192, stdReq.getInt("max_tokens"));
             assertEquals(0.50, stdReq.getDouble("temperature"), 0.001);
             String stdPrompt = stdReq.getJSONArray("messages").getJSONObject(0).getString("content");
             assertTrue("Prompt must contain indexed [P1] anchor", stdPrompt.contains("[P1]"));
@@ -1578,8 +1584,8 @@ public class TtsMarkerAndVoiceFilterTest {
             assertEquals(0.08f, zaiTextRes.segments.get(0).box.top, 0.001f);
             assertEquals(0.80f, zaiTextRes.segments.get(0).box.right, 0.001f);
 
-            // 3. Visual Z.ai page + custom persona: verify glm-4.6v-flash, image_url Base64 Data URL,
-            //    temperature=0.72, voiceFilter schema included, [FIG1] anchor resolution, AND automatic fallback on HTTP 400!
+            // 3. Visual Z.ai page + custom persona: verify unified glm-4.6v-flash, image_url Base64 Data URL,
+            //    temperature=0.72, voiceFilter schema included, [FIG1] anchor resolution, AND unlimited retry WITHOUT switching GLM models!
             capturedRequests.clear();
             final List<String> seenModels = Collections.synchronizedList(new ArrayList<String>());
             GemmaPageReader.testTransportOverride = new GemmaPageReader.TestHttpTransport() {
@@ -1588,25 +1594,26 @@ public class TtsMarkerAndVoiceFilterTest {
                     capturedRequests.add(requestJson);
                     try {
                         JSONObject j = new JSONObject(requestJson);
+                        assertTrue("Must always use real-time SSE stream=true", j.getBoolean("stream"));
                         String m = j.getString("model");
                         seenModels.add(m);
-                        if ("glm-4.6v-flash".equals(m) && seenModels.size() == 1) {
-                            // Verify multimodal user message content array has image_url Data URL!
-                            String imgUrl = j.getJSONArray("messages")
-                                    .getJSONObject(1)
-                                    .getJSONArray("content")
-                                    .getJSONObject(0)
-                                    .getJSONObject("image_url")
-                                    .getString("url");
-                            assertTrue("glm-4.6v-flash payload must attach data:image/jpeg;base64",
-                                    imgUrl.startsWith("data:image/jpeg;base64,"));
-                            // Simulate HTTP 400 on vision attempt 1 to verify automatic fallback to glm-4.7-flash!
-                            return new GemmaPageReader.MockHttpResponse(400, "{\"error\":\"vision temporary\"}", null);
+                        // Verify multimodal user message content array has image_url Data URL on EVERY attempt!
+                        String imgUrl = j.getJSONArray("messages")
+                                .getJSONObject(1)
+                                .getJSONArray("content")
+                                .getJSONObject(0)
+                                .getJSONObject("image_url")
+                                .getString("url");
+                        assertTrue("glm-4.6v-flash payload must attach data:image/jpeg;base64",
+                                imgUrl.startsWith("data:image/jpeg;base64,"));
+                        if (seenModels.size() == 1) {
+                            // Simulate transient error on attempt 1 -> must retry glm-4.6v-flash WITHOUT switching models!
+                            return new GemmaPageReader.MockHttpResponse(429, "{\"error\":\"rate limit\"}", "1");
                         }
                     } catch (Exception e) {
                         throw new RuntimeException(e);
                     }
-                    String sse = "data: {\"choices\":[{\"delta\":{\"content\":\"{\\\"languageCode\\\":\\\"ru\\\",\\\"recommendedVoice\\\":\\\"de-DE-FlorianMultilingualNeural\\\",\\\"voiceFilter\\\":{\\\"preset\\\":\\\"warm_mentor\\\",\\\"pitch\\\":0.94,\\\"rate\\\":0.95},\\\"segments\\\":[{\\\"anchor\\\":\\\"FIG1\\\",\\\"kind\\\":\\\"visual\\\",\\\"text\\\":\\\"На схеме изображена электрическая цепь с резистором.\\\"}]}\"}}]}\n"
+                    String sse = "data: {\"choices\":[{\"delta\":{\"content\":\"```json\\n{\\\"languageCode\\\":\\\"ru\\\",\\\"recommendedVoice\\\":\\\"de-DE-FlorianMultilingualNeural\\\",\\\"voiceFilter\\\":{\\\"preset\\\":\\\"warm_mentor\\\",\\\"pitch\\\":0.94,\\\"rate\\\":0.95},\\\"segments\\\":[{\\\"anchor\\\":\\\"FIG1\\\",\\\"kind\\\":\\\"visual\\\",\\\"text\\\":\\\"На схеме изображена электрическая цепь с резистором.\\\"}]}\\n```\"}}]}\n"
                             + "data: [DONE]\n";
                     return new GemmaPageReader.MockHttpResponse(200, sse, null);
                 }
@@ -1626,7 +1633,8 @@ public class TtsMarkerAndVoiceFilterTest {
                     null,
                     null);
 
-            assertEquals(Arrays.asList("glm-4.6v-flash", "glm-4.7-flash"), seenModels);
+            assertEquals("Must stay strictly on glm-4.6v-flash with zero model switching across retries",
+                    Arrays.asList("glm-4.6v-flash", "glm-4.6v-flash"), seenModels);
             JSONObject visReq = new JSONObject(capturedRequests.get(0));
             assertEquals(0.72, visReq.getDouble("temperature"), 0.001);
             assertEquals(1, zaiVisRes.segments.size());
@@ -1675,7 +1683,7 @@ public class TtsMarkerAndVoiceFilterTest {
             assertEquals("Ohm's law relates current and voltage.", gemmaRes.segments.get(0).text);
             assertFalse("Gemma thought=true parts must never leak into speech", gemmaRes.segments.get(0).text.contains("Analyzing"));
 
-            // 5. Verify NarratorContextTracker language matching & vision-gated [SHOW:...] rule + Live Talk Z.ai vision routing
+            // 5. Verify NarratorContextTracker language matching & vision-gated [SHOW:...] rule + unified Live Talk glm-4.6v-flash vision
             NarratorContextTracker.StopSnapshot enSnap = new NarratorContextTracker.StopSnapshot(
                     "/books/en.pdf", "Physics", 2, 20, 0, 1, "law",
                     "Ohm's law", "relates current.", "en-US-AndrewMultilingualNeural", "en",
@@ -1697,21 +1705,15 @@ public class TtsMarkerAndVoiceFilterTest {
             assertTrue("Vision-capable system prompt MUST include [SHOW:ymin,xmin,ymax,xmax]",
                     visSys.contains("[SHOW:ymin,xmin,ymax,xmax]"));
 
-            assertTrue("Live Talk must route visual questions to glm-4.6v-flash when page JPEG exists",
+            assertTrue("Live Talk unified glm-4.6v-flash uses page image whenever JPEG exists",
                     GemmaLiveTalkController.shouldUseZaiVisionForLiveTurn(
                             "Объясни пожалуйста что показано на этой схеме?", enSnap, "base64jpeg", null));
-            assertFalse("Live Talk must keep pure text conceptual questions on fast 200K glm-4.7-flash",
+            assertTrue("Live Talk unified glm-4.6v-flash ALSO uses page image for conceptual turns without switching GLM models",
                     GemmaLiveTalkController.shouldUseZaiVisionForLiveTurn(
-                            "Why did Edmond Dantes trust Fernand in Marseilles?",
-                            new NarratorContextTracker.StopSnapshot(
-                                    "/books/mc.txt", "Monte Cristo", 0, 100, 0, 5, "trust",
-                                    "Edmond Dantes arrived in Marseilles aboard the three-master Pharaon with full cargo.",
-                                    "Fernand Mondego waited silently near the harbour.",
-                                    "en-US-BrianMultilingualNeural", "en",
-                                    VoiceFilterEngine.Params.NEUTRAL,
-                                    Collections.<NarratorContextTracker.PageNarrationEntry>emptyList()),
-                            "base64jpeg",
-                            null));
+                            "Why did Edmond Dantes trust Fernand in Marseilles?", enSnap, "base64jpeg", null));
+            assertFalse("Live Talk omits image_url only when no page image exists",
+                    GemmaLiveTalkController.shouldUseZaiVisionForLiveTurn(
+                            "Why did Edmond Dantes trust Fernand in Marseilles?", enSnap, "", null));
         } finally {
             GemmaPageReader.setActiveProvider(com.foobnix.model.AppState.AI_PROVIDER_ZAI);
             GemmaPageReader.testTransportOverride = null;

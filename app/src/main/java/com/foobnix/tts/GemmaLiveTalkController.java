@@ -62,13 +62,13 @@ import okhttp3.Response;
 import okio.BufferedSource;
 
 /**
- * Real-Time Voice Conversation Engine powered by Z.ai (`glm-4.7-flash` + Edge Neural TTS).
+ * Real-Time Voice Conversation Engine powered by unified Z.ai (`glm-4.6v-flash`) & Google Gemma 4 (`gemma-4-26b-a4b-it`) + Edge Neural TTS.
  *
  * Key UX & Architecture:
- * 1. Speech recognition + Z.ai Chat Completions SSE:
+ * 1. Speech recognition + Real-time SSE streaming:
  *    - Uses Android's built-in system {@link SpeechRecognizer} (`EXTRA_PARTIAL_RESULTS = true`).
- *    - Streams replies from `https://api.z.ai/api/paas/v4/chat/completions` (`glm-4.7-flash`) with
- *      unlimited retry while no answer has arrived.
+ *    - Streams replies from `https://api.z.ai/api/paas/v4/chat/completions` (`glm-4.6v-flash`) or
+ *      Google `gemma-4-26b-a4b-it` with unlimited retry while no answer has arrived.
  * 2. Clean Microphone ON/OFF Toggle + 5-Second Silence Auto-Resume:
  *    - Tapping the Microphone button turns the mic ON (pauses book narration at exact word/segment,
  *      opens the compact bottom-right Notes window, and listens).
@@ -1739,9 +1739,6 @@ public final class GemmaLiveTalkController {
                 ? turnImageBase64
                 : (TxtUtils.isNotEmpty(activePageImageBase64) ? activePageImageBase64 : "");
         try {
-            boolean allowZaiVision = !useGemma
-                    && shouldUseZaiVisionForLiveTurn(userUtterance, snap, latestPageImgB64, historySnapshot);
-
             // Unlimited retry loop while the active AI model hasn't answered, until cancelled!
             int attempt = 0;
             while (!combinedCancel.isCancelled()) {
@@ -1753,7 +1750,7 @@ public final class GemmaLiveTalkController {
                 final String targetEndpoint;
                 final String authHeaderValue;
                 final String reqPayloadJson;
-                final boolean zaiVisionAttempt = !useGemma && allowZaiVision && !latestPageImgB64.isEmpty();
+                final boolean zaiHasImage = !useGemma && !latestPageImgB64.isEmpty();
 
                 if (useGemma) {
                     targetEndpoint = GemmaPageReader.GEMMA_STREAM_ENDPOINT;
@@ -1802,20 +1799,17 @@ public final class GemmaLiveTalkController {
                 } else {
                     targetEndpoint = GemmaPageReader.ZAI_ENDPOINT;
                     authHeaderValue = "Bearer " + apiKey.trim();
-                    String zaiModel = zaiVisionAttempt
-                            ? GemmaPageReader.ZAI_VISION_MODEL_ID
-                            : GemmaPageReader.ZAI_TEXT_MODEL_ID;
                     boolean enableThinking = !SmartTurnDetector.isStandaloneShortCommand(userUtterance);
 
                     JSONObject reqRoot = new JSONObject();
-                    reqRoot.put("model", zaiModel);
+                    reqRoot.put("model", GemmaPageReader.ZAI_MODEL_ID);
                     reqRoot.put("stream", true);
                     reqRoot.put("thinking", new JSONObject().put("type", enableThinking ? "enabled" : "disabled"));
                     reqRoot.put("temperature", 0.78);
                     reqRoot.put("max_tokens", 8192);
 
                     JSONArray messagesArr = new JSONArray();
-                    String sysPromptToUse = zaiVisionAttempt
+                    String sysPromptToUse = zaiHasImage
                             ? activeSystemPrompt
                             : (TxtUtils.isNotEmpty(activeTextOnlySystemPrompt) ? activeTextOnlySystemPrompt : activeSystemPrompt);
                     if (TxtUtils.isNotEmpty(sysPromptToUse)) {
@@ -1830,7 +1824,7 @@ public final class GemmaLiveTalkController {
                                 .put("role", mappedRole)
                                 .put("content", t.text));
                     }
-                    if (zaiVisionAttempt) {
+                    if (zaiHasImage) {
                         JSONArray contentArr = new JSONArray();
                         contentArr.put(new JSONObject()
                                 .put("type", "image_url")
@@ -1874,9 +1868,6 @@ public final class GemmaLiveTalkController {
                                 }
                             } else {
                                 lastHttpErrorCode = mockResp.statusCode;
-                                if (zaiVisionAttempt && mockResp.statusCode == 400) {
-                                    allowZaiVision = false;
-                                }
                             }
                         } else {
                             Request.Builder rb = new Request.Builder()
@@ -1938,9 +1929,6 @@ public final class GemmaLiveTalkController {
                                     }
                                 } else {
                                     lastHttpErrorCode = resp.code();
-                                    if (zaiVisionAttempt && lastHttpErrorCode == 400) {
-                                        allowZaiVision = false;
-                                    }
                                     String errBody = resp.body() != null ? resp.body().string() : "";
                                     LOG.d("GemmaLiveTalk " + modelBrand + " HTTP " + lastHttpErrorCode
                                             + " (attempt " + attempt + "): " + errBody);
@@ -2160,40 +2148,14 @@ public final class GemmaLiveTalkController {
             NarratorContextTracker.StopSnapshot snap,
             String pageImageB64,
             List<ChatTurn> history) {
-        boolean hasImg = pageImageB64 != null && !pageImageB64.isEmpty();
-        if (!hasImg && history != null) {
+        if (pageImageB64 != null && !pageImageB64.isEmpty()) {
+            return true;
+        }
+        if (history != null) {
             for (ChatTurn t : history) {
                 if (t != null && t.imageBase64 != null && !t.imageBase64.isEmpty()) {
-                    hasImg = true;
-                    break;
-                }
-            }
-        }
-        if (!hasImg) {
-            return false;
-        }
-        if (userUtterance != null) {
-            String low = userUtterance.toLowerCase(Locale.ROOT);
-            String[] visualHints = new String[]{
-                    "рисун", "картин", "схем", "график", "таблиц", "диаграм", "формул",
-                    "чертеж", "чертёж", "иллюстрац", "фото", "стрелк", "покажи", "изображ",
-                    "вектор", "матриц", "уравнен", "координат",
-                    "image", "picture", "figure", "diagram", "chart", "graph", "table",
-                    "formula", "equation", "photo", "illustration", "arrow", "show me", "look at"
-            };
-            for (String kw : visualHints) {
-                if (low.contains(kw)) {
                     return true;
                 }
-            }
-        }
-        if (snap != null) {
-            String pageTxt = (snap.spokenSoFarOnCurrentPage + " " + snap.unreadRemainderOnCurrentPage).trim();
-            if (pageTxt.length() < 60) {
-                return true;
-            }
-            if (TtsPageElementNavigator.pageLikelyNeedsVision(pageTxt, null)) {
-                return true;
             }
         }
         return false;

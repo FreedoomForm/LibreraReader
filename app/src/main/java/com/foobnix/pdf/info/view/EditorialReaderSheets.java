@@ -548,7 +548,7 @@ public final class EditorialReaderSheets {
                     }
                 });
 
-        // Engine & AI Model rows (GLM-4.7 + 4.6V Vision on Z.ai <-> Gemma 4 26B Vision on Google <-> Local Offline)
+        // Engine & AI Model rows (GLM-4.6V-Flash Vision on Z.ai <-> Gemma 4 26B Vision on Google <-> Local Offline)
         final boolean ru = com.foobnix.tts.GemmaVoicePersona.isRussianLocale(activity);
         final TextView engineSub = new TextView(activity);
         final TextView aiModelSub = new TextView(activity);
@@ -570,7 +570,7 @@ public final class EditorialReaderSheets {
                         : (ru ? "Локальный синтезатор устройства (Офлайн)" : "Local Device Speech Synthesizer (Offline)"));
                 aiModelSub.setText(isGemma
                         ? (ru ? "Gemma 4 26B Vision (Google)" : "Gemma 4 26B Vision (Google)")
-                        : (ru ? "GLM-4.7 + 4.6V Vision (Z.ai)" : "GLM-4.7 + 4.6V Vision (Z.ai)"));
+                        : (ru ? "GLM-4.6V-Flash Vision (Z.ai)" : "GLM-4.6V-Flash Vision (Z.ai)"));
                 langSub.setText(AppState.get().ttsUseEdgeAi
                         ? (ru ? ("Авто (определяется " + aiBrand + " по языку книги)") : ("Auto (matched by " + aiBrand + " to book language)"))
                         : Locale.getDefault().getDisplayLanguage());
@@ -593,8 +593,8 @@ public final class EditorialReaderSheets {
         addSelectorRow(activity, col, ru ? "Голосовой движок" : "Engine", engineSub, new View.OnClickListener() {
             @Override public void onClick(View v) {
                 String[] items = new String[]{
-                        ru ? "GLM-4.7 + 4.6V Vision (Z.ai) + Edge Neural (Онлайн)"
-                                : "GLM-4.7 + 4.6V Vision (Z.ai) + Edge Neural (Online)",
+                        ru ? "GLM-4.6V-Flash Vision (Z.ai) + Edge Neural (Онлайн)"
+                                : "GLM-4.6V-Flash Vision (Z.ai) + Edge Neural (Online)",
                         ru ? "Gemma 4 26B Vision (Google) + Edge Neural (Онлайн)"
                                 : "Gemma 4 26B Vision (Google) + Edge Neural (Online)",
                         ru ? "Локальный синтезатор устройства (Офлайн)"
@@ -635,8 +635,8 @@ public final class EditorialReaderSheets {
         addSelectorRow(activity, col, ru ? "Модель ИИ (GLM / Gemma)" : "AI Model (GLM / Gemma)", aiModelSub, new View.OnClickListener() {
             @Override public void onClick(View v) {
                 String[] modelItems = new String[]{
-                        ru ? "✦ GLM-4.7-Flash + GLM-4.6V Vision (Z.ai) — с глубоким мышлением"
-                                : "✦ GLM-4.7-Flash + GLM-4.6V Vision (Z.ai) — Thinking + Multimodal",
+                        ru ? "✦ GLM-4.6V-Flash Vision (Z.ai) — мультимодальная с мышлением"
+                                : "✦ GLM-4.6V-Flash Vision (Z.ai) — Multimodal + Thinking",
                         ru ? "✦ Gemma 4 26B Vision (Google) — нативное зрение и режиссура"
                                 : "✦ Gemma 4 26B Vision (Google) — Native Multimodal"
                 };

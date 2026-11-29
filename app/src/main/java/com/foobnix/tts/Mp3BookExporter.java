@@ -477,6 +477,7 @@ public final class Mp3BookExporter {
                             final int page0 = p1 - 1;
                             String rawText = "";
                             byte[] jpegBytes = null;
+                            List<GemmaPageReader.AnchorBlock> anchorBlocks = null;
 
                             CodecPage cp = null;
                             try {
@@ -485,27 +486,25 @@ public final class Mp3BookExporter {
                                         if (cp != null && !cp.isRecycled()) {
                                             rawText = TxtUtils.replaceHTMLforTTS(cp.getPageHTML());
                                             if (effectiveUseGemma) {
-                                                boolean needsVision = GemmaPageReader.isGemmaProviderActive();
-                                                if (!needsVision) {
-                                                    List<org.ebookdroid.droids.mupdf.codec.TextWord> flat =
-                                                            new ArrayList<org.ebookdroid.droids.mupdf.codec.TextWord>();
-                                                    try {
-                                                        org.ebookdroid.droids.mupdf.codec.TextWord[][] w2d = cp.getText();
-                                                        if (w2d != null) {
-                                                            for (org.ebookdroid.droids.mupdf.codec.TextWord[] ln : w2d) {
-                                                                if (ln == null) continue;
-                                                                for (org.ebookdroid.droids.mupdf.codec.TextWord w : ln) {
-                                                                    if (w != null && TxtUtils.isNotEmpty(w.getWord())) {
-                                                                        flat.add(w);
-                                                                    }
+                                                List<org.ebookdroid.droids.mupdf.codec.TextWord> flat =
+                                                        new ArrayList<org.ebookdroid.droids.mupdf.codec.TextWord>();
+                                                try {
+                                                    org.ebookdroid.droids.mupdf.codec.TextWord[][] w2d = cp.getText();
+                                                    if (w2d != null) {
+                                                        for (org.ebookdroid.droids.mupdf.codec.TextWord[] ln : w2d) {
+                                                            if (ln == null) continue;
+                                                            for (org.ebookdroid.droids.mupdf.codec.TextWord w : ln) {
+                                                                if (w != null && TxtUtils.isNotEmpty(w.getWord())) {
+                                                                    flat.add(w);
                                                                 }
                                                             }
                                                         }
-                                                    } catch (Throwable ignored) {}
-                                                    List<android.graphics.RectF> gaps =
-                                                            TtsPageElementNavigator.detectVisualFigureGaps(cp, flat);
-                                                    needsVision = TtsPageElementNavigator.pageLikelyNeedsVision(rawText, gaps);
-                                                }
+                                                    }
+                                                } catch (Throwable ignored) {}
+                                                List<android.graphics.RectF> gaps =
+                                                        TtsPageElementNavigator.detectVisualFigureGaps(cp, flat);
+                                                anchorBlocks = TtsPageElementNavigator.buildAnchorBlocksForAi(flat, gaps);
+                                                boolean needsVision = TtsPageElementNavigator.pageLikelyNeedsVision(rawText, gaps);
                                                 if (GemmaPageReader.shouldCapturePageVision(needsVision, rawText)) {
                                                     jpegBytes = renderExportPageJpeg(cp);
                                                 }
@@ -524,6 +523,7 @@ public final class Mp3BookExporter {
 
                             final String extractedRaw = rawText == null ? "" : rawText;
                             final byte[] extractedJpeg = jpegBytes;
+                            final List<GemmaPageReader.AnchorBlock> extractedAnchors = anchorBlocks;
 
                             Callable<PreparedPage> prepareTask = new Callable<PreparedPage>() {
                                 @Override
@@ -538,6 +538,7 @@ public final class Mp3BookExporter {
                                             page0,
                                             extractedRaw,
                                             extractedJpeg,
+                                            extractedAnchors,
                                             workTempDir,
                                             finalSynthPool,
                                             synthCounter,
@@ -747,64 +748,117 @@ public final class Mp3BookExporter {
             final int page0,
             final String rawPageText,
             final byte[] pageJpegBytes,
+            final List<GemmaPageReader.AnchorBlock> anchorBlocks,
             final File workTempDir,
             final ExecutorService synthPool,
             final AtomicInteger synthCounter,
             final EdgeTtsClient.CancelCheck cancelCheck) {
 
-        List<PreparedSegment> prepared = new ArrayList<PreparedSegment>();
+        final List<PreparedSegment> prepared = new ArrayList<PreparedSegment>();
         String cleanedText = options.cleanText
                 ? TtsTextCleaner.clean(rawPageText)
                 : rawPageText;
 
-        VoiceFilterEngine.Params baseFilter = options.useVoiceFilter
+        final VoiceFilterEngine.Params baseFilter = options.useVoiceFilter
                 ? options.voiceFilterParams
                 : VoiceFilterEngine.Params.NEUTRAL;
 
         if (effectiveUseGemma) {
-            // Check persistent disk cache first before making network call
-            String diskKey = TtsPageDiskCache.buildGemmaKey(
-                    options.bookPath, page0, rawPageText.trim(), options.customGemmaPrompt);
-            GemmaPageReader.PageResult res = TtsPageDiskCache.getGemmaPage(diskKey);
-            if (res == null) {
-                try {
-                    res = GemmaPageReader.analyzePage(
-                            apiKey,
-                            options.bookPath,
-                            page0,
-                            pageJpegBytes,
-                            rawPageText,
-                            options.voiceId,
-                            options.customGemmaPrompt,
-                            cancelCheck);
-                    if (res != null && res.segments != null && !res.segments.isEmpty()) {
-                        TtsPageDiskCache.putGemmaPage(diskKey, res);
+            final String[] liveLang = new String[]{""};
+            final String[] liveVoice = new String[]{""};
+            final String[] livePageBg = new String[]{""};
+            final float[] livePageBgVol = new float[]{0.22f};
+            final VoiceFilterEngine.Params[] livePageVf = new VoiceFilterEngine.Params[]{baseFilter};
+
+            try {
+                GemmaPageReader.PageResult res = GemmaPageReader.analyzePageStreaming(
+                        apiKey,
+                        options.bookPath,
+                        page0,
+                        pageJpegBytes,
+                        rawPageText,
+                        anchorBlocks,
+                        options.voiceId,
+                        options.customGemmaPrompt,
+                        "",
+                        new GemmaPageReader.StreamListener() {
+                            @Override
+                            public void onHeaderReady(
+                                    String languageCode,
+                                    String recommendedVoice,
+                                    VoiceFilterEngine.Params voiceFilter,
+                                    String bgMusic,
+                                    float bgVolume) {
+                                liveLang[0] = languageCode != null ? languageCode : "";
+                                liveVoice[0] = recommendedVoice != null ? recommendedVoice : "";
+                                livePageBg[0] = bgMusic != null ? bgMusic : "";
+                                if (bgVolume > 0f) {
+                                    livePageBgVol[0] = bgVolume;
+                                }
+                                if (options.useVoiceFilter && voiceFilter != null) {
+                                    livePageVf[0] = voiceFilter;
+                                }
+                            }
+
+                            @Override
+                            public void onSegmentReady(int index, GemmaPageReader.Segment seg) {
+                                if (index == 0 && !prepared.isEmpty()) {
+                                    prepared.clear();
+                                }
+                                if (seg == null || TxtUtils.isEmpty(seg.text)) {
+                                    return;
+                                }
+                                String v = EdgeTtsClient.resolveVoice(
+                                        options.voiceId, liveLang[0], liveVoice[0], seg.text);
+                                VoiceFilterEngine.Params segVf = livePageVf[0];
+                                float rate = Math.max(0.25f, Math.min(2.5f,
+                                        options.speed * (segVf != null ? segVf.rate : 1.0f)));
+                                float pitch = Math.max(0.5f, Math.min(2.0f,
+                                        options.pitch * (segVf != null ? segVf.pitch : 1.0f)));
+                                String bgTrack = TxtUtils.isNotEmpty(seg.bgMusic) ? seg.bgMusic : livePageBg[0];
+                                float bgVol = seg.bgVolume > 0f ? seg.bgVolume : livePageBgVol[0];
+                                final PreparedSegment ps = new PreparedSegment(
+                                        seg.text, v, rate, pitch, segVf, bgTrack, bgVol);
+                                final int id = synthCounter.incrementAndGet();
+                                ps.synthFuture = synthPool.submit(new Callable<EdgeTtsClient.SynthesisResult>() {
+                                    @Override
+                                    public EdgeTtsClient.SynthesisResult call() throws Exception {
+                                        if (cancelCheck.isCancelled()) {
+                                            return null;
+                                        }
+                                        File out = new File(workTempDir, "exp_" + page0 + "_" + id + ".mp3");
+                                        return EdgeTtsClient.synthesize(
+                                                ps.text, ps.voice, ps.rate, ps.pitch, out, cancelCheck);
+                                    }
+                                });
+                                prepared.add(ps);
+                            }
+                        },
+                        cancelCheck);
+
+                if (prepared.isEmpty() && res != null && res.segments != null && !res.segments.isEmpty()) {
+                    VoiceFilterEngine.Params pageVf = options.useVoiceFilter && res.voiceFilter != null
+                            ? res.voiceFilter : baseFilter;
+                    for (GemmaPageReader.Segment seg : res.segments) {
+                        if (seg == null || TxtUtils.isEmpty(seg.text)) continue;
+                        String v = EdgeTtsClient.resolveVoice(
+                                options.voiceId, res.languageCode, res.recommendedVoice, seg.text);
+                        float rate = Math.max(0.25f, Math.min(2.5f,
+                                options.speed * (pageVf != null ? pageVf.rate : 1.0f)));
+                        float pitch = Math.max(0.5f, Math.min(2.0f,
+                                options.pitch * (pageVf != null ? pageVf.pitch : 1.0f)));
+                        String bgTrack = TxtUtils.isNotEmpty(seg.bgMusic) ? seg.bgMusic : res.bgMusic;
+                        float bgVol = seg.bgVolume > 0f ? seg.bgVolume
+                                : (res.bgVolume > 0f ? res.bgVolume : 0.22f);
+                        prepared.add(new PreparedSegment(seg.text, v, rate, pitch, pageVf, bgTrack, bgVol));
                     }
-                } catch (Throwable gErr) {
-                    LOG.e(gErr);
                 }
-            }
-            if (res != null && res.segments != null && !res.segments.isEmpty()) {
-                VoiceFilterEngine.Params pageVf = options.useVoiceFilter && res.voiceFilter != null
-                        ? res.voiceFilter : baseFilter;
-                for (GemmaPageReader.Segment seg : res.segments) {
-                    if (seg == null || TxtUtils.isEmpty(seg.text)) continue;
-                    String v = EdgeTtsClient.resolveVoice(
-                            options.voiceId, res.languageCode, res.recommendedVoice, seg.text);
-                    VoiceFilterEngine.Params segVf = pageVf;
-                    float rate = Math.max(0.25f, Math.min(2.5f,
-                            options.speed * (segVf != null ? segVf.rate : 1.0f)));
-                    float pitch = Math.max(0.5f, Math.min(2.0f,
-                            options.pitch * (segVf != null ? segVf.pitch : 1.0f)));
-                    String bgTrack = TxtUtils.isNotEmpty(seg.bgMusic) ? seg.bgMusic : res.bgMusic;
-                    float bgVol = seg.bgVolume > 0f ? seg.bgVolume
-                            : (res.bgVolume > 0f ? res.bgVolume : 0.22f);
-                    prepared.add(new PreparedSegment(seg.text, v, rate, pitch, segVf, bgTrack, bgVol));
-                }
+            } catch (Throwable gErr) {
+                LOG.e(gErr);
             }
         }
 
-        // Direct non-Gemma path (or fallback if Gemma returned nothing): NEVER forces Gemma!
+        // Direct non-AI path (or fallback if AI returned nothing): NEVER forces AI!
         if (prepared.isEmpty() && TxtUtils.isNotEmpty(cleanedText)) {
             List<String> chunks = splitRawPageIntoChunks(cleanedText, 720);
             for (String chunk : chunks) {
@@ -816,8 +870,11 @@ public final class Mp3BookExporter {
             }
         }
 
-        // Immediately schedule parallel Edge TTS synthesis for every prepared segment!
+        // Schedule synthesis for any segments that weren't already dispatched live during streaming
         for (final PreparedSegment seg : prepared) {
+            if (seg.synthFuture != null) {
+                continue;
+            }
             final int id = synthCounter.incrementAndGet();
             seg.synthFuture = synthPool.submit(new Callable<EdgeTtsClient.SynthesisResult>() {
                 @Override

@@ -36,12 +36,13 @@ public final class GemmaPageReader {
     public static final String PROVIDER_ZAI = AppState.AI_PROVIDER_ZAI;
     public static final String PROVIDER_GEMMA = AppState.AI_PROVIDER_GEMMA;
 
-    public static final String ZAI_TEXT_MODEL_ID = "glm-4.7-flash";
-    public static final String ZAI_VISION_MODEL_ID = "glm-4.6v-flash";
+    public static final String ZAI_MODEL_ID = "glm-4.6v-flash";
+    public static final String ZAI_VISION_MODEL_ID = ZAI_MODEL_ID;
+    public static final String ZAI_TEXT_MODEL_ID = ZAI_MODEL_ID;
     public static final String GEMMA_MODEL_ID = "gemma-4-26b-a4b-it";
 
-    /** Default text model constant retained for backwards compatibility. */
-    public static final String MODEL_ID = ZAI_TEXT_MODEL_ID;
+    /** Unified default Z.ai multimodal model (`glm-4.6v-flash`). */
+    public static final String MODEL_ID = ZAI_MODEL_ID;
 
     public static final String ZAI_ENDPOINT = "https://api.z.ai/api/paas/v4/chat/completions";
     private static final String ZAI_MODELS_PREWARM_URL = "https://api.z.ai/api/paas/v4/models";
@@ -107,14 +108,14 @@ public final class GemmaPageReader {
     }
 
     public static String getActiveModelBrandName() {
-        return isGemmaProviderActive() ? "Gemma 4" : "GLM-4.7";
+        return isGemmaProviderActive() ? "Gemma 4" : "GLM-4.6V-Flash";
     }
 
     public static String getActiveProviderDisplayName(boolean ru) {
         if (isGemmaProviderActive()) {
             return ru ? "Gemma 4 26B Vision (Google)" : "Gemma 4 26B Vision (Google)";
         }
-        return ru ? "GLM-4.7 + 4.6V Vision (Z.ai)" : "GLM-4.7 + 4.6V Vision (Z.ai)";
+        return ru ? "GLM-4.6V-Flash Vision (Z.ai)" : "GLM-4.6V-Flash Vision (Z.ai)";
     }
 
     public static String getActiveModelDisplayLabel(boolean ru) {
@@ -124,7 +125,7 @@ public final class GemmaPageReader {
     public static String getActiveCacheModelTag() {
         return isGemmaProviderActive()
                 ? (PROVIDER_GEMMA + ":" + GEMMA_MODEL_ID)
-                : (PROVIDER_ZAI + ":" + ZAI_TEXT_MODEL_ID + "+" + ZAI_VISION_MODEL_ID);
+                : (PROVIDER_ZAI + ":" + ZAI_MODEL_ID);
     }
 
     public static String getActiveStreamEndpoint() {
@@ -132,31 +133,20 @@ public final class GemmaPageReader {
     }
 
     /**
-     * Whether the currently selected AI setup supports visual page inspection:
-     * - Gemma 4 26B is natively multimodal on every page.
-     * - Z.ai pairs {@code glm-4.7-flash} (fast text) with {@code glm-4.6v-flash} (vision) whenever a
-     *   page has diagrams, figures, formulas, or scanned images!
+     * Both providers are natively multimodal:
+     * - Gemma 4 26B (`gemma-4-26b-a4b-it`)
+     * - Z.ai GLM (`glm-4.6v-flash`)
      */
     public static boolean isVisionSupported() {
         return true;
     }
 
     /**
-     * Decides whether the caller should render a JPEG snapshot of the page before calling the AI:
-     * - Gemma 4 always inspects the rendered page image alongside extracted text.
-     * - Z.ai renders a JPEG only when the page actually contains figures/diagrams/formulas or lacks
-     *   extracted text (routing to {@code glm-4.6v-flash}), keeping plain-prose pages ultra-fast on
-     *   {@code glm-4.7-flash}!
+     * Both Gemma 4 26B and Z.ai `glm-4.6v-flash` are unified multimodal vision models, so callers
+     * always capture the rendered page JPEG whenever a `CodecPage` is available — zero model switching!
      */
     public static boolean shouldCapturePageVision(boolean pageHasFiguresOrFormulas, String rawText) {
-        if (isGemmaProviderActive()) {
-            return true;
-        }
-        if (pageHasFiguresOrFormulas) {
-            return true;
-        }
-        String trimmed = rawText == null ? "" : rawText.trim();
-        return trimmed.length() < 45;
+        return true;
     }
 
     static String encodeBase64NoWrap(byte[] data) {
@@ -1129,9 +1119,9 @@ public final class GemmaPageReader {
     }
 
     /**
-     * Real-time SSE streaming page preparation supporting both Z.ai ({@code glm-4.7-flash} +
-     * {@code glm-4.6v-flash} Vision with Thinking Mode enabled) and Google ({@code gemma-4-26b-a4b-it}
-     * Vision), with unlimited retry while the model has not answered.
+     * Real-time SSE streaming page preparation supporting both Z.ai ({@code glm-4.6v-flash}
+     * unified Vision + Thinking Mode) and Google ({@code gemma-4-26b-a4b-it} Vision),
+     * with unlimited retry while the model has not answered.
      */
     public static PageResult analyzePageStreaming(
             final String apiKey,
@@ -1232,7 +1222,6 @@ public final class GemmaPageReader {
         final Map<String, RectF> anchorMap = buildAnchorLookupMap(anchorBlocks);
 
         try {
-            boolean allowZaiVision = hasPageImage;
             int attempt = 0;
             // Unlimited retry loop while the active AI model hasn't answered, until cancelled!
             while (true) {
@@ -1244,15 +1233,13 @@ public final class GemmaPageReader {
                 }
                 attempt++;
 
-                final boolean attemptUsesVision = useGemma ? hasPageImage : (hasPageImage && allowZaiVision);
-                final String activeModelId = useGemma
-                        ? GEMMA_MODEL_ID
-                        : (attemptUsesVision ? ZAI_VISION_MODEL_ID : ZAI_TEXT_MODEL_ID);
+                final boolean attemptUsesVision = hasPageImage;
+                final String activeModelId = useGemma ? GEMMA_MODEL_ID : ZAI_MODEL_ID;
                 final String targetUrl = useGemma ? GEMMA_STREAM_ENDPOINT : ZAI_ENDPOINT;
                 final String authHeaderValue = useGemma ? effectiveKey : ("Bearer " + effectiveKey);
                 final String requestJson = useGemma
                         ? buildGemmaRequestJson(pageJpegBytes, safeText, anchorBlocks, configuredVoice, safePrompt, previousPageSpokenSummary)
-                        : buildZaiRequestJson(activeModelId, attemptUsesVision ? pageJpegBytes : null, safeText, anchorBlocks,
+                        : buildZaiRequestJson(ZAI_MODEL_ID, pageJpegBytes, safeText, anchorBlocks,
                         configuredVoice, safePrompt, previousPageSpokenSummary, true);
 
                 final AtomicReference<Call> callRef = new AtomicReference<Call>();
@@ -1369,17 +1356,10 @@ public final class GemmaPageReader {
                             myCall.result = parsed;
                             return parsed;
                         }
-                        if (!useGemma && attemptUsesVision && !safeText.isEmpty()) {
-                            // If glm-4.6v-flash returned empty segments on a page that also has text, fall back to glm-4.7-flash
-                            allowZaiVision = false;
-                        }
                         diagLog("tts " + (useGemma ? "gemma" : "zai") + " retry: model=" + activeModelId
                                 + " page=" + pageNumber + " attempt=" + attempt + " reason=empty_stream_segments");
                         safeLogD("GemmaPageReader SSE empty answer on attempt", attempt, activeModelId);
                     } else {
-                        if (!useGemma && attemptUsesVision && statusCode == 400 && !safeText.isEmpty()) {
-                            allowZaiVision = false;
-                        }
                         diagLog("tts " + (useGemma ? "gemma" : "zai") + " retry: model=" + activeModelId
                                 + " page=" + pageNumber + " attempt=" + attempt + " status=" + statusCode);
                         safeLogD("GemmaPageReader SSE HTTP", statusCode, activeModelId,
@@ -1533,7 +1513,6 @@ public final class GemmaPageReader {
         final Map<String, RectF> anchorMap = buildAnchorLookupMap(anchorBlocks);
 
         try {
-            boolean allowZaiVision = hasPageImage;
             int attempt = 0;
             // Unlimited retry loop while the active AI model hasn't answered, until cancelled!
             while (true) {
@@ -1545,15 +1524,13 @@ public final class GemmaPageReader {
                 }
                 attempt++;
 
-                final boolean attemptUsesVision = useGemma ? hasPageImage : (hasPageImage && allowZaiVision);
-                final String activeModelId = useGemma
-                        ? GEMMA_MODEL_ID
-                        : (attemptUsesVision ? ZAI_VISION_MODEL_ID : ZAI_TEXT_MODEL_ID);
+                final boolean attemptUsesVision = hasPageImage;
+                final String activeModelId = useGemma ? GEMMA_MODEL_ID : ZAI_MODEL_ID;
                 final String targetUrl = useGemma ? GEMMA_ENDPOINT : ZAI_ENDPOINT;
                 final String authHeaderValue = useGemma ? effectiveKey : ("Bearer " + effectiveKey);
                 final String requestJson = useGemma
                         ? buildGemmaRequestJson(pageJpegBytes, safeText, anchorBlocks, configuredVoice, safePrompt, previousPageSpokenSummary)
-                        : buildZaiRequestJson(activeModelId, attemptUsesVision ? pageJpegBytes : null, safeText, anchorBlocks,
+                        : buildZaiRequestJson(ZAI_MODEL_ID, pageJpegBytes, safeText, anchorBlocks,
                         configuredVoice, safePrompt, previousPageSpokenSummary, false);
 
                 final AtomicReference<Call> callRef = new AtomicReference<Call>();
@@ -1639,16 +1616,10 @@ public final class GemmaPageReader {
                             myCall.result = parsed;
                             return parsed;
                         }
-                        if (!useGemma && attemptUsesVision && !safeText.isEmpty()) {
-                            allowZaiVision = false;
-                        }
                         diagLog("tts " + (useGemma ? "gemma" : "zai") + " retry: model=" + activeModelId
                                 + " page=" + pageNumber + " attempt=" + attempt + " reason=empty_segments");
                         safeLogD("GemmaPageReader empty answer on attempt", attempt, activeModelId);
                     } else {
-                        if (!useGemma && attemptUsesVision && statusCode == 400 && !safeText.isEmpty()) {
-                            allowZaiVision = false;
-                        }
                         diagLog("tts " + (useGemma ? "gemma" : "zai") + " retry: model=" + activeModelId
                                 + " page=" + pageNumber + " attempt=" + attempt + " status=" + statusCode);
                         safeLogD("GemmaPageReader HTTP", statusCode, activeModelId,
@@ -1722,20 +1693,17 @@ public final class GemmaPageReader {
         if (isGemmaProviderActive()) {
             return buildGemmaRequestJson(pageJpegBytes, rawText, null, configuredVoice, customPrompt, previousPageSpokenSummary);
         }
-        boolean useVision = pageJpegBytes != null && pageJpegBytes.length > 0;
-        String zaiModel = useVision ? ZAI_VISION_MODEL_ID : ZAI_TEXT_MODEL_ID;
-        return buildZaiRequestJson(zaiModel, pageJpegBytes, rawText, null, configuredVoice, customPrompt, previousPageSpokenSummary, stream);
+        return buildZaiRequestJson(ZAI_MODEL_ID, pageJpegBytes, rawText, null, configuredVoice, customPrompt, previousPageSpokenSummary, stream);
     }
 
     /**
-     * Optimized Z.ai request builder ({@code glm-4.7-flash} for fast prose & {@code glm-4.6v-flash}
-     * for pages with figures/diagrams/formulas):
-     * 1. Enables {@code "thinking": {"type": "enabled"}} with {@code max_tokens: 16384} so GLM plans
-     *    Russian/English number declensions, math explanations, and persona delivery before speaking.
-     * 2. Uses GLM-4.7's native sampling range ({@code temperature: 0.72} with persona, {@code 0.50} standard).
-     * 3. Uses real paragraph/figure {@code id} anchors ({@code P1}, {@code P2}, {@code FIG1}) instead
-     *    of forcing text-only {@code glm-4.7-flash} to invent {@code [ymin,xmin,ymax,xmax]} blindly,
-     *    and omits the 12-knob {@code voiceFilter} object when no custom persona is active.
+     * Unified Z.ai request builder for {@code glm-4.6v-flash}:
+     * 1. Always uses {@code glm-4.6v-flash} with real-time SSE streaming ({@code stream: true}) and
+     *    {@code "thinking": {"type": "enabled"}} — zero model switching between GLM models!
+     * 2. Attaches the page JPEG via {@code image_url} whenever available and handles text-only pages
+     *    directly on the same {@code glm-4.6v-flash} model.
+     * 3. Uses native GLM sampling ({@code temperature: 0.72} with persona, {@code 0.50} standard)
+     *    and real paragraph/figure {@code id} anchors ({@code P1}, {@code P2}, {@code FIG1}).
      */
     static String buildZaiRequestJson(
             String zaiModelId,
@@ -1748,8 +1716,7 @@ public final class GemmaPageReader {
             boolean stream) {
         try {
             final boolean hasCustomPrompt = customPrompt != null && !customPrompt.trim().isEmpty();
-            final boolean hasVisionImage = ZAI_VISION_MODEL_ID.equals(zaiModelId)
-                    && pageJpegBytes != null && pageJpegBytes.length > 0;
+            final boolean hasVisionImage = pageJpegBytes != null && pageJpegBytes.length > 0;
             final boolean hasAnchors = anchorBlocks != null && !anchorBlocks.isEmpty();
 
             StringBuilder systemPrompt = new StringBuilder(3072);
@@ -1858,15 +1825,12 @@ public final class GemmaPageReader {
             }
 
             JSONObject root = new JSONObject();
-            root.put("model", zaiModelId);
+            root.put("model", ZAI_MODEL_ID);
             root.put("messages", messages);
             root.put("stream", stream);
             root.put("thinking", new JSONObject().put("type", "enabled"));
             root.put("temperature", hasCustomPrompt ? 0.72 : 0.50);
-            root.put("max_tokens", 16384);
-            if (!hasVisionImage) {
-                root.put("response_format", new JSONObject().put("type", "json_object"));
-            }
+            root.put("max_tokens", 8192);
             return root.toString();
         } catch (Exception e) {
             throw new IllegalStateException(e);

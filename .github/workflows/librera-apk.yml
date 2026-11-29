@@ -381,7 +381,7 @@ jobs:
           SIZE_64="$(stat -c%s Librera.apk)"
           HASH_64="$(sha256sum Librera.apk | awk '{print $1}')"
           {
-            echo "## Librera Reader — GLM-4.7 + 4.6V Vision (Z.ai) & Gemma 4 26B Vision + Edge Neural TTS (Сборка \`${SHORT_SHA}\`)"
+            echo "## Librera Reader — GLM-4.6V-Flash Vision (Z.ai) & Gemma 4 26B Vision + Edge Neural TTS (Сборка \`${SHORT_SHA}\`)"
             echo ""
             echo "| Файл | Точный размер (байт) | SHA-256 | Устройство |"
             echo "|---|---|---|---|"
