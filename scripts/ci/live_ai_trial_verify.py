@@ -322,7 +322,7 @@ def _run_trials(report: dict):
 
     live_ok_models = []
     for m in GEMMA_MODELS:
-        res_m = stream_gemma(m, gemma_prose_payload)
+        res_m = stream_gemma(m, gemma_prose_payload, retries=5)
         report["gemmaTrials"].append(res_m)
         print(f"Gemma Prose Trial ({m}):", json.dumps({k: v for k, v in res_m.items() if k != "segments"}, ensure_ascii=False))
         if res_m.get("status") == "ok":
@@ -363,9 +363,10 @@ def _run_trials(report: dict):
             "thinkingConfig": {"thinkingLevel": "minimal"},
         },
     }
-    res_vis_26b = stream_gemma("gemma-4-26b-a4b-it", gemma_vis_payload)
+    res_vis_26b = stream_gemma("gemma-4-26b-a4b-it", gemma_vis_payload, retries=5)
     report["gemmaVisionTrial"] = {k: v for k, v in res_vis_26b.items() if k != "segments"}
     if res_vis_26b.get("status") == "ok":
+        live_ok_models.append("gemma-4-26b-a4b-it:vision")
         segs_v = res_vis_26b.get("segments") or []
         report["gemmaVisionTrial"]["visualSamples"] = [
             s.get("text", "")[:160] for s in segs_v if s.get("kind") == "visual" or s.get("id") == "FIG1"
