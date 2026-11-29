@@ -744,7 +744,9 @@ public final class EditorialReaderSheets {
         exportMp3Btn.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                sheet.dismiss();
+                if (parentSheet != null) {
+                    parentSheet.dismiss();
+                }
                 Mp3ExportDialog.showForReader(activity, dc);
             }
         });

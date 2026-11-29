@@ -264,7 +264,8 @@ public final class Mp3ExportDialog {
                         : "When off — fast direct text synthesis without AI",
                 gemmaSwitch));
 
-        final VoiceFilterEngine.Params savedVf = VoiceFilterEngine.loadFromAppState();
+        final VoiceFilterEngine.Params savedVf =
+                VoiceFilterEngine.Params.inferFromPrompt(AppState.get().ttsGemmaPrompt);
         final Switch vfSwitch = new Switch(activity);
         vfSwitch.setChecked(!savedVf.isDspNeutral());
         configContainer.addView(makeToggleRow(

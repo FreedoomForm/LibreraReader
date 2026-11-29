@@ -490,6 +490,7 @@ public final class NarratorMusicCatalog {
         private float fadingOutGain = 0f;
 
         private boolean narrationPaused = false;
+        private volatile boolean liveTalkActive = false;
         private String lastRequestedCueTrack = "";
         private float lastRequestedCueVol = 0.18f;
 

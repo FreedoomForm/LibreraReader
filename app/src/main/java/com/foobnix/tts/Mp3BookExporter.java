@@ -418,7 +418,7 @@ public final class Mp3BookExporter {
                         workTempDir.mkdirs();
                     }
 
-                    final String apiKey = options.useGemma ? GemmaPageReader.resolveApiKey() : "";
+                    final String apiKey = options.useGemma ? GemmaPageReader.getEffectiveApiKey() : "";
                     final boolean effectiveUseGemma = options.useGemma && TxtUtils.isNotEmpty(apiKey);
 
                     gemmaPool = effectiveUseGemma
@@ -746,7 +746,8 @@ public final class Mp3BookExporter {
                             pageJpegBytes,
                             rawPageText,
                             options.voiceId,
-                            options.customGemmaPrompt);
+                            options.customGemmaPrompt,
+                            cancelCheck);
                     if (res != null && res.segments != null && !res.segments.isEmpty()) {
                         TtsPageDiskCache.putGemmaPage(diskKey, res);
                     }

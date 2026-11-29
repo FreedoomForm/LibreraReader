@@ -389,7 +389,7 @@ public final class TtsPageElementNavigator {
             int tw = 120;
             int th = 168;
             org.ebookdroid.common.bitmaps.BitmapRef ref =
-                    page.renderBitmap(tw, th, new RectF(0f, 0f, 1f, 1f));
+                    page.renderBitmap(tw, th, new RectF(0f, 0f, 1f, 1f), false);
             bmp = ref != null ? ref.getBitmap() : null;
             if (bmp == null || bmp.isRecycled()) {
                 return figures;
