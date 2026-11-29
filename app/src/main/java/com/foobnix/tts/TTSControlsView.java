@@ -31,6 +31,7 @@ import com.foobnix.android.utils.LOG;
 import com.foobnix.android.utils.TxtUtils;
 import com.foobnix.model.AppBookmark;
 import com.foobnix.model.AppState;
+import com.foobnix.pdf.info.Android6;
 import com.foobnix.pdf.info.BookmarksData;
 import com.foobnix.pdf.info.R;
 import com.foobnix.pdf.info.TintUtil;
@@ -63,6 +64,14 @@ public class TTSControlsView extends FrameLayout {
     private View ttsHybridRoot;
     private View ttsSheetHandle;
     private ImageView ttsPlayPause;
+    private ImageView ttsLiveTalkBtn;
+    private View ttsLiveTalkStrip;
+    private View ttsLivePulseDot;
+    private TextView ttsLiveStateLabel;
+    private TextView ttsLiveSubtitleText;
+    private View ttsMicLockBtn;
+    private ImageView ttsMicLockIcon;
+    private TextView ttsMicLockLabel;
     private ImageView ttsDialog;
     private ImageView ttsSleepButton;
     private ImageView ttsQuickBookmark;
@@ -115,7 +124,7 @@ public class TTSControlsView extends FrameLayout {
                     if (trackName != null) trackName.setVisibility(View.GONE);
                 }
 
-                boolean playing = TTSEngine.get().isPlaying();
+                boolean playing = TTSEngine.get().isPlaying() && !GemmaLiveTalkController.get().isActive();
                 LOG.d("TtsStatus-isPlaying", playing);
                 ttsPlayPause.setImageResource(playing ? R.drawable.glyphicons_174_pause : R.drawable.glyphicons_175_play);
                 TintUtil.setTintImageNoAlpha(ttsPlayPause, Color.WHITE);
@@ -123,6 +132,7 @@ public class TTSControlsView extends FrameLayout {
                 refreshSpeedAndPersona();
                 refreshBookProgress();
                 refreshSleepTimerState();
+                refreshLiveTalkState();
             } catch (Exception e) {
                 LOG.e(e);
             }
@@ -162,6 +172,14 @@ public class TTSControlsView extends FrameLayout {
         ttsSheetHandle = view.findViewById(R.id.ttsSheetHandle);
         ttsStop = (ImageView) view.findViewById(R.id.ttsStop);
         ttsPlayPause = (ImageView) view.findViewById(R.id.ttsPlay);
+        ttsLiveTalkBtn = (ImageView) view.findViewById(R.id.ttsLiveTalkBtn);
+        ttsLiveTalkStrip = view.findViewById(R.id.ttsLiveTalkStrip);
+        ttsLivePulseDot = view.findViewById(R.id.ttsLivePulseDot);
+        ttsLiveStateLabel = (TextView) view.findViewById(R.id.ttsLiveStateLabel);
+        ttsLiveSubtitleText = (TextView) view.findViewById(R.id.ttsLiveSubtitleText);
+        ttsMicLockBtn = view.findViewById(R.id.ttsMicLockBtn);
+        ttsMicLockIcon = (ImageView) view.findViewById(R.id.ttsMicLockIcon);
+        ttsMicLockLabel = (TextView) view.findViewById(R.id.ttsMicLockLabel);
         ttsNext = (ImageView) view.findViewById(R.id.ttsNext);
         ttsPrev = (ImageView) view.findViewById(R.id.ttsPrev);
         ttsPrevPageBtn = (ImageView) view.findViewById(R.id.ttsPrevPageBtn);
@@ -228,6 +246,9 @@ public class TTSControlsView extends FrameLayout {
         ttsStop.setOnClickListener(new OnClickListener() {
             @Override
             public void onClick(View v) {
+                if (GemmaLiveTalkController.get().isActive()) {
+                    GemmaLiveTalkController.get().stopSession();
+                }
                 if (!TTSService.isTTSGranted(context)) {
                     return;
                 }
@@ -246,12 +267,52 @@ public class TTSControlsView extends FrameLayout {
         ttsPlayPause.setOnClickListener(new OnClickListener() {
             @Override
             public void onClick(View v) {
+                if (GemmaLiveTalkController.get().isActive()) {
+                    GemmaLiveTalkController.get().stopSession();
+                }
                 if (!TTSService.isTTSGranted(context)) {
                     return;
                 }
                 TTSService.playPause(context, controller);
             }
         });
+
+        if (ttsLiveTalkBtn != null) {
+            ttsLiveTalkBtn.setOnClickListener(new OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    if (GemmaLiveTalkController.get().isActive()) {
+                        GemmaLiveTalkController.get().stopSession();
+                        refreshLiveTalkState();
+                        return;
+                    }
+                    Activity act = controller != null ? controller.getActivity()
+                            : (context instanceof Activity ? (Activity) context : null);
+                    if (act != null) {
+                        Android6.ensureRecordAudioPermission(act, new Runnable() {
+                            @Override
+                            public void run() {
+                                GemmaLiveTalkController.get().startSession(context, controller);
+                                refreshLiveTalkState();
+                            }
+                        });
+                    } else {
+                        GemmaLiveTalkController.get().startSession(context, controller);
+                        refreshLiveTalkState();
+                    }
+                }
+            });
+        }
+
+        if (ttsMicLockBtn != null) {
+            ttsMicLockBtn.setOnClickListener(new OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    GemmaLiveTalkController.get().toggleMicLocked(context);
+                    refreshLiveTalkState();
+                }
+            });
+        }
 
         ttsPlayPause.setOnLongClickListener(new OnLongClickListener() {
             @Override
@@ -618,6 +679,112 @@ public class TTSControlsView extends FrameLayout {
         }
     }
 
+    private void refreshLiveTalkState() {
+        boolean isDark = AppState.get().appTheme == AppState.THEME_DARK
+                || AppState.get().appTheme == AppState.THEME_DARK_OLED
+                || !AppState.get().isDayNotInvert;
+        int roseAccent = TintUtil.color != 0 ? TintUtil.color : Color.parseColor("#B46973");
+        int inkPrimary = isDark ? Color.parseColor("#F3F1F2") : Color.parseColor("#231F20");
+        int inkSecondary = isDark ? Color.parseColor("#A59FA2") : Color.parseColor("#6E6A6B");
+
+        GemmaLiveTalkController.State liveState = GemmaLiveTalkController.get().getState();
+        boolean liveActive = liveState != GemmaLiveTalkController.State.IDLE;
+        boolean micLocked = GemmaLiveTalkController.get().isMicLocked();
+        String subText = GemmaLiveTalkController.get().getCurrentSubtitle();
+
+        if (ttsLiveTalkBtn != null) {
+            GradientDrawable micCircle = new GradientDrawable();
+            micCircle.setShape(GradientDrawable.OVAL);
+            if (liveActive) {
+                micCircle.setColor(roseAccent);
+                micCircle.setStroke(Dips.dpToPx(2), isDark ? Color.parseColor("#F7CBD1") : Color.parseColor("#EAD1D5"));
+                ttsLiveTalkBtn.setBackground(micCircle);
+                ttsLiveTalkBtn.setImageResource(R.drawable.ic_editorial_close);
+                TintUtil.setTintImageNoAlpha(ttsLiveTalkBtn, Color.WHITE);
+            } else {
+                micCircle.setColor(isDark ? Color.parseColor("#2E282A") : Color.parseColor("#EFE5E7"));
+                micCircle.setStroke(Dips.dpToPx(1), isDark ? Color.parseColor("#4C4144") : Color.parseColor("#DEC8CC"));
+                ttsLiveTalkBtn.setBackground(micCircle);
+                ttsLiveTalkBtn.setImageResource(R.drawable.ic_editorial_mic);
+                TintUtil.setTintImageNoAlpha(ttsLiveTalkBtn, isDark ? Color.parseColor("#F3DCE0") : roseAccent);
+            }
+        }
+
+        if (ttsLiveTalkStrip != null) {
+            ttsLiveTalkStrip.setVisibility(liveActive ? View.VISIBLE : View.GONE);
+            if (liveActive) {
+                GradientDrawable stripBg = new GradientDrawable();
+                stripBg.setCornerRadius(Dips.dpToPx(14));
+                stripBg.setColor(isDark ? Color.parseColor("#262123") : Color.parseColor("#F6ECEE"));
+                stripBg.setStroke(Dips.dpToPx(1), isDark ? Color.parseColor("#443A3D") : Color.parseColor("#E3CFD3"));
+                ttsLiveTalkStrip.setBackground(stripBg);
+
+                if (ttsLivePulseDot != null) {
+                    GradientDrawable dot = new GradientDrawable();
+                    dot.setShape(GradientDrawable.OVAL);
+                    int dotCol = liveState == GemmaLiveTalkController.State.LISTENING
+                            ? Color.parseColor("#C95163")
+                            : (liveState == GemmaLiveTalkController.State.THINKING
+                            ? Color.parseColor("#C98E4B")
+                            : roseAccent);
+                    dot.setColor(dotCol);
+                    ttsLivePulseDot.setBackground(dot);
+                }
+
+                if (ttsLiveStateLabel != null) {
+                    int stateRes = R.string.ai_live_listening;
+                    if (liveState == GemmaLiveTalkController.State.THINKING) {
+                        stateRes = R.string.ai_live_thinking;
+                    } else if (liveState == GemmaLiveTalkController.State.SPEAKING) {
+                        stateRes = R.string.ai_live_speaking;
+                    }
+                    ttsLiveStateLabel.setText(stateRes);
+                    ttsLiveStateLabel.setTextColor(inkPrimary);
+                }
+
+                if (ttsLiveSubtitleText != null) {
+                    if (TxtUtils.isNotEmpty(subText)) {
+                        ttsLiveSubtitleText.setText(subText);
+                        ttsLiveSubtitleText.setTextColor(inkSecondary);
+                        ttsLiveSubtitleText.setVisibility(View.VISIBLE);
+                    } else {
+                        ttsLiveSubtitleText.setText("");
+                        ttsLiveSubtitleText.setVisibility(View.GONE);
+                    }
+                }
+
+                if (ttsMicLockBtn != null) {
+                    GradientDrawable lockBg = new GradientDrawable();
+                    lockBg.setCornerRadius(Dips.dpToPx(15));
+                    if (micLocked) {
+                        lockBg.setColor(roseAccent);
+                        ttsMicLockBtn.setBackground(lockBg);
+                        if (ttsMicLockIcon != null) {
+                            ttsMicLockIcon.setImageResource(R.drawable.ic_editorial_mic_lock);
+                            TintUtil.setTintImageNoAlpha(ttsMicLockIcon, Color.WHITE);
+                        }
+                        if (ttsMicLockLabel != null) {
+                            ttsMicLockLabel.setText(R.string.ai_live_mic_locked);
+                            ttsMicLockLabel.setTextColor(Color.WHITE);
+                        }
+                    } else {
+                        lockBg.setColor(isDark ? Color.parseColor("#342D30") : Color.parseColor("#EBE0E2"));
+                        lockBg.setStroke(Dips.dpToPx(1), isDark ? Color.parseColor("#54484C") : Color.parseColor("#D6C0C4"));
+                        ttsMicLockBtn.setBackground(lockBg);
+                        if (ttsMicLockIcon != null) {
+                            ttsMicLockIcon.setImageResource(R.drawable.ic_editorial_mic_unlock);
+                            TintUtil.setTintImageNoAlpha(ttsMicLockIcon, inkPrimary);
+                        }
+                        if (ttsMicLockLabel != null) {
+                            ttsMicLockLabel.setText(R.string.ai_live_mic_lock);
+                            ttsMicLockLabel.setTextColor(inkPrimary);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     private void refreshSleepTimerState() {
         boolean timerActive = TempHolder.get().timerFinishTime > System.currentTimeMillis();
         if (ttsSleepButton != null) {
@@ -710,6 +877,16 @@ public class TTSControlsView extends FrameLayout {
         if (ttsPlayPause != null) {
             handler.removeCallbacksAndMessages(null);
             handler.postDelayed(update, 150);
+        }
+    }
+
+    @Subscribe(threadMode = ThreadMode.MAIN)
+    public void onLiveTalkStatus(GemmaLiveTalkController.StatusEvent event) {
+        refreshLiveTalkState();
+        if (ttsPlayPause != null) {
+            boolean playing = TTSEngine.get().isPlaying() && !GemmaLiveTalkController.get().isActive();
+            ttsPlayPause.setImageResource(playing ? R.drawable.glyphicons_174_pause : R.drawable.glyphicons_175_play);
+            TintUtil.setTintImageNoAlpha(ttsPlayPause, Color.WHITE);
         }
     }
 

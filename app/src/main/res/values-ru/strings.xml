@@ -793,4 +793,13 @@
     <string name="ai_reset">Сбросить</string>
     <string name="ai_apply_save">Сохранить</string>
     <string name="ai_sleep_timer_off">Таймер сна: Выкл</string>
+    <string name="ai_live_talk_btn">Живой разговор с рассказчиком Gemma</string>
+    <string name="ai_live_mic_lock">Заблокировать микрофон</string>
+    <string name="ai_live_mic_locked">Микрофон заблокирован</string>
+    <string name="ai_live_mic_unlocked">Перебивание активно</string>
+    <string name="ai_live_listening">Слушаю вас… говорите</string>
+    <string name="ai_live_thinking">Gemma думает…</string>
+    <string name="ai_live_speaking">Gemma отвечает…</string>
+    <string name="ai_live_permission_needed">Для живого разговора нужен доступ к микрофону</string>
+    <string name="ai_live_end_btn">Готово</string>
 </resources>

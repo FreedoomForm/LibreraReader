@@ -174,17 +174,18 @@
             android:src="@drawable/ic_editorial_replay"
             android:tint="#3D3839" />
 
-        <FrameLayout
-            android:layout_width="0dp"
+        <LinearLayout
+            android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_weight="1.35"
-            android:gravity="center">
+            android:layout_marginLeft="4dip"
+            android:layout_marginRight="4dip"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
 
             <ImageView
                 android:id="@+id/ttsPlay"
                 android:layout_width="54dip"
                 android:layout_height="54dip"
-                android:layout_gravity="center"
                 android:background="@drawable/bg_tts_play_circle"
                 android:contentDescription="@string/play_pause"
                 android:elevation="3dp"
@@ -192,7 +193,22 @@
                 android:scaleType="centerInside"
                 android:src="@drawable/glyphicons_175_play"
                 android:tint="@color/white" />
-        </FrameLayout>
+
+            <!-- Live Voice Talk with Gemma button right next to Play! -->
+            <ImageView
+                android:id="@+id/ttsLiveTalkBtn"
+                android:layout_width="42dip"
+                android:layout_height="42dip"
+                android:layout_marginLeft="8dip"
+                android:clickable="true"
+                android:contentDescription="@string/ai_live_talk_btn"
+                android:elevation="2dp"
+                android:focusable="true"
+                android:padding="9dip"
+                android:scaleType="centerInside"
+                android:src="@drawable/ic_editorial_mic"
+                android:tint="#231F20" />
+        </LinearLayout>
 
         <ImageView
             android:id="@+id/ttsNext"
@@ -216,6 +232,92 @@
             android:scaleType="centerInside"
             android:src="@drawable/ic_editorial_chevron_right"
             android:tint="#3D3839" />
+    </LinearLayout>
+
+    <!-- Live Voice Conversation Status & Lock Microphone Bar (visible whenever talking live with Gemma) -->
+    <LinearLayout
+        android:id="@+id/ttsLiveTalkStrip"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="7dip"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingLeft="10dip"
+        android:paddingTop="6dip"
+        android:paddingRight="8dip"
+        android:paddingBottom="6dip"
+        android:visibility="gone">
+
+        <View
+            android:id="@+id/ttsLivePulseDot"
+            android:layout_width="8dip"
+            android:layout_height="8dip"
+            android:background="@drawable/bg_tts_play_circle" />
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginLeft="8dip"
+            android:layout_marginRight="6dip"
+            android:layout_weight="1"
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/ttsLiveStateLabel"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:fontFamily="serif"
+                android:singleLine="true"
+                android:text="@string/ai_live_listening"
+                android:textColor="#231F20"
+                android:textSize="12sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/ttsLiveSubtitleText"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:fontFamily="serif"
+                android:maxLines="2"
+                android:text=""
+                android:textColor="#6E6A6B"
+                android:textSize="11sp"
+                android:visibility="gone" />
+        </LinearLayout>
+
+        <!-- Lock Microphone Toggle Button ("Заблокировать микрофон") -->
+        <LinearLayout
+            android:id="@+id/ttsMicLockBtn"
+            android:layout_width="wrap_content"
+            android:layout_height="30dip"
+            android:clickable="true"
+            android:contentDescription="@string/ai_live_mic_lock"
+            android:focusable="true"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingLeft="9dip"
+            android:paddingRight="10dip">
+
+            <ImageView
+                android:id="@+id/ttsMicLockIcon"
+                android:layout_width="14dip"
+                android:layout_height="14dip"
+                android:scaleType="centerInside"
+                android:src="@drawable/ic_editorial_mic_unlock" />
+
+            <TextView
+                android:id="@+id/ttsMicLockLabel"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginLeft="5dip"
+                android:fontFamily="serif"
+                android:singleLine="true"
+                android:text="@string/ai_live_mic_lock"
+                android:textSize="11sp"
+                android:textStyle="bold" />
+        </LinearLayout>
     </LinearLayout>
 
     <!-- Row 3: ElevenLabs Voice/Persona Pill + Speed 1x + Bookmark + Stop (Screenshot 09-10-42 + 09-12-03) -->

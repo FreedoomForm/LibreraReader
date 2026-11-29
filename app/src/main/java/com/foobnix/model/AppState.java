@@ -446,6 +446,7 @@ public class AppState {
     public volatile boolean ttsBgMusicEnabled = true;
     public volatile String ttsBgMusicMode = "auto";
     public volatile float ttsBgMusicVolume = 0.45f;
+    public volatile boolean ttsLiveMicLocked = false;
     public volatile String geminiApiKey = "";
     @IgnoreHashCode public boolean isEnalbeTTSReplacements = true;
     public boolean isReferenceMode = false;

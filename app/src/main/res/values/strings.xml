@@ -801,4 +801,13 @@
     <string name="ai_reset">Reset</string>
     <string name="ai_apply_save">Save</string>
     <string name="ai_sleep_timer_off">Sleep timer: Off</string>
+    <string name="ai_live_talk_btn">Talk live with Gemma narrator</string>
+    <string name="ai_live_mic_lock">Lock Microphone</string>
+    <string name="ai_live_mic_locked">Mic Locked (no interrupt)</string>
+    <string name="ai_live_mic_unlocked">Mic Open (barge-in)</string>
+    <string name="ai_live_listening">Listening… speak now</string>
+    <string name="ai_live_thinking">Gemma is thinking…</string>
+    <string name="ai_live_speaking">Gemma is answering…</string>
+    <string name="ai_live_permission_needed">Microphone permission is required for live voice conversation</string>
+    <string name="ai_live_end_btn">Done</string>
 </resources>

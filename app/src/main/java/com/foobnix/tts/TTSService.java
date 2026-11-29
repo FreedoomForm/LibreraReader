@@ -1134,8 +1134,8 @@ import java.util.concurrent.Future;
     private volatile int edgeResumeSegIdx = 0;
     private volatile int edgeResumeBoundaryIdx = 0;
 
-    /** Background lookahead executor for pre-analyzing & pre-synthesizing page N+1 while page N plays. */
-    private final ExecutorService nextPagePrefetchExec = Executors.newSingleThreadExecutor();
+    /** Parallel lookahead pool for pre-analyzing & pre-synthesizing upcoming pages (N+1, N+2) while page N plays. */
+    private final ExecutorService nextPagePrefetchExec = Executors.newFixedThreadPool(2);
     private final java.util.concurrent.atomic.AtomicLong prefetchGeneration =
             new java.util.concurrent.atomic.AtomicLong(0);
     private volatile String lastSpokenPageBookPath = null;
@@ -1147,19 +1147,17 @@ import java.util.concurrent.Future;
     }
 
     /**
-     * While Edge TTS is actively speaking {@code currentPage}, asynchronously extracts the full
-     * next page ({@code currentPage + 1}) with its full-page JPEG (illustrations + captions),
-     * sends it to Gemma with {@code currentSpokenSummary} for anti-repetition continuity, and
-     * pre-synthesizes its first audio segment into {@link TtsPageDiskCache} so the page transition
-     * is completely seamless (zero waiting for Gemma or Edge TTS!).
+     * While Edge TTS is actively speaking {@code currentPage}, asynchronously extracts the upcoming
+     * pages ({@code currentPage + 1} and {@code currentPage + 2}) in parallel batches, streams/caches
+     * Gemma's analysis, and pre-synthesizes their initial Edge TTS segments into {@link TtsPageDiskCache}
+     * so page transitions start in 0 ms!
      */
     private void triggerNextPagePrefetchAsync(
             final String bookPath,
             final int currentPage,
             final int totalPages,
             final String currentSpokenSummary) {
-        final int nextPage = currentPage + 1;
-        if (TxtUtils.isEmpty(bookPath) || nextPage < 0 || nextPage >= totalPages) {
+        if (TxtUtils.isEmpty(bookPath) || currentPage + 1 >= totalPages) {
             return;
         }
         final long gen = prefetchGeneration.incrementAndGet();
@@ -1170,134 +1168,140 @@ import java.util.concurrent.Future;
             }
         };
 
-        nextPagePrefetchExec.submit(new Runnable() {
-            @Override
-            public void run() {
-                if (prefetchCancel.isCancelled()) {
-                    return;
-                }
-                try {
-                    final boolean useGemma = AppState.get().ttsUseGemma;
-                    final String customPrompt = AppState.get().ttsGemmaPrompt;
-                    final String apiKey = useGemma ? GemmaPageReader.getEffectiveApiKey() : "";
-                    final boolean hasGeminiKey = TxtUtils.isNotEmpty(apiKey);
-
-                    String nextRawText = "";
-                    String nextCleanedText = "";
-                    byte[] nextJpeg = null;
-
-                    CodecDocument dc = getDC();
-                    if (dc == null || prefetchCancel.isCancelled()) {
-                        return;
-                    }
-                    synchronized (dcLock) {
-                        if (prefetchCancel.isCancelled() || nextPage >= dc.getPageCount()) {
-                            return;
-                        }
-                        CodecPage np = dc.getPage(nextPage);
-                        if (np == null) {
-                            return;
-                        }
-                        try {
-                            nextRawText = TxtUtils.replaceHTMLforTTS(np.getPageHTML());
-                            nextCleanedText = AppState.get().ttsCleanText
-                                    ? TtsTextCleaner.clean(nextRawText)
-                                    : nextRawText;
-                            boolean alreadyCached = useGemma && GemmaPageReader.isPageCachedOnDisk(
-                                    bookPath, nextPage, nextRawText, customPrompt);
-                            if (useGemma && hasGeminiKey && !alreadyCached) {
-                                nextJpeg = capturePageJpeg(np);
-                            }
-                        } finally {
-                            np.recycle();
-                        }
-                    }
-
+        for (int delta = 1; delta <= 2; delta++) {
+            final int nextPage = currentPage + delta;
+            if (nextPage < 0 || nextPage >= totalPages) {
+                continue;
+            }
+            final String prevSummaryHint = (delta == 1) ? currentSpokenSummary : "";
+            nextPagePrefetchExec.submit(new Runnable() {
+                @Override
+                public void run() {
                     if (prefetchCancel.isCancelled()) {
                         return;
                     }
+                    try {
+                        final boolean useGemma = AppState.get().ttsUseGemma;
+                        final String customPrompt = AppState.get().ttsGemmaPrompt;
+                        final String apiKey = useGemma ? GemmaPageReader.getEffectiveApiKey() : "";
+                        final boolean hasGeminiKey = TxtUtils.isNotEmpty(apiKey);
 
-                    String detectedLang = "";
-                    String gemmaVoice = "";
-                    VoiceFilterEngine.Params nextFilter = (useGemma && TxtUtils.isNotEmpty(customPrompt))
-                            ? VoiceFilterEngine.Params.inferFromPrompt(customPrompt)
-                            : VoiceFilterEngine.Params.NEUTRAL;
-                    List<GemmaPageReader.Segment> nextSegments = null;
+                        String nextRawText = "";
+                        String nextCleanedText = "";
+                        byte[] nextJpeg = null;
 
-                    if (useGemma && (hasGeminiKey
-                            || GemmaPageReader.isPageCachedOnDisk(bookPath, nextPage, nextRawText, customPrompt))) {
-                        android.util.Log.i(TTS_DIAG,
-                                "tts prefetch next page start: page=" + nextPage);
-                        GemmaPageReader.PageResult res = GemmaPageReader.analyzePage(
-                                apiKey,
-                                bookPath,
-                                nextPage,
-                                nextJpeg,
-                                nextRawText,
-                                AppState.get().ttsEdgeVoice,
-                                customPrompt,
-                                currentSpokenSummary,
-                                prefetchCancel);
+                        CodecDocument dc = getDC();
+                        if (dc == null || prefetchCancel.isCancelled()) {
+                            return;
+                        }
+                        synchronized (dcLock) {
+                            if (prefetchCancel.isCancelled() || nextPage >= dc.getPageCount()) {
+                                return;
+                            }
+                            CodecPage np = dc.getPage(nextPage);
+                            if (np == null) {
+                                return;
+                            }
+                            try {
+                                nextRawText = TxtUtils.replaceHTMLforTTS(np.getPageHTML());
+                                nextCleanedText = AppState.get().ttsCleanText
+                                        ? TtsTextCleaner.clean(nextRawText)
+                                        : nextRawText;
+                                boolean alreadyCached = useGemma && GemmaPageReader.isPageCachedOnDisk(
+                                        bookPath, nextPage, nextRawText, customPrompt);
+                                if (useGemma && hasGeminiKey && !alreadyCached) {
+                                    nextJpeg = capturePageJpeg(np);
+                                }
+                            } finally {
+                                np.recycle();
+                            }
+                        }
+
                         if (prefetchCancel.isCancelled()) {
                             return;
                         }
-                        if (res != null && !res.segments.isEmpty()) {
-                            detectedLang = res.languageCode;
-                            gemmaVoice = res.recommendedVoice;
-                            if (res.voiceFilter != null) {
-                                nextFilter = res.voiceFilter;
+
+                        String detectedLang = "";
+                        String gemmaVoice = "";
+                        VoiceFilterEngine.Params nextFilter = (useGemma && TxtUtils.isNotEmpty(customPrompt))
+                                ? VoiceFilterEngine.Params.inferFromPrompt(customPrompt)
+                                : VoiceFilterEngine.Params.NEUTRAL;
+                        List<GemmaPageReader.Segment> nextSegments = null;
+
+                        if (useGemma && (hasGeminiKey
+                                || GemmaPageReader.isPageCachedOnDisk(bookPath, nextPage, nextRawText, customPrompt))) {
+                            android.util.Log.i(TTS_DIAG,
+                                    "tts prefetch next page start: page=" + nextPage);
+                            GemmaPageReader.PageResult res = GemmaPageReader.analyzePageStreaming(
+                                    apiKey,
+                                    bookPath,
+                                    nextPage,
+                                    nextJpeg,
+                                    nextRawText,
+                                    AppState.get().ttsEdgeVoice,
+                                    customPrompt,
+                                    prevSummaryHint,
+                                    null,
+                                    prefetchCancel);
+                            if (prefetchCancel.isCancelled()) {
+                                return;
                             }
-                            nextSegments = res.segments;
+                            if (res != null && !res.segments.isEmpty()) {
+                                detectedLang = res.languageCode;
+                                gemmaVoice = res.recommendedVoice;
+                                if (res.voiceFilter != null) {
+                                    nextFilter = res.voiceFilter;
+                                }
+                                nextSegments = res.segments;
+                            }
                         }
-                    }
 
-                    if (prefetchCancel.isCancelled()) {
-                        return;
-                    }
-                    if (nextSegments == null || nextSegments.isEmpty()) {
-                        nextSegments = splitTextSegments(nextCleanedText);
-                    }
-                    if (nextSegments.isEmpty()) {
-                        return;
-                    }
-
-                    // Also pre-synthesize the first spoken segment of page N+1 into TtsPageDiskCache
-                    // so the moment page N finishes, page N+1 audio starts playing in 0 ms!
-                    GemmaPageReader.Segment firstSeg = null;
-                    for (GemmaPageReader.Segment s : nextSegments) {
-                        if (s != null && s.text != null && !s.text.trim().isEmpty()) {
-                            firstSeg = s;
-                            break;
+                        if (prefetchCancel.isCancelled()) {
+                            return;
                         }
-                    }
-                    if (firstSeg != null && !prefetchCancel.isCancelled()) {
-                        String nextVoice = EdgeTtsClient.resolveVoice(
-                                AppState.get().ttsEdgeVoice, detectedLang, gemmaVoice, firstSeg.text);
-                        VoiceFilterEngine.Params f = nextFilter != null ? nextFilter : VoiceFilterEngine.Params.NEUTRAL;
-                        float effSpeed = Math.max(0.25f, Math.min(2.5f, AppState.get().ttsSpeed * f.rate));
-                        float effPitch = Math.max(0.5f, Math.min(2.0f, AppState.get().ttsPitch * f.pitch));
-                        File prefetchTmp = new File(getCacheDir(), "edge_tts/prefetch_p" + nextPage + ".mp3");
-                        EdgeTtsClient.synthesize(
-                                firstSeg.text,
-                                nextVoice,
-                                detectedLang,
-                                effSpeed,
-                                effPitch,
-                                prefetchTmp,
-                                false,
-                                prefetchCancel);
-                        try {
-                            prefetchTmp.delete();
-                        } catch (Throwable ignored) {}
+                        if (nextSegments == null || nextSegments.isEmpty()) {
+                            nextSegments = splitTextSegments(nextCleanedText);
+                        }
+                        if (nextSegments.isEmpty()) {
+                            return;
+                        }
+
+                        // Pre-synthesize the first TWO spoken segments of upcoming pages into TtsPageDiskCache
+                        int preSynthCount = 0;
+                        for (int si = 0; si < nextSegments.size() && preSynthCount < 2 && !prefetchCancel.isCancelled(); si++) {
+                            GemmaPageReader.Segment seg = nextSegments.get(si);
+                            if (seg == null || seg.text == null || seg.text.trim().isEmpty()) {
+                                continue;
+                            }
+                            String nextVoice = EdgeTtsClient.resolveVoice(
+                                    AppState.get().ttsEdgeVoice, detectedLang, gemmaVoice, seg.text);
+                            VoiceFilterEngine.Params f = nextFilter != null ? nextFilter : VoiceFilterEngine.Params.NEUTRAL;
+                            float effSpeed = Math.max(0.25f, Math.min(2.5f, AppState.get().ttsSpeed * f.rate));
+                            float effPitch = Math.max(0.5f, Math.min(2.0f, AppState.get().ttsPitch * f.pitch));
+                            File prefetchTmp = new File(getCacheDir(), "edge_tts/prefetch_p" + nextPage + "_s" + si + ".mp3");
+                            EdgeTtsClient.synthesize(
+                                    seg.text,
+                                    nextVoice,
+                                    detectedLang,
+                                    effSpeed,
+                                    effPitch,
+                                    prefetchTmp,
+                                    false,
+                                    prefetchCancel);
+                            try {
+                                prefetchTmp.delete();
+                            } catch (Throwable ignored) {}
+                            preSynthCount++;
+                        }
                         android.util.Log.i(TTS_DIAG,
                                 "tts prefetch next page ready: page=" + nextPage);
+                    } catch (GemmaPageReader.CancelledException ignored) {
+                    } catch (Throwable t) {
+                        LOG.d(TAG, "Next-page prefetch skipped:", t.getMessage());
                     }
-                } catch (GemmaPageReader.CancelledException ignored) {
-                } catch (Throwable t) {
-                    LOG.d(TAG, "Next-page prefetch skipped:", t.getMessage());
                 }
-            }
-        });
+            });
+        }
     }
 
     private void resetEdgeResumeState() {
@@ -1821,6 +1825,7 @@ import java.util.concurrent.Future;
         TTSNotification.showLast();
 
         final String bookPath = AppSP.get().lastBookPath;
+        final String bookTitleHint = placeholderText();
         new Thread(new Runnable() {
             @Override
             public void run() {
@@ -1833,20 +1838,17 @@ import java.util.concurrent.Future;
                     SharedBooks.saveAsync(load);
                     AppProfile.save(TTSService.this);
                 } catch (Throwable ignored) {}
+                // Backfill up to the previous 10 pages in NarratorContextTracker so Live Voice Conversation
+                // always has the complete 10-page reading history even if narration started mid-book!
+                backfillPreviousTenPagesForLiveContext(bookPath, pageNumber);
             }
         }, "@T TTS Save").start();
 
-        String detectedLang = "";
-        String gemmaVoice = "";
-        String pageBgMusic = "";
-        float pageBgVolume = 0.18f;
-        VoiceFilterEngine.Params voiceFilter = VoiceFilterEngine.Params.NEUTRAL;
-        List<GemmaPageReader.Segment> segments = null;
-
         final boolean useGemma = AppState.get().ttsUseGemma;
         final String customPrompt = AppState.get().ttsGemmaPrompt;
+        VoiceFilterEngine.Params initialFilter = VoiceFilterEngine.Params.NEUTRAL;
         if (useGemma && TxtUtils.isNotEmpty(customPrompt)) {
-            voiceFilter = VoiceFilterEngine.Params.inferFromPrompt(customPrompt);
+            initialFilter = VoiceFilterEngine.Params.inferFromPrompt(customPrompt);
         }
         final String prevContext = (bookPath != null
                 && bookPath.equals(lastSpokenPageBookPath)
@@ -1854,63 +1856,216 @@ import java.util.concurrent.Future;
                 ? lastSpokenPageSummary
                 : "";
         final String apiKey = useGemma ? GemmaPageReader.getEffectiveApiKey() : "";
-        if (useGemma && (TxtUtils.isNotEmpty(apiKey)
-                || GemmaPageReader.isPageCachedOnDisk(bookPath, pageNumber, rawPageText, customPrompt))) {
-            try {
-                GemmaPageReader.PageResult gemmaResult = GemmaPageReader.analyzePage(
-                        apiKey,
-                        bookPath,
-                        pageNumber,
-                        pageJpegBytes,
-                        rawPageText,
-                        AppState.get().ttsEdgeVoice,
-                        customPrompt,
-                        prevContext,
-                        cancel);
-                if (cancel.isCancelled()) {
-                    return true;
-                }
-                if (gemmaResult != null && !gemmaResult.segments.isEmpty()) {
-                    detectedLang = gemmaResult.languageCode;
-                    gemmaVoice = gemmaResult.recommendedVoice;
-                    pageBgMusic = gemmaResult.bgMusic;
-                    pageBgVolume = gemmaResult.bgVolume;
-                    if (gemmaResult.voiceFilter != null) {
-                        voiceFilter = gemmaResult.voiceFilter;
-                    }
-                    segments = gemmaResult.segments;
-                }
-            } catch (GemmaPageReader.CancelledException ce) {
-                return true;
-            } catch (GemmaPageReader.AuthException ae) {
-                LOG.e(ae);
-            } catch (Throwable t) {
-                LOG.e(t);
-            }
+        final boolean canStreamGemma = useGemma && (TxtUtils.isNotEmpty(apiKey)
+                || GemmaPageReader.isPageCachedOnDisk(bookPath, pageNumber, rawPageText, customPrompt));
+
+        final File cacheDir = new File(getCacheDir(), "edge_tts");
+        if (!cacheDir.exists()) {
+            cacheDir.mkdirs();
         }
-        final VoiceFilterEngine.Params activeVoiceFilter = voiceFilter != null
-                ? voiceFilter : VoiceFilterEngine.Params.NEUTRAL;
+
+        // Parallel batch synthesis pool (3 concurrent Edge TTS WebSocket workers) + real-time SSE streaming
+        // state so Segment 0 synthesizes & speaks immediately while Gemma streams Segments 1..N!
+        final ExecutorService batchSynthExec = Executors.newFixedThreadPool(3);
+        final ExecutorService gemmaStreamExec = Executors.newSingleThreadExecutor();
+        final Object streamLock = new Object();
+        final List<GemmaPageReader.Segment> streamedSegments = new ArrayList<GemmaPageReader.Segment>();
+        final java.util.Map<Integer, Future<EdgeTtsClient.SynthesisResult>> preSynthMap =
+                new java.util.concurrent.ConcurrentHashMap<Integer, Future<EdgeTtsClient.SynthesisResult>>();
+        final String[] headerLangHolder = new String[]{""};
+        final String[] headerVoiceHolder = new String[]{""};
+        final String[] pageBgMusicHolder = new String[]{""};
+        final float[] pageBgVolumeHolder = new float[]{0.18f};
+        final VoiceFilterEngine.Params[] filterHolder = new VoiceFilterEngine.Params[]{initialFilter};
+        final boolean[] streamDoneHolder = new boolean[]{false};
+
+        final boolean isCleanPageStart = resumeWordIdx <= 0 && !(bookPath != null
+                && bookPath.equals(edgeResumeBookPath)
+                && pageNumber == edgeResumePage
+                && (edgeResumeSegIdx > 0 || edgeResumeBoundaryIdx > 0));
+
+        if (canStreamGemma) {
+            gemmaStreamExec.submit(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        GemmaPageReader.PageResult res = GemmaPageReader.analyzePageStreaming(
+                                apiKey,
+                                bookPath,
+                                pageNumber,
+                                pageJpegBytes,
+                                rawPageText,
+                                AppState.get().ttsEdgeVoice,
+                                customPrompt,
+                                prevContext,
+                                new GemmaPageReader.StreamListener() {
+                                    @Override
+                                    public void onHeaderReady(
+                                            String languageCode,
+                                            String recommendedVoice,
+                                            VoiceFilterEngine.Params vf,
+                                            String bgMusic,
+                                            float bgVolume) {
+                                        synchronized (streamLock) {
+                                            if (TxtUtils.isNotEmpty(languageCode)) {
+                                                headerLangHolder[0] = languageCode;
+                                            }
+                                            if (TxtUtils.isNotEmpty(recommendedVoice)) {
+                                                headerVoiceHolder[0] = recommendedVoice;
+                                            }
+                                            if (vf != null) {
+                                                filterHolder[0] = vf;
+                                            }
+                                            if (TxtUtils.isNotEmpty(bgMusic)) {
+                                                pageBgMusicHolder[0] = bgMusic;
+                                            }
+                                            pageBgVolumeHolder[0] = bgVolume;
+                                            streamLock.notifyAll();
+                                        }
+                                    }
+
+                                    @Override
+                                    public void onSegmentReady(final int index, final GemmaPageReader.Segment segment) {
+                                        if (segment == null || segment.text == null || segment.text.trim().isEmpty()) {
+                                            return;
+                                        }
+                                        final String segVoice;
+                                        final String segLang;
+                                        final float segSpeed;
+                                        final float segPitch;
+                                        final int assignedIdx;
+                                        synchronized (streamLock) {
+                                            assignedIdx = streamedSegments.size();
+                                            streamedSegments.add(segment);
+                                            segLang = headerLangHolder[0];
+                                            segVoice = EdgeTtsClient.resolveVoice(
+                                                    AppState.get().ttsEdgeVoice,
+                                                    segLang,
+                                                    headerVoiceHolder[0],
+                                                    segment.text);
+                                            VoiceFilterEngine.Params vf = filterHolder[0] != null
+                                                    ? filterHolder[0] : VoiceFilterEngine.Params.NEUTRAL;
+                                            segSpeed = Math.max(0.25f, Math.min(2.5f, AppState.get().ttsSpeed * vf.rate));
+                                            segPitch = Math.max(0.5f, Math.min(2.0f, AppState.get().ttsPitch * vf.pitch));
+                                            NarratorContextTracker.get().onSegmentlistExpanded(
+                                                    streamedSegments, segVoice, segLang, vf);
+                                            streamLock.notifyAll();
+                                        }
+                                        // Immediately kick off parallel Edge TTS synthesis on the batch pool as soon
+                                        // as each segment streams out of Gemma!
+                                        if (!cancel.isCancelled() && !batchSynthExec.isShutdown()) {
+                                            try {
+                                                Future<EdgeTtsClient.SynthesisResult> fut = batchSynthExec.submit(
+                                                        new Callable<EdgeTtsClient.SynthesisResult>() {
+                                                            @Override
+                                                            public EdgeTtsClient.SynthesisResult call() throws Exception {
+                                                                File out = new File(cacheDir,
+                                                                        "seg_" + sessionToken + "_" + assignedIdx + ".mp3");
+                                                                return EdgeTtsClient.synthesize(
+                                                                        segment.text,
+                                                                        segVoice,
+                                                                        segLang,
+                                                                        segSpeed,
+                                                                        segPitch,
+                                                                        out,
+                                                                        false,
+                                                                        cancel);
+                                                            }
+                                                        });
+                                                preSynthMap.put(assignedIdx, fut);
+                                            } catch (Throwable ignored) {
+                                            }
+                                        }
+                                    }
+                                },
+                                cancel);
+
+                        synchronized (streamLock) {
+                            if (res != null && !res.segments.isEmpty()) {
+                                if (TxtUtils.isNotEmpty(res.languageCode)) headerLangHolder[0] = res.languageCode;
+                                if (TxtUtils.isNotEmpty(res.recommendedVoice)) headerVoiceHolder[0] = res.recommendedVoice;
+                                if (res.voiceFilter != null) filterHolder[0] = res.voiceFilter;
+                                if (TxtUtils.isNotEmpty(res.bgMusic)) pageBgMusicHolder[0] = res.bgMusic;
+                                pageBgVolumeHolder[0] = res.bgVolume;
+                                if (streamedSegments.isEmpty()) {
+                                    streamedSegments.addAll(res.segments);
+                                }
+                            }
+                        }
+                    } catch (GemmaPageReader.CancelledException ignored) {
+                    } catch (Throwable t) {
+                        LOG.e(t);
+                    } finally {
+                        synchronized (streamLock) {
+                            streamDoneHolder[0] = true;
+                            streamLock.notifyAll();
+                        }
+                    }
+                }
+            });
+
+            // Wait ONLY until Segment 0 arrives (for clean page start) or until enough segments arrive
+            // to locate a mid-page resume marker — NEVER blocking on the full page when starting fresh!
+            synchronized (streamLock) {
+                while (!cancel.isCancelled() && !streamDoneHolder[0]) {
+                    if (isCleanPageStart && !streamedSegments.isEmpty()) {
+                        break;
+                    }
+                    try {
+                        streamLock.wait(120);
+                    } catch (InterruptedException ie) {
+                        Thread.currentThread().interrupt();
+                        break;
+                    }
+                }
+            }
+        } else {
+            streamDoneHolder[0] = true;
+        }
 
         if (cancel.isCancelled()) {
+            gemmaStreamExec.shutdownNow();
+            batchSynthExec.shutdownNow();
             return true;
         }
 
-        if (segments == null || segments.isEmpty()) {
-            String fallbackText = cleanedPageText;
-            if (TxtUtils.isNotEmpty(preText) && TxtUtils.isNotEmpty(fallbackText)) {
-                fallbackText = preText + " " + fallbackText;
+        synchronized (streamLock) {
+            if (streamedSegments.isEmpty() && streamDoneHolder[0]) {
+                String fallbackText = cleanedPageText;
+                if (TxtUtils.isNotEmpty(preText) && TxtUtils.isNotEmpty(fallbackText)) {
+                    fallbackText = preText + " " + fallbackText;
+                }
+                List<GemmaPageReader.Segment> fbSegs = splitTextSegments(fallbackText);
+                streamedSegments.addAll(fbSegs);
+                if (!streamedSegments.isEmpty() && pageBgMusicHolder[0].isEmpty()) {
+                    pageBgMusicHolder[0] = NarratorMusicCatalog.inferFallbackTrackFromTextAndPrompt(
+                            fallbackText, customPrompt);
+                }
             }
-            segments = splitTextSegments(fallbackText);
-            if (!segments.isEmpty() && pageBgMusic.isEmpty()) {
-                pageBgMusic = NarratorMusicCatalog.inferFallbackTrackFromTextAndPrompt(fallbackText, customPrompt);
+            if (streamedSegments.isEmpty()) {
+                gemmaStreamExec.shutdownNow();
+                batchSynthExec.shutdownNow();
+                TTSEngine.get().stopEdgePlayback();
+                return false;
             }
-        }
-        if (segments.isEmpty()) {
-            TTSEngine.get().stopEdgePlayback();
-            return false;
         }
 
-        String sample = segments.get(0).text;
+        final String detectedLang;
+        final String gemmaVoice;
+        final String pageBgMusic;
+        final float pageBgVolume;
+        final VoiceFilterEngine.Params activeVoiceFilter;
+        final List<GemmaPageReader.Segment> snapshotSegments;
+        synchronized (streamLock) {
+            detectedLang = headerLangHolder[0];
+            gemmaVoice = headerVoiceHolder[0];
+            pageBgMusic = pageBgMusicHolder[0];
+            pageBgVolume = pageBgVolumeHolder[0];
+            activeVoiceFilter = filterHolder[0] != null ? filterHolder[0] : VoiceFilterEngine.Params.NEUTRAL;
+            snapshotSegments = new ArrayList<GemmaPageReader.Segment>(streamedSegments);
+        }
+
+        String sample = snapshotSegments.get(0).text;
         final String voice = EdgeTtsClient.resolveVoice(
                 AppState.get().ttsEdgeVoice, detectedLang, gemmaVoice, sample);
 
@@ -1922,7 +2077,7 @@ import java.util.concurrent.Future;
                 && bookPath.equals(edgeResumeBookPath)
                 && pageNumber == edgeResumePage
                 && (edgeResumeSegIdx > 0 || edgeResumeBoundaryIdx > 0 || resumeWordIdx >= 0)
-                && edgeResumeSegIdx < segments.size();
+                && edgeResumeSegIdx < snapshotSegments.size();
 
         if (hasMidSegPause) {
             tmpStartIdx = edgeResumeSegIdx;
@@ -1932,14 +2087,12 @@ import java.util.concurrent.Future;
                     "tts resume edge paused state: seg=" + tmpStartIdx
                             + " boundary=" + tmpStartBoundaryIdx + " wordIdx=" + initialAlignPtr);
         } else if (resumeWordIdx > 0) {
-            // User tapped a word marker on the page (or resumed without mid-segment state):
-            // walk segment tokens using lookahead-verified sequence alignment (never jumping blindly via seg.box!)
             final List<TextWord> srcWords = TTSEngine.get().getTTSSourceWords();
             int walkPtr = 0;
             boolean located = false;
             boolean prevWasVisual = false;
-            for (int sIdx = 0; sIdx < segments.size(); sIdx++) {
-                GemmaPageReader.Segment cand = segments.get(sIdx);
+            for (int sIdx = 0; sIdx < snapshotSegments.size(); sIdx++) {
+                GemmaPageReader.Segment cand = snapshotSegments.get(sIdx);
                 if (cand == null || TxtUtils.isEmpty(cand.text)) {
                     continue;
                 }
@@ -1973,13 +2126,12 @@ import java.util.concurrent.Future;
                     break;
                 }
             }
-            if (!located && segments.size() > 1) {
-                // Fallback when page has no extracted TextWord layer: match by normalized segment bounding box Y
+            if (!located && snapshotSegments.size() > 1) {
                 RectF markerRect = TTSEngine.get().getReadingMarkerWordRect();
                 if (markerRect != null) {
                     float cy = markerRect.centerY();
-                    for (int sIdx = 0; sIdx < segments.size(); sIdx++) {
-                        RectF sb = segments.get(sIdx).box;
+                    for (int sIdx = 0; sIdx < snapshotSegments.size(); sIdx++) {
+                        RectF sb = snapshotSegments.get(sIdx).box;
                         if (sb != null && cy >= sb.top - 0.02f && cy <= sb.bottom + 0.02f) {
                             tmpStartIdx = sIdx;
                             tmpStartBoundaryIdx = 0;
@@ -2007,85 +2159,105 @@ import java.util.concurrent.Future;
         final int startIdx = tmpStartIdx;
         final int firstSegStartBoundaryIdx = tmpStartBoundaryIdx;
 
-        StringBuilder spokenSummary = new StringBuilder();
-        for (GemmaPageReader.Segment s : segments) {
-            if (spokenSummary.length() > 0) spokenSummary.append(' ');
-            spokenSummary.append(s.text);
-        }
-        final String fullSpokenPageText = spokenSummary.toString();
-        lastSpokenPageBookPath = bookPath;
-        lastSpokenPageNumber = pageNumber;
-        lastSpokenPageSummary = fullSpokenPageText;
-        onPageSpeechStarted(fullSpokenPageText);
+        NarratorContextTracker.get().onPageSessionStarted(
+                bookPath,
+                bookTitleHint,
+                pageNumber,
+                totalPages,
+                snapshotSegments,
+                startIdx,
+                firstSegStartBoundaryIdx,
+                voice,
+                detectedLang,
+                activeVoiceFilter);
 
-        // Kick off background lookahead of the ENTIRE next page (full JPEG + text + anti-repetition
-        // continuity + Segment 0 audio) while Edge TTS reads the current page!
-        triggerNextPagePrefetchAsync(bookPath, pageNumber, totalPages, fullSpokenPageText);
+        onPageSpeechStarted(cleanedPageText != null ? cleanedPageText : sample);
+        // Kick off parallel lookahead of upcoming pages (N+1, N+2) while streaming & speaking current page!
+        triggerNextPagePrefetchAsync(
+                bookPath,
+                pageNumber,
+                totalPages,
+                cleanedPageText != null ? cleanedPageText : sample);
 
         final float effectiveEdgeSpeed = Math.max(0.25f, Math.min(2.5f,
                 AppState.get().ttsSpeed * activeVoiceFilter.rate));
         final float effectiveEdgePitch = Math.max(0.5f, Math.min(2.0f,
                 AppState.get().ttsPitch * activeVoiceFilter.pitch));
 
-        final File cacheDir = new File(getCacheDir(), "edge_tts");
-        if (!cacheDir.exists()) {
-            cacheDir.mkdirs();
-        }
-
         final int[] alignPtr = new int[]{initialAlignPtr};
         final String synthLang = detectedLang;
-        final ExecutorService lookaheadExec = Executors.newSingleThreadExecutor();
 
         try {
-            final List<GemmaPageReader.Segment> finalSegments = segments;
-            Future<EdgeTtsClient.SynthesisResult> currentFuture = null;
-            int firstSynthIdx = startIdx;
-            while (firstSynthIdx < finalSegments.size()
-                    && (finalSegments.get(firstSynthIdx).text == null || finalSegments.get(firstSynthIdx).text.trim().isEmpty())) {
-                firstSynthIdx++;
-            }
-            if (firstSynthIdx < finalSegments.size()) {
-                final int initIdx = firstSynthIdx;
-                currentFuture = lookaheadExec.submit(
-                        new Callable<EdgeTtsClient.SynthesisResult>() {
-                            @Override
-                            public EdgeTtsClient.SynthesisResult call() throws Exception {
-                                File out = new File(cacheDir, "seg_" + sessionToken + "_" + initIdx + ".mp3");
-                                return EdgeTtsClient.synthesize(
-                                        finalSegments.get(initIdx).text,
-                                        voice,
-                                        synthLang,
-                                        effectiveEdgeSpeed,
-                                        effectiveEdgePitch,
-                                        out,
-                                        false,
-                                        cancel);
-                            }
-                        });
+            // Ensure fallback (non-streamed) segments are also queued on the parallel batch pool
+            synchronized (streamLock) {
+                for (int bi = startIdx; bi < streamedSegments.size(); bi++) {
+                    if (!preSynthMap.containsKey(bi)) {
+                        final int batchIdx = bi;
+                        final GemmaPageReader.Segment bSeg = streamedSegments.get(bi);
+                        if (bSeg != null && bSeg.text != null && !bSeg.text.trim().isEmpty()) {
+                            preSynthMap.put(batchIdx, batchSynthExec.submit(
+                                    new Callable<EdgeTtsClient.SynthesisResult>() {
+                                        @Override
+                                        public EdgeTtsClient.SynthesisResult call() throws Exception {
+                                            File out = new File(cacheDir, "seg_" + sessionToken + "_" + batchIdx + ".mp3");
+                                            return EdgeTtsClient.synthesize(
+                                                    bSeg.text,
+                                                    voice,
+                                                    synthLang,
+                                                    effectiveEdgeSpeed,
+                                                    effectiveEdgePitch,
+                                                    out,
+                                                    false,
+                                                    cancel);
+                                        }
+                                    }));
+                        }
+                    }
+                }
             }
 
             boolean prevSegWasVisual = false;
             String activePageCueTrack = pageBgMusic == null ? "" : pageBgMusic;
             float activePageCueVol = pageBgVolume;
-            for (int ps = 0; ps < firstSynthIdx && ps < finalSegments.size(); ps++) {
-                GemmaPageReader.Segment prior = finalSegments.get(ps);
-                if (prior != null && prior.text != null && !prior.text.trim().isEmpty()) {
-                    prevSegWasVisual = prior.isVisual;
-                    if (prior.bgMusic != null && !prior.bgMusic.isEmpty()) {
-                        activePageCueTrack = prior.bgMusic;
-                    }
-                    if (prior.bgVolume >= 0f) {
-                        activePageCueVol = prior.bgVolume;
+            synchronized (streamLock) {
+                for (int ps = 0; ps < startIdx && ps < streamedSegments.size(); ps++) {
+                    GemmaPageReader.Segment prior = streamedSegments.get(ps);
+                    if (prior != null && prior.text != null && !prior.text.trim().isEmpty()) {
+                        prevSegWasVisual = prior.isVisual;
+                        if (prior.bgMusic != null && !prior.bgMusic.isEmpty()) {
+                            activePageCueTrack = prior.bgMusic;
+                        }
+                        if (prior.bgVolume >= 0f) {
+                            activePageCueVol = prior.bgVolume;
+                        }
                     }
                 }
             }
 
-            for (int i = firstSynthIdx; i < finalSegments.size(); i++) {
-                if (cancel.isCancelled()) {
-                    return true;
+            int i = startIdx;
+            while (!cancel.isCancelled()) {
+                final GemmaPageReader.Segment seg;
+                synchronized (streamLock) {
+                    while (i >= streamedSegments.size() && !streamDoneHolder[0] && !cancel.isCancelled()) {
+                        try {
+                            streamLock.wait(100);
+                        } catch (InterruptedException ie) {
+                            Thread.currentThread().interrupt();
+                            break;
+                        }
+                    }
+                    if (cancel.isCancelled()) {
+                        return true;
+                    }
+                    if (i >= streamedSegments.size()) {
+                        // Stream finished and all segments played!
+                        break;
+                    }
+                    seg = streamedSegments.get(i);
                 }
-                final GemmaPageReader.Segment seg = finalSegments.get(i);
-                if (seg.text == null || seg.text.trim().isEmpty()) {
+
+                if (seg == null || seg.text == null || seg.text.trim().isEmpty()) {
+                    i++;
                     continue;
                 }
                 if (seg.bgMusic != null && !seg.bgMusic.isEmpty()) {
@@ -2099,19 +2271,11 @@ import java.util.concurrent.Future;
                 edgeResumeBookPath = bookPath;
                 edgeResumePage = pageNumber;
                 edgeResumeSegIdx = i;
-                final int segStartBoundary = (i == firstSynthIdx) ? firstSegStartBoundaryIdx : 0;
+                final int segStartBoundary = (i == startIdx) ? firstSegStartBoundaryIdx : 0;
                 edgeResumeBoundaryIdx = segStartBoundary;
+                NarratorContextTracker.get().onWordSpoken(pageNumber, i, segStartBoundary, "");
 
-                // Find the next non-empty segment index for lookahead synthesis
-                int nextNonEmpty = i + 1;
-                while (nextNonEmpty < finalSegments.size()
-                        && (finalSegments.get(nextNonEmpty).text == null || finalSegments.get(nextNonEmpty).text.trim().isEmpty())) {
-                    nextNonEmpty++;
-                }
-
-                // Infinite retry loop for both Edge TTS synthesis and MediaPlayer playback unless cancelled
                 int playAttempt = 0;
-                Future<EdgeTtsClient.SynthesisResult> nextFuture = null;
                 while (!cancel.isCancelled()) {
                     playAttempt++;
                     TTSEngine.get().setEdgePreparing(sessionToken, true);
@@ -2120,9 +2284,10 @@ import java.util.concurrent.Future;
 
                     EdgeTtsClient.SynthesisResult currentAudio = null;
                     try {
-                        if (currentFuture != null) {
-                            currentAudio = currentFuture.get();
-                            currentFuture = null;
+                        Future<EdgeTtsClient.SynthesisResult> batchFut =
+                                (playAttempt == 1) ? preSynthMap.remove(i) : null;
+                        if (batchFut != null) {
+                            currentAudio = batchFut.get();
                         } else {
                             File out = new File(cacheDir, "seg_" + sessionToken + "_" + i + "_r" + playAttempt + ".mp3");
                             currentAudio = EdgeTtsClient.synthesize(
@@ -2136,7 +2301,6 @@ import java.util.concurrent.Future;
                                     cancel);
                         }
                     } catch (Throwable synthErr) {
-                        currentFuture = null;
                         if (cancel.isCancelled()) {
                             return true;
                         }
@@ -2147,26 +2311,6 @@ import java.util.concurrent.Future;
 
                     if (cancel.isCancelled()) {
                         return true;
-                    }
-
-                    // Pre-synthesize ONLY the next segment of THIS SAME PAGE while current segment plays
-                    if (nextFuture == null && nextNonEmpty < finalSegments.size() && !cancel.isCancelled()) {
-                        final int nextIdx = nextNonEmpty;
-                        nextFuture = lookaheadExec.submit(new Callable<EdgeTtsClient.SynthesisResult>() {
-                            @Override
-                            public EdgeTtsClient.SynthesisResult call() throws Exception {
-                                File out = new File(cacheDir, "seg_" + sessionToken + "_" + nextIdx + ".mp3");
-                                return EdgeTtsClient.synthesize(
-                                        finalSegments.get(nextIdx).text,
-                                        voice,
-                                        synthLang,
-                                        effectiveEdgeSpeed,
-                                        effectiveEdgePitch,
-                                        out,
-                                        false,
-                                        cancel);
-                            }
-                        });
                     }
 
                     boolean playedOk = playEdgeAudioSegment(
@@ -2187,20 +2331,35 @@ import java.util.concurrent.Future;
                         break;
                     }
 
-                    // MediaPlayer failed (e.g. corrupted MP3 chunk) -> re-synthesize and retry indefinitely
                     LOG.d(TAG, "Edge segment playback failed, re-synthesizing segment", i, "attempt", playAttempt);
                     sleepInterruptiblyForRetry(playAttempt, cancel);
                 }
 
                 if (cancel.isCancelled()) {
-                    if (nextFuture != null) nextFuture.cancel(true);
                     return true;
                 }
                 prevSegWasVisual = seg.isVisual;
-                currentFuture = nextFuture;
+                i++;
             }
+
+            // Record complete spoken page text into rolling 10-page history & continuity summary
+            StringBuilder fullSpokenBuilder = new StringBuilder();
+            synchronized (streamLock) {
+                for (GemmaPageReader.Segment s : streamedSegments) {
+                    if (s != null && TxtUtils.isNotEmpty(s.text)) {
+                        if (fullSpokenBuilder.length() > 0) fullSpokenBuilder.append(' ');
+                        fullSpokenBuilder.append(s.text);
+                    }
+                }
+            }
+            String fullSpokenPageText = fullSpokenBuilder.toString();
+            lastSpokenPageBookPath = bookPath;
+            lastSpokenPageNumber = pageNumber;
+            lastSpokenPageSummary = fullSpokenPageText;
+            NarratorContextTracker.get().recordCompletedOrBackfilledPage(bookPath, pageNumber, fullSpokenPageText);
         } finally {
-            lookaheadExec.shutdownNow();
+            gemmaStreamExec.shutdownNow();
+            batchSynthExec.shutdownNow();
             if (!cancel.isCancelled()) {
                 resetEdgeResumeState();
             }
@@ -2223,6 +2382,53 @@ import java.util.concurrent.Future;
         TTSEngine.get().stopEdgePlayback();
         playPage("", pageNumber + 1, null);
         return true;
+    }
+
+    private void backfillPreviousTenPagesForLiveContext(String bookPath, int currentPage0) {
+        if (TxtUtils.isEmpty(bookPath) || currentPage0 <= 0) {
+            return;
+        }
+        try {
+            int startP = Math.max(0, currentPage0 - NarratorContextTracker.MAX_PREVIOUS_PAGES);
+            boolean needAny = false;
+            for (int p = startP; p < currentPage0; p++) {
+                if (!NarratorContextTracker.get().hasRecordedPage(bookPath, p)) {
+                    needAny = true;
+                    break;
+                }
+            }
+            if (!needAny) {
+                return;
+            }
+            CodecDocument dc = getDC();
+            if (dc == null) {
+                return;
+            }
+            for (int p = startP; p < currentPage0; p++) {
+                if (NarratorContextTracker.get().hasRecordedPage(bookPath, p)) {
+                    continue;
+                }
+                String extracted = "";
+                synchronized (dcLock) {
+                    if (p < 0 || p >= dc.getPageCount()) {
+                        continue;
+                    }
+                    CodecPage cp = dc.getPage(p);
+                    if (cp != null) {
+                        try {
+                            String raw = TxtUtils.replaceHTMLforTTS(cp.getPageHTML());
+                            extracted = AppState.get().ttsCleanText ? TtsTextCleaner.clean(raw) : raw;
+                        } finally {
+                            cp.recycle();
+                        }
+                    }
+                }
+                if (TxtUtils.isNotEmpty(extracted)) {
+                    NarratorContextTracker.get().recordCompletedOrBackfilledPage(bookPath, p, extracted);
+                }
+            }
+        } catch (Throwable ignored) {
+        }
     }
 
     private void sleepInterruptiblyForRetry(int attempt, EdgeTtsClient.CancelCheck cancel) {
@@ -2326,6 +2532,12 @@ import java.util.concurrent.Future;
                         && boundaries.get(wbIdxHolder[0]).offsetMs <= posMs) {
                     int curWbIdx = wbIdxHolder[0]++;
                     edgeResumeBoundaryIdx = curWbIdx;
+                    EdgeTtsClient.WordBoundary wbItem = boundaries.get(curWbIdx);
+                    NarratorContextTracker.get().onWordSpoken(
+                            pageNumber,
+                            segIdx,
+                            curWbIdx,
+                            wbItem != null ? wbItem.text : "");
                     int match = (wbMappedIndices != null && curWbIdx < wbMappedIndices.length)
                             ? wbMappedIndices[curWbIdx]
                             : -1;

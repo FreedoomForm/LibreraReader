@@ -578,4 +578,167 @@ public class TtsMarkerAndVoiceFilterTest {
         assertEquals("detective_mystery",
                 NarratorMusicCatalog.inferFallbackTrackFromTextAndPrompt("Улики указывали на убийство", "Шерлок Холмс"));
     }
+
+    @Test
+    public void incrementalSsePageStreamParser_emitsHeaderAndSegmentsInRealtimeBeforeStreamCompletes() throws Exception {
+        final List<String> events = new ArrayList<String>();
+        final List<GemmaPageReader.Segment> realtimeSegments = new ArrayList<GemmaPageReader.Segment>();
+
+        GemmaPageReader.IncrementalPageStreamParser parser = new GemmaPageReader.IncrementalPageStreamParser(
+                "Albert Einstein warm voice",
+                new GemmaPageReader.StreamListener() {
+                    @Override
+                    public void onHeaderReady(
+                            String languageCode,
+                            String recommendedVoice,
+                            VoiceFilterEngine.Params vf,
+                            String bgMusic,
+                            float bgVolume) {
+                        events.add("HEADER:" + languageCode + ":" + recommendedVoice + ":" + bgMusic);
+                    }
+
+                    @Override
+                    public void onSegmentReady(int index, GemmaPageReader.Segment segment) {
+                        events.add("SEG:" + index + ":" + segment.text + ":" + segment.bgMusic);
+                        realtimeSegments.add(segment);
+                    }
+                });
+
+        // Simulate realistic SSE token chunks arriving from :streamGenerateContent?alt=sse
+        String[] sseLines = new String[]{
+                "data: {\"candidates\":[{\"content\":{\"parts\":[{\"thought\":true,\"text\":\"Thinking...\"}]}}]}",
+                "data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"{\\\"languageCode\\\":\\\"ru\\\",\\\"recommendedVoice\\\":\\\"de-DE-FlorianMultilingualNeural\\\",\"}]}}]}",
+                "data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"\\\"bgMusic\\\":\\\"contemplative_piano\\\",\\\"bgVolume\\\":0.19,\\\"segments\\\":[\"}]}}]}",
+                "data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"{\\\"kind\\\":\\\"text\\\",\\\"text\\\":\\\"Представьте себе луч света в лифте.\\\",\\\"box\\\":[100,100,200,900]}\"}]}}]}",
+                "data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\",{\\\"kind\\\":\\\"visual\\\",\\\"text\\\":\\\"На схеме показана траектория фотона.\\\",\"}]}}]}",
+                "data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"\\\"box\\\":[220,100,480,900],\\\"bgMusic\\\":\\\"cosmic_scifi\\\",\\\"bgVolume\\\":0.22}]\"}]}}]}",
+                "data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"}\"}]}}]}"
+        };
+
+        // Feed only up to the end of Segment 0 (while Segment 1 hasn't even started!)
+        parser.feedSseDataLine(sseLines[0]);
+        parser.feedSseDataLine(sseLines[1]);
+        assertEquals("No event before segments array opens", 0, events.size());
+
+        parser.feedSseDataLine(sseLines[2]);
+        assertEquals("Header must emit immediately as soon as \"segments\":[ opens!", 1, events.size());
+        assertEquals("HEADER:ru:de-DE-FlorianMultilingualNeural:contemplative_piano", events.get(0));
+
+        parser.feedSseDataLine(sseLines[3]);
+        assertEquals("Segment 0 must emit immediately before Segment 1 arrives!", 2, events.size());
+        assertEquals("Представьте себе луч света в лифте.", realtimeSegments.get(0).text);
+        assertEquals("contemplative_piano", realtimeSegments.get(0).bgMusic);
+
+        // Partial Segment 1 should NOT emit prematurely
+        parser.feedSseDataLine(sseLines[4]);
+        assertEquals(2, events.size());
+
+        // Closing brace of Segment 1 emits Segment 1 immediately
+        parser.feedSseDataLine(sseLines[5]);
+        assertEquals(3, events.size());
+        assertTrue(realtimeSegments.get(1).isVisual);
+        assertEquals("cosmic_scifi", realtimeSegments.get(1).bgMusic);
+
+        parser.feedSseDataLine(sseLines[6]);
+        GemmaPageReader.PageResult finalRes = parser.buildFinalResult();
+        assertNotNull(finalRes);
+        assertEquals(2, finalRes.segments.size());
+        assertEquals("ru", finalRes.languageCode);
+    }
+
+    @Test
+    public void liveVoiceConversation_systemPromptHasPersonaPrevious10PagesAndExactStopWordAndMicLockControlsBargeIn() {
+        NarratorContextTracker tracker = NarratorContextTracker.get();
+        tracker.resetForTesting();
+
+        // Populate 12 prior pages (pages 0..11) to verify rolling 10-page window keeps exactly pages 2..11 when on page 12!
+        for (int p = 0; p < 12; p++) {
+            tracker.recordCompletedOrBackfilledPage(
+                    "/books/relativity.epub",
+                    p,
+                    "Содержание прочитанной страницы номер " + (p + 1) + " о пространстве и времени.");
+        }
+
+        List<GemmaPageReader.Segment> page12Segs = Arrays.asList(
+                new GemmaPageReader.Segment(false, "Первый абзац тринадцатой страницы уже полностью прочитан.", null),
+                new GemmaPageReader.Segment(false, "Теперь мы подходим к ключевому мысленному эксперименту с поездом и молнией.", null),
+                new GemmaPageReader.Segment(false, "А этот финальный абзац ещё не был озвучен чтецом.", null));
+
+        tracker.onPageSessionStarted(
+                "/books/relativity.epub",
+                "Эйнштейн — Физика и реальность",
+                12, // 0-based -> Page 13
+                120,
+                page12Segs,
+                0,
+                0,
+                "de-DE-FlorianMultilingualNeural",
+                "ru",
+                VoiceFilterEngine.Params.NEUTRAL);
+
+        // Simulate narration stopping mid-sentence on Segment #1, word index 4 ("ключевому")
+        tracker.onWordSpoken(12, 1, 4, "ключевому");
+
+        NarratorContextTracker.StopSnapshot snap = tracker.captureSnapshot(12, 120, "");
+        assertEquals(10, snap.previousTenPages.size());
+        assertEquals(2, snap.previousTenPages.get(0).pageNumber0);  // Page 3
+        assertEquals(11, snap.previousTenPages.get(9).pageNumber0); // Page 12
+        assertEquals("ключевому", snap.lastSpokenWord);
+        assertTrue(snap.spokenSoFarOnCurrentPage.contains("Первый абзац тринадцатой страницы"));
+        assertTrue(snap.spokenSoFarOnCurrentPage.contains("Теперь мы подходим к ключевому"));
+        assertFalse(snap.spokenSoFarOnCurrentPage.contains("эксперименту с поездом"));
+        assertTrue(snap.unreadRemainderOnCurrentPage.contains("мысленному эксперименту с поездом"));
+        assertTrue(snap.unreadRemainderOnCurrentPage.contains("финальный абзац ещё не был озвучен"));
+
+        String sysPrompt = NarratorContextTracker.buildLiveConversationSystemPrompt(
+                "Альберт Эйнштейн",
+                "Говори тепло, с лёгкой доброй иронией великого физика, объясняя сложные идеи на пальцах.",
+                snap);
+
+        assertTrue("System prompt must contain active persona name & style",
+                sysPrompt.contains("Альберт Эйнштейн") && sysPrompt.contains("великого физика"));
+        assertTrue("System prompt must include the rolling previous 10 pages (Pages 3..12) and exclude Page 1",
+                sysPrompt.contains("[Page 3]:") && sysPrompt.contains("[Page 12]:") && !sysPrompt.contains("[Page 1]:"));
+        assertTrue("System prompt must pinpoint exact stop page, segment, word, spoken text, and unread remainder",
+                sysPrompt.contains("Current Page: 13 of 120")
+                        && sysPrompt.contains("ключевому")
+                        && sysPrompt.contains("Первый абзац тринадцатой страницы")
+                        && sysPrompt.contains("мысленному эксперименту с поездом"));
+
+        // Verify Lock Microphone ("Заблокировать микрофон") barge-in contract:
+        // - Unlocked (false): speaking while Gemma is SPEAKING or THINKING immediately barges in (true)
+        assertTrue(GemmaLiveTalkController.shouldBargeInOnGemmaSpeech(
+                GemmaLiveTalkController.State.SPEAKING, false, true));
+        assertTrue(GemmaLiveTalkController.shouldBargeInOnGemmaSpeech(
+                GemmaLiveTalkController.State.THINKING, false, true));
+        // - Locked (true): speaking while Gemma is SPEAKING or THINKING does NOT interrupt Gemma (false)!
+        assertFalse(GemmaLiveTalkController.shouldBargeInOnGemmaSpeech(
+                GemmaLiveTalkController.State.SPEAKING, true, true));
+        assertFalse(GemmaLiveTalkController.shouldBargeInOnGemmaSpeech(
+                GemmaLiveTalkController.State.THINKING, true, true));
+        // - Idle / Listening or silence never triggers barge-in
+        assertFalse(GemmaLiveTalkController.shouldBargeInOnGemmaSpeech(
+                GemmaLiveTalkController.State.LISTENING, false, true));
+        assertFalse(GemmaLiveTalkController.shouldBargeInOnGemmaSpeech(
+                GemmaLiveTalkController.State.SPEAKING, false, false));
+
+        // Verify real-time clause splitter for low-latency Edge TTS synthesis
+        StringBuilder streamBuf = new StringBuilder("Отличный вопрос, мой друг! Давай разберём этот момент прямо здесь");
+        List<String> clauses1 = GemmaLiveTalkController.drainSpeakableClauses(streamBuf, false);
+        assertEquals(1, clauses1.size());
+        assertEquals("Отличный вопрос, мой друг!", clauses1.get(0));
+        assertEquals("Давай разберём этот момент прямо здесь", streamBuf.toString().trim());
+
+        List<String> clausesTail = GemmaLiveTalkController.drainSpeakableClauses(streamBuf, true);
+        assertEquals(1, clausesTail.size());
+        assertEquals("Давай разберём этот момент прямо здесь", clausesTail.get(0));
+
+        // Verify 16kHz mono PCM -> RIFF WAV framing
+        byte[] wav = GemmaLiveTalkController.wrapPcm16kMonoAsWav(new byte[3200]);
+        assertEquals(3244, wav.length);
+        assertEquals('R', wav[0]);
+        assertEquals('I', wav[1]);
+        assertEquals('F', wav[2]);
+        assertEquals('F', wav[3]);
+    }
 }

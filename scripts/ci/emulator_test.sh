@@ -341,6 +341,24 @@ snap "12c_tts_tap_placed_marker"
 tap_id "ttsPlay"
 sleep 3
 
+# 12d: Verify Live Voice Talk button right next to Play pauses narrator, opens Live Strip, and toggles Lock Microphone!
+adb shell pm grant "$PKG" android.permission.RECORD_AUDIO 2>/dev/null || true
+tap_id "ttsLiveTalkBtn"
+sleep 2
+snap "12d_live_talk_listening_strip"
+if ! grep -q "ttsMicLockBtn" uidump.xml; then
+  echo "::error::LIVE TALK STRIP OR LOCK MICROPHONE BUTTON NOT RENDERED AFTER TAPPING ttsLiveTalkBtn"
+  exit 1
+fi
+tap_id "ttsMicLockBtn"
+sleep 1
+snap "12e_live_talk_mic_locked"
+tap_id "ttsMicLockBtn"
+sleep 1
+# Tap Play to exit Live Talk and seamlessly resume book narration!
+tap_id "ttsPlay"
+sleep 3
+
 # 13: Bookmarks modal via quick bookmark icon + add bookmark so a populated bookmark card is rendered!
 tap_id "ttsQuickBookmark"
 sleep 2

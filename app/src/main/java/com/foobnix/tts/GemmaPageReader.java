@@ -27,7 +27,24 @@ public final class GemmaPageReader {
     public static final String MODEL_ID = "gemma-4-26b-a4b-it";
     private static final String ENDPOINT =
             "https://generativelanguage.googleapis.com/v1beta/models/" + MODEL_ID + ":generateContent";
+    private static final String STREAM_ENDPOINT =
+            "https://generativelanguage.googleapis.com/v1beta/models/" + MODEL_ID + ":streamGenerateContent?alt=sse";
     private static final MediaType JSON_MEDIA = MediaType.parse("application/json; charset=utf-8");
+
+    public interface StreamListener {
+        void onHeaderReady(
+                String languageCode,
+                String recommendedVoice,
+                VoiceFilterEngine.Params voiceFilter,
+                String bgMusic,
+                float bgVolume);
+
+        void onSegmentReady(int index, Segment segment);
+    }
+
+    public static OkHttpClient getSharedHttpClient() {
+        return HTTP_CLIENT;
+    }
 
     private static final OkHttpClient HTTP_CLIENT = new OkHttpClient.Builder()
             .connectTimeout(15, TimeUnit.SECONDS)
@@ -191,6 +208,578 @@ public final class GemmaPageReader {
             return true;
         }
         return TtsPageDiskCache.hasGemmaPage(diskKey);
+    }
+
+    private static void emitCachedResultToStreamListener(PageResult res, StreamListener listener) {
+        if (res == null || listener == null) {
+            return;
+        }
+        listener.onHeaderReady(
+                res.languageCode,
+                res.recommendedVoice,
+                res.voiceFilter,
+                res.bgMusic,
+                res.bgVolume);
+        for (int i = 0; i < res.segments.size(); i++) {
+            listener.onSegmentReady(i, res.segments.get(i));
+        }
+    }
+
+    /**
+     * Incremental SSE parser state for {@code :streamGenerateContent?alt=sse} JSON output.
+     * Emits {@link StreamListener#onHeaderReady} as soon as the header fields precede {@code "segments":[}
+     * and {@link StreamListener#onSegmentReady} immediately as each segment {@code {...}} closes,
+     * so Edge TTS starts synthesizing Segment 0 while Gemma is still streaming Segments 1..N!
+     */
+    static final class IncrementalPageStreamParser {
+        private final String customPrompt;
+        private final StreamListener listener;
+        private final StringBuilder rawJsonAccum = new StringBuilder(4096);
+        private boolean headerEmitted = false;
+        private String headerLang = "";
+        private String headerVoice = "";
+        private String headerBgMusic = "";
+        private float headerBgVolume = 0.18f;
+        private VoiceFilterEngine.Params headerFilter = VoiceFilterEngine.Params.NEUTRAL;
+        private int segmentsArrayBodyStart = -1;
+        private int scanPos = -1;
+        private final List<Segment> emittedSegments = new ArrayList<Segment>();
+
+        IncrementalPageStreamParser(String customPrompt, StreamListener listener) {
+            this.customPrompt = customPrompt == null ? "" : customPrompt.trim();
+            this.listener = listener;
+            if (!this.customPrompt.isEmpty()) {
+                this.headerFilter = VoiceFilterEngine.Params.inferFromPrompt(this.customPrompt);
+            }
+        }
+
+        void feedSseDataLine(String sseLine) {
+            if (sseLine == null) {
+                return;
+            }
+            String trimmed = sseLine.trim();
+            if (!trimmed.startsWith("data:")) {
+                return;
+            }
+            String payload = trimmed.substring(5).trim();
+            if (payload.isEmpty() || "[DONE]".equals(payload)) {
+                return;
+            }
+            String delta = extractTextDeltaFromSsePayload(payload);
+            if (delta != null && !delta.isEmpty()) {
+                feedJsonTextDelta(delta);
+            }
+        }
+
+        static String extractTextDeltaFromSsePayload(String jsonPayload) {
+            try {
+                JSONObject root = new JSONObject(jsonPayload);
+                JSONArray candidates = root.optJSONArray("candidates");
+                if (candidates == null || candidates.length() == 0) {
+                    return "";
+                }
+                JSONObject first = candidates.optJSONObject(0);
+                if (first == null) return "";
+                JSONObject content = first.optJSONObject("content");
+                if (content == null) return "";
+                JSONArray parts = content.optJSONArray("parts");
+                if (parts == null) return "";
+                StringBuilder sb = new StringBuilder();
+                for (int i = 0; i < parts.length(); i++) {
+                    JSONObject p = parts.optJSONObject(i);
+                    if (p == null || p.optBoolean("thought", false)) {
+                        continue;
+                    }
+                    String t = p.optString("text", "");
+                    if (!t.isEmpty()) {
+                        sb.append(t);
+                    }
+                }
+                return sb.toString();
+            } catch (Throwable ignored) {
+                return "";
+            }
+        }
+
+        void feedJsonTextDelta(String delta) {
+            if (delta == null || delta.isEmpty()) {
+                return;
+            }
+            rawJsonAccum.append(delta);
+            if (!headerEmitted) {
+                int segKeyPos = findTopLevelKeyIndex(rawJsonAccum, "segments");
+                if (segKeyPos >= 0) {
+                    int bracketPos = findArrayOpenAfterKey(rawJsonAccum, segKeyPos + 10);
+                    if (bracketPos >= 0) {
+                        parseHeaderBeforeSegments(rawJsonAccum.substring(0, segKeyPos));
+                        headerEmitted = true;
+                        segmentsArrayBodyStart = bracketPos + 1;
+                        scanPos = segmentsArrayBodyStart;
+                        if (listener != null) {
+                            listener.onHeaderReady(
+                                    headerLang,
+                                    headerVoice,
+                                    headerFilter,
+                                    headerBgMusic,
+                                    headerBgVolume);
+                        }
+                    }
+                }
+            }
+            if (headerEmitted && scanPos >= 0) {
+                scanCompleteSegmentObjects();
+            }
+        }
+
+        private void parseHeaderBeforeSegments(String prefix) {
+            int firstBrace = prefix.indexOf('{');
+            if (firstBrace < 0) {
+                return;
+            }
+            String body = prefix.substring(firstBrace).trim();
+            while (body.endsWith(",")) {
+                body = body.substring(0, body.length() - 1).trim();
+            }
+            String closed = body + "}";
+            try {
+                JSONObject obj = new JSONObject(closed);
+                headerLang = obj.optString("languageCode", "");
+                headerVoice = obj.optString("recommendedVoice", "");
+                headerBgMusic = NarratorMusicCatalog.normalizeTrackId(obj.optString("bgMusic", ""));
+                headerBgVolume = NarratorMusicCatalog.clampCueVolume(obj.optDouble("bgVolume", -1.0), 0.18f);
+                VoiceFilterEngine.Params parsedFilter = VoiceFilterEngine.Params.fromJson(obj.optJSONObject("voiceFilter"));
+                if (parsedFilter != null && (!parsedFilter.isNeutral() || customPrompt.isEmpty())) {
+                    headerFilter = parsedFilter;
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+
+        private void scanCompleteSegmentObjects() {
+            final int len = rawJsonAccum.length();
+            int i = scanPos;
+            while (i < len) {
+                while (i < len) {
+                    char c = rawJsonAccum.charAt(i);
+                    if (c == ' ' || c == '\n' || c == '\r' || c == '\t' || c == ',') {
+                        i++;
+                    } else {
+                        break;
+                    }
+                }
+                if (i >= len) {
+                    scanPos = i;
+                    return;
+                }
+                char startChar = rawJsonAccum.charAt(i);
+                if (startChar == ']') {
+                    scanPos = len;
+                    return;
+                }
+                if (startChar != '{') {
+                    i++;
+                    scanPos = i;
+                    continue;
+                }
+                int objStart = i;
+                int depth = 0;
+                boolean inString = false;
+                boolean escaped = false;
+                int objEnd = -1;
+                for (int j = objStart; j < len; j++) {
+                    char ch = rawJsonAccum.charAt(j);
+                    if (inString) {
+                        if (escaped) {
+                            escaped = false;
+                        } else if (ch == '\\') {
+                            escaped = true;
+                        } else if (ch == '"') {
+                            inString = false;
+                        }
+                    } else {
+                        if (ch == '"') {
+                            inString = true;
+                        } else if (ch == '{') {
+                            depth++;
+                        } else if (ch == '}') {
+                            depth--;
+                            if (depth == 0) {
+                                objEnd = j;
+                                break;
+                            }
+                        }
+                    }
+                }
+                if (objEnd < 0) {
+                    scanPos = objStart;
+                    return;
+                }
+                String segJson = rawJsonAccum.substring(objStart, objEnd + 1);
+                scanPos = objEnd + 1;
+                i = scanPos;
+                emitParsedSegmentObject(segJson);
+            }
+        }
+
+        private void emitParsedSegmentObject(String segJson) {
+            try {
+                JSONObject s = new JSONObject(segJson);
+                String text = s.optString("text", "").trim();
+                if (text.isEmpty()) {
+                    return;
+                }
+                String kind = s.optString("kind", "text").trim().toLowerCase(Locale.US);
+                boolean isVisual = "visual".equals(kind) || "image".equals(kind) || "figure".equals(kind);
+                RectF rect = parseBox(s.optJSONArray("box"));
+                String segMusic = NarratorMusicCatalog.normalizeTrackId(s.optString("bgMusic", ""));
+                double rawSegVol = s.optDouble("bgVolume", -1.0);
+                float segVol = rawSegVol < 0.0 ? -1f : NarratorMusicCatalog.clampCueVolume(rawSegVol, headerBgVolume);
+                if (headerBgMusic.isEmpty() && !segMusic.isEmpty()) {
+                    headerBgMusic = segMusic;
+                }
+                if (emittedSegments.isEmpty() && !headerBgMusic.isEmpty() && segMusic.isEmpty()) {
+                    segMusic = headerBgMusic;
+                    if (segVol < 0f) {
+                        segVol = headerBgVolume;
+                    }
+                }
+                Segment candidate = new Segment(isVisual, text, rect, segMusic, segVol);
+                if (!emittedSegments.isEmpty()) {
+                    Segment prev = emittedSegments.get(emittedSegments.size() - 1);
+                    if (prev.isVisual && !candidate.isVisual && isShortCaptionCoveredByVisual(candidate, prev)) {
+                        return;
+                    }
+                }
+                int idx = emittedSegments.size();
+                emittedSegments.add(candidate);
+                if (listener != null) {
+                    listener.onSegmentReady(idx, candidate);
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+
+        private static int findTopLevelKeyIndex(CharSequence s, String keyName) {
+            final int len = s.length();
+            final String quoted = "\"" + keyName + "\"";
+            boolean inString = false;
+            boolean escaped = false;
+            int braceDepth = 0;
+            for (int i = 0; i < len; i++) {
+                char ch = s.charAt(i);
+                if (inString) {
+                    if (escaped) {
+                        escaped = false;
+                    } else if (ch == '\\') {
+                        escaped = true;
+                    } else if (ch == '"') {
+                        inString = false;
+                    }
+                } else {
+                    if (ch == '{') {
+                        braceDepth++;
+                    } else if (ch == '}') {
+                        braceDepth = Math.max(0, braceDepth - 1);
+                    } else if (ch == '"' && braceDepth == 1) {
+                        if (i + quoted.length() <= len) {
+                            boolean match = true;
+                            for (int k = 0; k < quoted.length(); k++) {
+                                if (s.charAt(i + k) != quoted.charAt(k)) {
+                                    match = false;
+                                    break;
+                                }
+                            }
+                            if (match) {
+                                return i;
+                            }
+                        }
+                        inString = true;
+                    } else if (ch == '"') {
+                        inString = true;
+                    }
+                }
+            }
+            return -1;
+        }
+
+        private static int findArrayOpenAfterKey(CharSequence s, int fromIdx) {
+            final int len = s.length();
+            boolean sawColon = false;
+            for (int i = Math.max(0, fromIdx); i < len; i++) {
+                char c = s.charAt(i);
+                if (c == ':') {
+                    sawColon = true;
+                } else if (sawColon && c == '[') {
+                    return i;
+                } else if (c != ' ' && c != '\n' && c != '\r' && c != '\t') {
+                    if (!sawColon && c != '"') {
+                        return -1;
+                    }
+                }
+            }
+            return -1;
+        }
+
+        PageResult buildFinalResult() {
+            PageResult fullParsed = parseJsonRootObject(stripJsonFences(rawJsonAccum.toString()), customPrompt);
+            if (fullParsed != null && !fullParsed.segments.isEmpty()) {
+                if (!headerEmitted && listener != null) {
+                    listener.onHeaderReady(
+                            fullParsed.languageCode,
+                            fullParsed.recommendedVoice,
+                            fullParsed.voiceFilter,
+                            fullParsed.bgMusic,
+                            fullParsed.bgVolume);
+                }
+                if (listener != null && emittedSegments.size() < fullParsed.segments.size()) {
+                    for (int idx = emittedSegments.size(); idx < fullParsed.segments.size(); idx++) {
+                        listener.onSegmentReady(idx, fullParsed.segments.get(idx));
+                    }
+                }
+                return fullParsed;
+            }
+            if (!emittedSegments.isEmpty()) {
+                return new PageResult(
+                        headerLang,
+                        headerVoice,
+                        headerFilter,
+                        headerBgMusic,
+                        headerBgVolume,
+                        new ArrayList<Segment>(emittedSegments));
+            }
+            return null;
+        }
+
+        int getEmittedSegmentCount() {
+            return emittedSegments.size();
+        }
+    }
+
+    /**
+     * Real-time SSE streaming version of {@link #analyzePage}: connects to
+     * {@code :streamGenerateContent?alt=sse} and fires {@link StreamListener#onSegmentReady}
+     * immediately as each segment arrives, eliminating full-page waiting in normal reader mode!
+     * Automatically caches the completed {@link PageResult} on disk & memory.
+     */
+    public static PageResult analyzePageStreaming(
+            final String apiKey,
+            final String bookPath,
+            final int pageNumber,
+            final byte[] pageJpegBytes,
+            final String rawText,
+            final String configuredVoice,
+            final String customPrompt,
+            final String previousPageSpokenSummary,
+            final StreamListener listener,
+            final EdgeTtsClient.CancelCheck cancel) throws IOException {
+
+        if (cancel != null && cancel.isCancelled()) {
+            throw new CancelledException();
+        }
+
+        final String trimmedText = rawText == null ? "" : rawText.trim();
+        final String safeText = trimmedText.length() > 9000 ? trimmedText.substring(0, 9000) : trimmedText;
+        final String safePrompt = customPrompt == null ? "" : customPrompt.trim();
+        final String diskKey = TtsPageDiskCache.buildGemmaKey(bookPath, pageNumber, safeText, safePrompt);
+
+        PageResult memHit = memCache.get(diskKey);
+        if (memHit != null && !memHit.segments.isEmpty()) {
+            emitCachedResultToStreamListener(memHit, listener);
+            return memHit;
+        }
+
+        PageResult diskCached = TtsPageDiskCache.getGemmaPage(diskKey);
+        if (diskCached != null && !diskCached.segments.isEmpty()) {
+            LOG.d("GemmaPageReader streaming disk cache HIT for page", pageNumber);
+            memCache.put(diskKey, diskCached);
+            emitCachedResultToStreamListener(diskCached, listener);
+            return diskCached;
+        }
+
+        if (apiKey == null || apiKey.trim().isEmpty()) {
+            throw new AuthException("Gemini API key is empty");
+        }
+
+        InFlightCall existing = inFlightCalls.get(diskKey);
+        if (existing != null) {
+            LOG.d("GemmaPageReader streaming joining in-flight prefetch for page", pageNumber);
+            while (existing.latch.getCount() > 0) {
+                if (cancel != null && cancel.isCancelled()) {
+                    throw new CancelledException();
+                }
+                try {
+                    if (existing.latch.await(120, TimeUnit.MILLISECONDS)) {
+                        break;
+                    }
+                } catch (InterruptedException ie) {
+                    Thread.currentThread().interrupt();
+                    throw new CancelledException();
+                }
+            }
+            if (existing.result != null && !existing.result.segments.isEmpty()) {
+                emitCachedResultToStreamListener(existing.result, listener);
+                return existing.result;
+            }
+        }
+
+        final InFlightCall myCall = new InFlightCall();
+        InFlightCall raced = inFlightCalls.putIfAbsent(diskKey, myCall);
+        if (raced != null) {
+            while (raced.latch.getCount() > 0) {
+                if (cancel != null && cancel.isCancelled()) {
+                    throw new CancelledException();
+                }
+                try {
+                    if (raced.latch.await(120, TimeUnit.MILLISECONDS)) {
+                        break;
+                    }
+                } catch (InterruptedException ie) {
+                    Thread.currentThread().interrupt();
+                    throw new CancelledException();
+                }
+            }
+            if (raced.result != null && !raced.result.segments.isEmpty()) {
+                emitCachedResultToStreamListener(raced.result, listener);
+                return raced.result;
+            }
+        }
+
+        try {
+            final String requestJson = buildRequestJson(
+                    pageJpegBytes, safeText, configuredVoice, safePrompt, previousPageSpokenSummary);
+            final String cleanKey = apiKey.trim();
+
+            int attempt = 0;
+            while (true) {
+                if (cancel != null && cancel.isCancelled()) {
+                    throw new CancelledException();
+                }
+                attempt++;
+                final AtomicReference<Call> callRef = new AtomicReference<Call>();
+                final IncrementalPageStreamParser streamParser =
+                        new IncrementalPageStreamParser(safePrompt, listener);
+                try {
+                    Request req = new Request.Builder()
+                            .url(STREAM_ENDPOINT)
+                            .header("Content-Type", "application/json")
+                            .header("Accept", "text/event-stream")
+                            .header("x-goog-api-key", cleanKey)
+                            .post(RequestBody.create(JSON_MEDIA, requestJson))
+                            .build();
+
+                    Call call = HTTP_CLIENT.newCall(req);
+                    callRef.set(call);
+
+                    final boolean[] callFinished = new boolean[]{false};
+                    if (cancel != null) {
+                        Thread watcher = new Thread(new Runnable() {
+                            @Override
+                            public void run() {
+                                while (!callFinished[0]) {
+                                    if (cancel.isCancelled()) {
+                                        Call c = callRef.get();
+                                        if (c != null) {
+                                            c.cancel();
+                                        }
+                                        return;
+                                    }
+                                    try {
+                                        Thread.sleep(100);
+                                    } catch (InterruptedException ignored) {
+                                        return;
+                                    }
+                                }
+                            }
+                        }, "gemma-stream-cancel-watch");
+                        watcher.start();
+                    }
+
+                    int statusCode;
+                    String errorBody = "";
+                    try (Response resp = call.execute()) {
+                        statusCode = resp.code();
+                        if (statusCode >= 200 && statusCode < 300 && resp.body() != null) {
+                            okio.BufferedSource source = resp.body().source();
+                            while (!source.exhausted()) {
+                                if (cancel != null && cancel.isCancelled()) {
+                                    throw new CancelledException();
+                                }
+                                String line = source.readUtf8Line();
+                                if (line != null) {
+                                    streamParser.feedSseDataLine(line);
+                                }
+                            }
+                        } else {
+                            errorBody = resp.body() != null ? resp.body().string() : "";
+                        }
+                    } finally {
+                        callFinished[0] = true;
+                    }
+
+                    if (cancel != null && cancel.isCancelled()) {
+                        throw new CancelledException();
+                    }
+
+                    if (statusCode >= 200 && statusCode < 300) {
+                        PageResult parsed = streamParser.buildFinalResult();
+                        if (parsed != null && !parsed.segments.isEmpty()) {
+                            memCache.put(diskKey, parsed);
+                            TtsPageDiskCache.putGemmaPage(diskKey, parsed);
+                            myCall.result = parsed;
+                            return parsed;
+                        }
+                        if (attempt >= 3) {
+                            throw new IOException("Gemma SSE stream returned empty segments");
+                        }
+                    } else if (statusCode == 400 || statusCode == 401 || statusCode == 403 || statusCode == 404) {
+                        throw new AuthException("Gemini API error (" + statusCode + "): " + extractApiError(errorBody));
+                    } else {
+                        LOG.d("GemmaPageReader SSE retryable HTTP", statusCode, "attempt", attempt);
+                    }
+                } catch (AuthException ae) {
+                    myCall.error = ae;
+                    throw ae;
+                } catch (CancelledException ce) {
+                    myCall.error = ce;
+                    throw ce;
+                } catch (IOException ioe) {
+                    if (cancel != null && cancel.isCancelled()) {
+                        CancelledException ce = new CancelledException();
+                        myCall.error = ce;
+                        throw ce;
+                    }
+                    if (streamParser.getEmittedSegmentCount() > 0) {
+                        PageResult partial = streamParser.buildFinalResult();
+                        if (partial != null && !partial.segments.isEmpty()) {
+                            myCall.result = partial;
+                            return partial;
+                        }
+                    }
+                    LOG.d("GemmaPageReader SSE network/retryable error attempt", attempt, ioe.getMessage());
+                }
+
+                long delayMs = Math.min(10_000L, 1_500L * (1L << Math.min(attempt - 1, 3)));
+                long end = System.currentTimeMillis() + delayMs;
+                while (System.currentTimeMillis() < end) {
+                    if (cancel != null && cancel.isCancelled()) {
+                        CancelledException ce = new CancelledException();
+                        myCall.error = ce;
+                        throw ce;
+                    }
+                    try {
+                        Thread.sleep(150);
+                    } catch (InterruptedException ie) {
+                        Thread.currentThread().interrupt();
+                        CancelledException ce = new CancelledException();
+                        myCall.error = ce;
+                        throw ce;
+                    }
+                }
+            }
+        } finally {
+            myCall.latch.countDown();
+            inFlightCalls.remove(diskKey, myCall);
+        }
     }
 
     public static PageResult analyzePage(
