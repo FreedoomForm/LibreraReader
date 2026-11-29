@@ -976,11 +976,22 @@ public class TtsMarkerAndVoiceFilterTest {
 
     @Test
     public void bookmarksGroupingAndPointerHeader_groupsSamePageAndFormatsTopPointerBanner() {
-        com.foobnix.model.AppBookmark b1 = new com.foobnix.model.AppBookmark("/book.pdf", "First note on p.5", 0.25f);
+        com.foobnix.model.AppBookmark b1 = new com.foobnix.model.AppBookmark();
+        b1.path = "/book.pdf";
+        b1.text = "First note on p.5";
+        b1.p = 0.25f;
         b1.ptr = "«…рассмотрим сумму двух векторов ▸скорости…»";
-        com.foobnix.model.AppBookmark b2 = new com.foobnix.model.AppBookmark("/book.pdf", "💬 AI dialogue on p.5", 0.25f);
+
+        com.foobnix.model.AppBookmark b2 = new com.foobnix.model.AppBookmark();
+        b2.path = "/book.pdf";
+        b2.text = "💬 AI dialogue on p.5";
+        b2.p = 0.25f;
         b2.ptr = "«…перейдём к матрице поворота…»";
-        com.foobnix.model.AppBookmark b3 = new com.foobnix.model.AppBookmark("/book.pdf", "Note on p.2", 0.10f);
+
+        com.foobnix.model.AppBookmark b3 = new com.foobnix.model.AppBookmark();
+        b3.path = "/book.pdf";
+        b3.text = "Note on p.2";
+        b3.p = 0.10f;
 
         List<com.foobnix.pdf.info.view.EditorialReaderSheets.PageBookmarkGroup> groups =
                 com.foobnix.pdf.info.view.EditorialReaderSheets.groupBookmarksByPage(
