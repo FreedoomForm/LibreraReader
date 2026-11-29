@@ -1352,7 +1352,7 @@ public class TtsMarkerAndVoiceFilterTest {
             assertNotNull(streamRes);
             assertEquals(1, streamRes.segments.size());
             assertEquals(1, liveSegments.size());
-            assertTrue(streamRes.segments.get(0).spokenText.contains("Pharaon"));
+            assertTrue(streamRes.segments.get(0).text.contains("Pharaon"));
 
             // 2. Non-streaming analyzePage: 5 consecutive non-answers before succeeding on attempt 6!
             final java.util.concurrent.atomic.AtomicInteger syncAttempts = new java.util.concurrent.atomic.AtomicInteger(0);
@@ -1384,7 +1384,7 @@ public class TtsMarkerAndVoiceFilterTest {
                     null);
             assertEquals(6, syncAttempts.get());
             assertEquals(1, syncRes.segments.size());
-            assertEquals("Корабль вошёл в гавань.", syncRes.segments.get(0).spokenText);
+            assertEquals("Корабль вошёл в гавань.", syncRes.segments.get(0).text);
 
             // 3. Cancellation responsiveness during unlimited retry: flips cancel after attempt 3 -> throws CancelledException immediately!
             final java.util.concurrent.atomic.AtomicInteger cancelAttempts = new java.util.concurrent.atomic.AtomicInteger(0);

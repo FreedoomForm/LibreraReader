@@ -108,7 +108,7 @@ public final class GemmaPageReader {
             107, 25, 46, 54, 16, 32, 62, 15, 2, 44, 11, 109, 16, 12, 32
     };
 
-    private static boolean isUsableZaiKey(String candidate) {
+    static boolean isUsableZaiKey(String candidate) {
         if (candidate == null) {
             return false;
         }
