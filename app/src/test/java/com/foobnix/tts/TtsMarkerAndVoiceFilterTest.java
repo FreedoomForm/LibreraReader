@@ -1665,8 +1665,8 @@ public class TtsMarkerAndVoiceFilterTest {
             // 5. Verify NarratorContextTracker language matching & vision-gated [SHOW:...] rule + Live Talk Z.ai vision routing
             NarratorContextTracker.StopSnapshot enSnap = new NarratorContextTracker.StopSnapshot(
                     "/books/en.pdf", "Physics", 2, 20, 0, 1, "law",
-                    "Ohm's law", "relates current.", "", "en-US-AndrewMultilingualNeural", "en",
-                    VoiceFilterEngine.Params.NEUTRAL, Collections.<NarratorContextTracker.PageMemoryEntry>emptyList());
+                    "Ohm's law", "relates current.", "en-US-AndrewMultilingualNeural", "en",
+                    VoiceFilterEngine.Params.NEUTRAL, Collections.<NarratorContextTracker.PageNarrationEntry>emptyList());
             String enGrounding = NarratorContextTracker.buildPageGroundingContextBlock(enSnap);
             assertTrue(enGrounding.contains("Current Page: 3 of 20"));
 
@@ -1686,10 +1686,10 @@ public class TtsMarkerAndVoiceFilterTest {
                             new NarratorContextTracker.StopSnapshot(
                                     "/books/mc.txt", "Monte Cristo", 0, 100, 0, 5, "trust",
                                     "Edmond Dantes arrived in Marseilles aboard the three-master Pharaon with full cargo.",
-                                    "Fernand Mondego waited silently near the harbour.", "",
+                                    "Fernand Mondego waited silently near the harbour.",
                                     "en-US-BrianMultilingualNeural", "en",
                                     VoiceFilterEngine.Params.NEUTRAL,
-                                    Collections.<NarratorContextTracker.PageMemoryEntry>emptyList()),
+                                    Collections.<NarratorContextTracker.PageNarrationEntry>emptyList()),
                             "base64jpeg",
                             null));
         } finally {
