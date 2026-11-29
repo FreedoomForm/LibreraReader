@@ -367,7 +367,7 @@ public final class Mp3BookExporter {
 
         // Pre-warm all 6 pooled Edge TTS WebSockets (+ Gemma HTTP/2 if enabled) before Batch 0 starts!
         EdgeTtsClient.prewarmPoolAsync(EDGE_TTS_PARALLELISM);
-        if (options != null && options.useGemmaAdaptation) {
+        if (options != null && options.useGemma) {
             GemmaPageReader.prewarmConnectionAsync();
         }
 

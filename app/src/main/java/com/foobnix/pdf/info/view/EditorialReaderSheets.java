@@ -731,9 +731,9 @@ public final class EditorialReaderSheets {
         micTimeoutRow.setGravity(Gravity.CENTER_VERTICAL);
         micTimeoutRow.setPadding(Dips.dpToPx(14), Dips.dpToPx(11), Dips.dpToPx(14), Dips.dpToPx(11));
         GradientDrawable micTimeoutBg = new GradientDrawable();
-        micTimeoutBg.setColor(SURFACE);
+        micTimeoutBg.setColor(Color.WHITE);
         micTimeoutBg.setCornerRadius(Dips.dpToPx(12));
-        micTimeoutBg.setStroke(Dips.dpToPx(1), STROKE);
+        micTimeoutBg.setStroke(Dips.dpToPx(1), DIVIDER);
         micTimeoutRow.setBackground(micTimeoutBg);
 
         LinearLayout micTimeoutTextCol = new LinearLayout(activity);
@@ -762,7 +762,7 @@ public final class EditorialReaderSheets {
         micTimeoutPill.setTextColor(ROSE);
         micTimeoutPill.setPadding(Dips.dpToPx(10), Dips.dpToPx(5), Dips.dpToPx(10), Dips.dpToPx(5));
         GradientDrawable micPillBg = new GradientDrawable();
-        micPillBg.setColor(ROSE_TINT);
+        micPillBg.setColor(Color.parseColor("#F5EAEB"));
         micPillBg.setCornerRadius(Dips.dpToPx(10));
         micTimeoutPill.setBackground(micPillBg);
         micTimeoutRow.addView(micTimeoutPill);
@@ -1513,9 +1513,9 @@ public final class EditorialReaderSheets {
             liveTimeoutChip.setTextColor(ROSE);
             liveTimeoutChip.setPadding(Dips.dpToPx(7), Dips.dpToPx(2), Dips.dpToPx(7), Dips.dpToPx(2));
             GradientDrawable timeoutChipBg = new GradientDrawable();
-            timeoutChipBg.setColor(SURFACE);
+            timeoutChipBg.setColor(Color.WHITE);
             timeoutChipBg.setCornerRadius(Dips.dpToPx(9));
-            timeoutChipBg.setStroke(Dips.dpToPx(1), STROKE);
+            timeoutChipBg.setStroke(Dips.dpToPx(1), DIVIDER);
             liveTimeoutChip.setBackground(timeoutChipBg);
             LinearLayout.LayoutParams chipLp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
