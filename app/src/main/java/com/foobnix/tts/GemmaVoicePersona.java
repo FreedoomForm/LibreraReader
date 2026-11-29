@@ -238,13 +238,13 @@ public final class GemmaVoicePersona {
     public static List<GemmaVoicePersona> getBuiltInPersonas() {
         List<GemmaVoicePersona> list = new ArrayList<GemmaVoicePersona>();
 
-        // 0. Pure Classic Narrator (no extra persona commentary, Gemma picks clearest natural voice for book language)
+        // 0. Pure Classic Narrator (no extra persona commentary, AI picks clearest natural voice for book language)
         list.add(new GemmaVoicePersona(
                 ID_CLASSIC_BOOK,
                 "Natural Book Narrator",
                 "Классический диктор книги",
-                "Clean, natural studio voice chosen automatically by Gemma for the book's language & illustrations",
-                "Чистый естественный голос книги — Gemma сама подбирает идеальный голос под язык страницы и описывает иллюстрации",
+                "Clean, natural studio voice chosen automatically by AI (GLM / Gemma) for the book's language & illustrations",
+                "Чистый естественный голос книги — ИИ (GLM / Gemma) подбирает голос под язык страницы и описывает иллюстрации",
                 "",
                 "",
                 COL_LITERARY_THEATER,

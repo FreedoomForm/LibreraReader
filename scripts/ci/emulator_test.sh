@@ -126,15 +126,18 @@ tap_text() {
 import os, re, subprocess, sys
 txt = sys.argv[1]
 xml = open('uidump.xml', errors='ignore').read() if os.path.exists('uidump.xml') else ''
-for node in re.findall(r'<node [^>]+>', xml):
-    if f'text="{txt}"' in node:
-        m = re.search(r'bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', node)
-        if m:
-            x = (int(m.group(1)) + int(m.group(3))) // 2
-            y = (int(m.group(2)) + int(m.group(4))) // 2
-            print(f'Tapping text "{txt}" at ({x}, {y})')
-            subprocess.run(['adb', 'shell', 'input', 'tap', str(x), str(y)])
-            sys.exit(0)
+nodes = re.findall(r'<node [^>]+>', xml)
+for exact in (True, False):
+    for node in nodes:
+        matched = (f'text="{txt}"' in node) if exact else bool(re.search(r'text="[^"]*' + re.escape(txt) + r'[^"]*"', node))
+        if matched:
+            m = re.search(r'bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', node)
+            if m:
+                x = (int(m.group(1)) + int(m.group(3))) // 2
+                y = (int(m.group(2)) + int(m.group(4))) // 2
+                print(f'Tapping text "{txt}" (exact={exact}) at ({x}, {y})')
+                subprocess.run(['adb', 'shell', 'input', 'tap', str(x), str(y)])
+                sys.exit(0)
 print(f'Text not found: {txt}')
 PY
 }
@@ -537,15 +540,15 @@ if ! grep -q "GLM-4.7 + Vision" uidump.xml || ! grep -q "Gemma 4 26B" uidump.xml
   exit 1
 fi
 
-# 14a: Tap "Gemma 4 26B (Google)" pill -> verify instant switch to Gemma 4, then switch back to GLM-4.7 + Vision!
-tap_text "Gemma 4 26B"
+# 14a: Tap "Gemma 4 26B (Google)" pill -> verify instant switch to Gemma 4, then switch back to "GLM-4.7 + Vision (Z.ai)"!
+tap_text "Gemma 4 26B (Google)"
 sleep 1
 snap "14a_voice_selector_switched_gemma"
 if ! grep -q "Gemma 4 26B Vision" uidump.xml; then
   echo "::error::TAPPING Gemma 4 26B PILL DID NOT SWITCH ACTIVE AI MODEL TO GEMMA"
   exit 1
 fi
-tap_text "GLM-4.7 + Vision"
+tap_text "GLM-4.7 + Vision (Z.ai)"
 sleep 1
 
 # 14b: Expand "Design your own narrator" (AI Persona Studio)
