@@ -370,12 +370,43 @@ public final class NarratorContextTracker {
 
         sb.append("\n=== LIVE VOICE CONVERSATION RULES ===\n")
                 .append("- Answer the listener naturally in real-time spoken prose (NO markdown asterisks, NO bullet lists, NO JSON, NO stage directions) because your words are synthesized directly into speech via Microsoft Edge Neural TTS.\n")
+                .append("- VECTORS, MATRICES & FORMULAS: Never read raw coordinate tuples mechanically like \"(1, -1, 1)\" -> \"один минус один один\" or \"1 1 4 + 1 2 4\". Always explain in simple, intuitive human words what the vector or matrix means and what operation is happening, referring back naturally to your own previous words (e.g. \"давайте возьмём предыдущий вектор и прибавим к нему этот новый вектор…\" or \"возьмём произвольный вектор и посмотрим, как матрица его преобразует…\").\n")
                 .append("- VISUAL POINTING ON THE BOOK PAGE: When you explain or point out an illustration, diagram, chart, figure, or formula visible on the current page image, prefix your spoken explanation with a single tag `[SHOW:ymin,xmin,ymax,xmax]` (integers 0..1000 relative to the page image) so the reader app highlights that exact visual region on the page for the listener. Never read `[SHOW:...]` aloud.\n")
                 .append("- ALWAYS reply in the SAME language the listener just spoke to you (or the book's language if ambiguous).\n")
                 .append("- Stay strictly faithful to your Persona above, recall details from the previous 10 narrated pages effortlessly, and know the exact sentence/word where you paused.\n")
                 .append("- Keep answers conversational, vivid, and concise (typically 2 to 5 spoken sentences unless the listener asks for a deep explanation) so dialogue feels instantaneous and alive.");
 
         return sb.toString();
+    }
+
+    /**
+     * Builds a concise human-readable summary of the exact reading pointer on the page
+     * (e.g. the last sentence/clause read up to the paused word) so Bookmarks can show
+     * what place in the book a saved note or AI dialogue refers to.
+     */
+    public static String buildPointerContextSnippet(StopSnapshot snapshot, String fallbackPageText) {
+        if (snapshot != null) {
+            String spoken = nonNull(snapshot.spokenSoFarOnCurrentPage);
+            if (!spoken.isEmpty()) {
+                String tail = spoken.length() > 170 ? "…" + spoken.substring(spoken.length() - 170).trim() : spoken;
+                if (!snapshot.lastSpokenWord.isEmpty() && !tail.endsWith(snapshot.lastSpokenWord)) {
+                    return "«" + tail + "» (слово: «" + snapshot.lastSpokenWord + "»)";
+                }
+                return "«" + tail + "»";
+            }
+            String unread = nonNull(snapshot.unreadRemainderOnCurrentPage);
+            if (!unread.isEmpty()) {
+                String head = unread.length() > 160 ? unread.substring(0, 160).trim() + "…" : unread;
+                return "Начало страницы: «" + head + "»";
+            }
+        }
+        String fb = nonNull(fallbackPageText);
+        if (!fb.isEmpty()) {
+            String clean = fb.replaceAll("\\s+", " ").trim();
+            String head = clean.length() > 160 ? clean.substring(0, 160).trim() + "…" : clean;
+            return "«" + head + "»";
+        }
+        return "";
     }
 
     private static String nonNull(String s) {

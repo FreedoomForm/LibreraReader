@@ -15,4 +15,14 @@
     <item name="editorialNotesResizeBottomLeft" type="id" />
     <item name="editorialNotesResizeBottomRight" type="id" />
     <item name="editorialNotesList" type="id" />
+    <item name="editorialNotesAddBookmarkBtn" type="id" />
+    <item name="editorialNotesDetailSection" type="id" />
+    <item name="editorialNotesDetailPointerHeader" type="id" />
+    <item name="editorialNotesDetailBody" type="id" />
+    <item name="editorialNotesDetailBackBtn" type="id" />
+    <item name="editorialNotesDetailJumpBtn" type="id" />
+    <item name="ttsExportMp3AudioTabBtn" type="id" />
+    <item name="ttsExportMp3LibraryBtn" type="id" />
+    <item name="ttsExportMp3ConfirmBtn" type="id" />
+    <item name="ttsExportMp3ProgressText" type="id" />
 </resources>

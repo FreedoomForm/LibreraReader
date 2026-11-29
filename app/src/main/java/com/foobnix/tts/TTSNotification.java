@@ -53,6 +53,8 @@ public class TTSNotification {
     public static final String TTS_STOP_DESTROY = "TTS_STOP_DESTROY";
     public static final String TTS_NEXT = "TTS_NEXT";
     public static final String TTS_PREV = "TTS_PREV";
+    public static final String TTS_NEXT_ELEMENT = "TTS_NEXT_ELEMENT";
+    public static final String TTS_PREV_ELEMENT = "TTS_PREV_ELEMENT";
     public static final int NOT_ID = 10;
     public static final int NOT_ID_2 = 11;
     private static final String KEY_TEXT_REPLY = "key_text_reply";

@@ -8,6 +8,7 @@ import org.junit.Test;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 
 import static org.junit.Assert.assertEquals;
@@ -890,5 +891,152 @@ public class TtsMarkerAndVoiceFilterTest {
                 1800, 3000, screenW, screenH, minW, minH, sideReserve, vertReserve);
         assertEquals(screenW - sideReserve, enlargedMax[0]);
         assertEquals(screenH - vertReserve, enlargedMax[1]);
+    }
+
+    @Test
+    public void gemmaVectorMatrixRuleAndContinuity_forbidsRawTuplesAndInjectsPriorSpokenContext() {
+        String priorSpoken = "Мы только что ввели базисный вектор скорости вдоль оси икс.";
+        String req = GemmaPageReader.buildRequestJson(
+                null,
+                "Пусть a = (1, -1, 1), тогда [1 1 4] + [1 2 4] = [2 3 8].",
+                "",
+                "",
+                priorSpoken);
+        assertTrue("Gemma prompt must include VECTORS, MATRICES & MATHEMATICAL CONTINUITY RULE",
+                req.contains("VECTORS, MATRICES & MATHEMATICAL CONTINUITY RULE"));
+        assertTrue("Gemma prompt must forbid robotic tuple readout and teach natural vector phrasing",
+                req.contains("(1, -1, 1)") && req.contains("предыдущий вектор"));
+        assertTrue("Gemma prompt must inject PREVIOUS SPOKEN NARRATION CONTEXT for cross-page continuity",
+                req.contains("PREVIOUS SPOKEN NARRATION CONTEXT") && req.contains("базисный вектор скорости"));
+
+        // Verify live conversation prompt also enforces natural vector/matrix explanation
+        NarratorContextTracker.StopSnapshot snap = new NarratorContextTracker.StopSnapshot(
+                3, 20, 1, 4, "вектор",
+                "Мы рассмотрели первый вектор перемещения.",
+                "Затем прибавим второй вектор.",
+                "Страница о сложении векторов.",
+                "", "ru-RU-SvetlanaNeural", "ru", VoiceFilterEngine.Params.NEUTRAL);
+        String livePrompt = NarratorContextTracker.get().buildLiveConversationSystemPrompt(snap, "", true);
+        assertTrue("Live talk system prompt must forbid robotic vector/matrix coordinate readout",
+                livePrompt.contains("(1, -1, 1)") && livePrompt.contains("предыдущий вектор"));
+
+        String ptrSnippet = NarratorContextTracker.buildPointerContextSnippet(snap, "");
+        assertTrue("Pointer snippet must include last spoken text and active word",
+                ptrSnippet.contains("первый вектор перемещения") && ptrSnippet.contains("вектор"));
+    }
+
+    @Test
+    public void pageElementNavigator_ordersParagraphsAndIllustrationsAndStepsAccurately() {
+        List<TextWord> words = new ArrayList<TextWord>();
+        // Paragraph 1 at top (y = 0.08..0.18)
+        words.add(word("First", 0.10f, 0.08f, 0.22f, 0.12f));
+        words.add(word("paragraph", 0.23f, 0.08f, 0.44f, 0.12f));
+        words.add(word("ends.", 0.45f, 0.08f, 0.56f, 0.12f));
+
+        // Illustration in the middle (y = 0.28..0.56)
+        RectF figureBox = new RectF();
+        figureBox.left = 0.12f;
+        figureBox.top = 0.28f;
+        figureBox.right = 0.88f;
+        figureBox.bottom = 0.56f;
+
+        // Paragraph 2 below the illustration (y = 0.66..0.72)
+        words.add(word("Second", 0.10f, 0.66f, 0.25f, 0.70f));
+        words.add(word("paragraph", 0.26f, 0.66f, 0.46f, 0.70f));
+        words.add(word("continues.", 0.47f, 0.66f, 0.68f, 0.70f));
+
+        List<TtsPageElementNavigator.NavElement> elems =
+                TtsPageElementNavigator.buildElementsFromWordsAndVisuals(
+                        words, Collections.singletonList(figureBox), null);
+
+        assertEquals("Must extract [Paragraph 1, Illustration, Paragraph 2] in top-to-bottom order",
+                3, elems.size());
+        assertFalse(elems.get(0).isImage);
+        assertEquals(0, elems.get(0).firstWordIndex);
+        assertTrue("Middle element must be the illustration", elems.get(1).isImage);
+        assertTrue(elems.get(1).firstWordIndex >= TtsPageElementNavigator.IMAGE_MARKER_BASE_INDEX);
+        assertFalse(elems.get(2).isImage);
+        assertEquals(3, elems.get(2).firstWordIndex);
+
+        // Verify active element lookup at Paragraph 1 (word 1), Illustration, and Paragraph 2 (word 4)
+        assertEquals(0, TtsPageElementNavigator.findCurrentElementIndex(elems, 1, null, -1));
+        assertEquals(1, TtsPageElementNavigator.findCurrentElementIndex(
+                elems, elems.get(1).firstWordIndex, elems.get(1).focusRect, -1));
+        assertEquals(2, TtsPageElementNavigator.findCurrentElementIndex(elems, 4, null, -1));
+    }
+
+    @Test
+    public void bookmarksGroupingAndPointerHeader_groupsSamePageAndFormatsTopPointerBanner() {
+        com.foobnix.model.AppBookmark b1 = new com.foobnix.model.AppBookmark("/book.pdf", "First note on p.5", 0.25f);
+        b1.ptr = "«…рассмотрим сумму двух векторов ▸скорости…»";
+        com.foobnix.model.AppBookmark b2 = new com.foobnix.model.AppBookmark("/book.pdf", "💬 AI dialogue on p.5", 0.25f);
+        b2.ptr = "«…перейдём к матрице поворота…»";
+        com.foobnix.model.AppBookmark b3 = new com.foobnix.model.AppBookmark("/book.pdf", "Note on p.2", 0.10f);
+
+        List<com.foobnix.pdf.info.view.EditorialReaderSheets.PageBookmarkGroup> groups =
+                com.foobnix.pdf.info.view.EditorialReaderSheets.groupBookmarksByPage(
+                        Arrays.asList(b1, b2, b3),
+                        new com.foobnix.pdf.info.view.EditorialReaderSheets.BookmarkPageResolver() {
+                            @Override
+                            public int getPageNumber1(com.foobnix.model.AppBookmark bm) {
+                                return bm.p < 0.15f ? 2 : 5;
+                            }
+                        });
+
+        assertEquals("Bookmarks on p.2 and p.5 must form 2 sorted page groups", 2, groups.size());
+        assertEquals(2, groups.get(0).pageNum);
+        assertEquals(1, groups.get(0).items.size());
+        assertEquals(5, groups.get(1).pageNum);
+        assertEquals("Both bookmarks on page 5 must be grouped together into one group",
+                2, groups.get(1).items.size());
+
+        String headerRu = com.foobnix.pdf.info.view.EditorialReaderSheets.formatBookmarkPointerHeader(
+                5, b1.ptr, "", "", true);
+        assertTrue(headerRu.startsWith("Страница 5\nУказатель чтения: "));
+        assertTrue(headerRu.contains("сумму двух векторов"));
+    }
+
+    @Test
+    public void mp3BookExporter_clampsRangesStripsId3SplitsChunksAndMixesAmbientCleanly() {
+        int[] reversed = Mp3BookExporter.clampPageRange(18, 4, 12);
+        assertEquals(4, reversed[0]);
+        assertEquals(12, reversed[1]);
+
+        // Build synthetic MP3 buffer with 20-byte ID3v2 header (10-byte header + 10-byte payload) + 50-byte audio + 128-byte ID3v1 TAG
+        byte[] fakeMp3 = new byte[10 + 10 + 50 + 128];
+        fakeMp3[0] = 'I';
+        fakeMp3[1] = 'D';
+        fakeMp3[2] = '3';
+        fakeMp3[9] = 10; // synchsafe size = 10
+        for (int i = 20; i < 70; i++) {
+            fakeMp3[i] = (byte) 0xFB;
+        }
+        fakeMp3[70] = 'T';
+        fakeMp3[71] = 'A';
+        fakeMp3[72] = 'G';
+        int[] bounds = Mp3BookExporter.computeMp3PayloadBounds(fakeMp3);
+        assertEquals(20, bounds[0]);
+        assertEquals(50, bounds[1]);
+
+        // Sentence-aligned chunk splitter for parallel batch Edge TTS
+        StringBuilder longPage = new StringBuilder();
+        for (int i = 0; i < 30; i++) {
+            longPage.append("Sentence number ").append(i).append(" explains linear algebra clearly. ");
+        }
+        List<String> chunks = Mp3BookExporter.splitRawPageIntoChunks(longPage.toString(), 260);
+        assertTrue("Long page must split into multiple sentence-aligned chunks for parallel synthesis",
+                chunks.size() >= 4);
+        for (String c : chunks) {
+            assertTrue(c.endsWith("."));
+        }
+
+        // Ambient mixer wraps cursor seamlessly and clamps headroom without clipping overflow
+        short[] voice = new short[]{10000, -10000, 32000, -32000};
+        short[] music = new short[]{4000, -4000, 8000};
+        int nextCur = Mp3BookExporter.mixAmbientIntoVoiceInPlace(voice, 0, voice.length, music, 2, 0.5f);
+        assertEquals((2 + 4) % 3, nextCur);
+        assertEquals(14000, voice[0]); // 10000 + 8000*0.5
+        assertEquals(-8000, voice[1]); // -10000 + 4000*0.5
+        assertTrue(voice[2] <= 32760 && voice[3] >= -32760);
     }
 }

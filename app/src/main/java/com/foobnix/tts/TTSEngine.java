@@ -108,11 +108,59 @@ public class TTSEngine {
         return INSTANCE;
     }
 
+    public static String resolveCurrentPagePointerSnippet(DocumentController dc, int page0) {
+        try {
+            String bookPath = (dc != null && dc.getCurrentBook() != null)
+                    ? dc.getCurrentBook().getPath()
+                    : AppSP.get().lastBookPath;
+            int totalPages = dc != null ? Math.max(1, dc.getPageCount()) : Math.max(1, AppSP.get().lastBookPageCount);
+            String rawPageText = "";
+            if (dc != null) {
+                try {
+                    rawPageText = TxtUtils.replaceHTMLforTTS(dc.getTextForPage(page0));
+                } catch (Throwable ignored) {}
+            }
+
+            if (TxtUtils.isNotEmpty(bookPath) && TTSEngine.get().hasReadingMarkerForPage(bookPath, page0)) {
+                int wIdx = TTSEngine.get().getReadingMarkerWordIndex();
+                if (wIdx >= TtsPageElementNavigator.IMAGE_MARKER_BASE_INDEX) {
+                    boolean ru = GemmaVoicePersona.isRussianLocale(dc != null ? dc.getActivity() : null);
+                    return ru ? "Иллюстрация / схема на странице " + (page0 + 1)
+                            : "Illustration / figure on page " + (page0 + 1);
+                }
+                List<org.ebookdroid.droids.mupdf.codec.TextWord> src = TTSEngine.get().getTTSSourceWords();
+                if (src != null && wIdx >= 0 && wIdx < src.size()) {
+                    int s = Math.max(0, wIdx - 10);
+                    int e = Math.min(src.size() - 1, wIdx + 14);
+                    StringBuilder sb = new StringBuilder();
+                    for (int k = s; k <= e; k++) {
+                        org.ebookdroid.droids.mupdf.codec.TextWord tw = src.get(k);
+                        if (tw != null && TxtUtils.isNotEmpty(tw.getWord())) {
+                            if (sb.length() > 0) sb.append(' ');
+                            if (k == wIdx) sb.append('▸').append(tw.getWord());
+                            else sb.append(tw.getWord());
+                        }
+                    }
+                    if (sb.length() > 0) {
+                        return "«" + sb.toString() + "»";
+                    }
+                }
+            }
+
+            NarratorContextTracker.StopSnapshot snap =
+                    NarratorContextTracker.get().captureSnapshot(page0, totalPages, rawPageText);
+            return NarratorContextTracker.buildPointerContextSnippet(snap, rawPageText);
+        } catch (Throwable t) {
+            return "";
+        }
+    }
+
     public static AppBookmark fastTTSBookmakr(DocumentController dc) {
         AppBookmark bookmark = fastTTSBookmakr(dc.getActivity(), dc.getCurrentBook()
                                                                    .getPath(), dc.getCurentPageFirst1(), dc.getPageCount());
         if (bookmark != null) {
             bookmark.pt = dc.getBookmarkText();
+            bookmark.ptr = resolveCurrentPagePointerSnippet(dc, Math.max(0, dc.getCurentPageFirst1() - 1));
             BookmarksData.get().add(bookmark);
         }
         return bookmark;

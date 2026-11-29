@@ -1030,7 +1030,13 @@ public final class GemmaPageReader {
                     .append("`9.8 m/s²` -> \"9 и 8 десятых метра в секунду в квадрате\" / \"9.8 meters per second squared\"; ")
                     .append("`20 °C` -> \"20 градусов Цельсия\" / \"20 degrees Celsius\"; `100 km/h` -> \"100 километров в час\" / \"100 kilometers per hour\"; ")
                     .append("`3.0 kg` -> \"3 килограмма\" / \"3 kilograms\"; `1.5 s` -> \"полторы секунды\" / \"1.5 seconds\"; ")
-                    .append("expand abbreviations like `т.е.` -> \"то есть\", `т.д.` -> \"так далее\", `рис. 2` -> \"рисунок 2\", `Fig. 2` -> \"Figure 2\", `г.` -> \"года\". Keep all surrounding printed words unchanged!\n");
+                    .append("expand abbreviations like `т.е.` -> \"то есть\", `т.д.` -> \"так далее\", `рис. 2` -> \"рисунок 2\", `Fig. 2` -> \"Figure 2\", `г.` -> \"года\". Keep all surrounding printed words unchanged!\n")
+                    .append("   - VECTORS, MATRICES & MATHEMATICAL CONTINUITY RULE (CRITICAL FOR NATURAL HUMAN EXPLANATION): ")
+                    .append("Whenever the page contains vectors (such as `(1, -1, 1)`, `[1, 2, 4]`, column vectors), matrices, vector addition/linear combinations like `(1, 1, 4) + (1, 2, 4)`, dot/cross products, systems of equations, or symbolic coordinate expressions, ")
+                    .append("NEVER read raw coordinate digits mechanically like \"один, минус один, один\" or \"один один четыре плюс один два четыре\" / \"open parenthesis one comma minus one comma one\"! ")
+                    .append("Instead, explain in clear, simple, living human words WHAT the vector/matrix represents and WHAT operation is happening, and NATURALLY REFER BACK to your own preceding words/vectors from earlier in the paragraph or previous page ")
+                    .append("(for example, in Russian: \"теперь давайте возьмём предыдущий вектор и прибавим к нему вот этот новый вектор — их соответствующие координаты складываются…\" or \"возьмём произвольный трёхмерный вектор и посмотрим, как матрица действует на него…\"; in English: \"now let's take the previous vector we just looked at and add this second vector to it component by component…\"). ")
+                    .append("Keep surrounding plain-prose sentences verbatim in `kind`: \"text\" so word highlighting stays aligned, and emit your natural plain-language explanation of vector/matrix formulas or coordinate operations as `kind`: \"visual\" (with `box` framing that exact formula/vector/matrix on the page) so the reader highlights the math expression while you explain it naturally!\n");
             if (hasCustomPrompt) {
                 prompt.append("   - USER CUSTOM READING INSTRUCTION / PERSONA (HIGHEST PRIORITY FOR VOICE FILTER & EXTRA COMMENTARY):\n")
                         .append("     \"\"\"\n")
@@ -1050,6 +1056,16 @@ public final class GemmaPageReader {
                     .append("\n")
                     .append("Return STRICT JSON ONLY with this schema:\n")
                     .append("{\"languageCode\":\"...\",\"recommendedVoice\":\"...\",\"bgMusic\":\"...\",\"bgVolume\":0.18,\"voiceFilter\":{\"pitch\":1.0,\"rate\":1.0,\"formantScale\":1.0,\"bassDb\":0.0,\"midWarmthDb\":0.0,\"presenceDb\":0.0,\"trebleDb\":0.0,\"warmthDrive\":0.0,\"breathiness\":0.0,\"vibratoDepth\":0.0,\"vibratoHz\":5.0,\"roomMix\":0.0,\"presetLabel\":\"...\"},\"segments\":[{\"kind\":\"text\"|\"visual\",\"text\":\"...\",\"box\":[ymin,xmin,ymax,xmax],\"bgMusic\":\"...\",\"bgVolume\":0.18}]}\n\n");
+
+            if (previousPageSpokenSummary != null && !previousPageSpokenSummary.trim().isEmpty()) {
+                String trimmedPrev = previousPageSpokenSummary.trim();
+                if (trimmedPrev.length() > 1400) {
+                    trimmedPrev = "…" + trimmedPrev.substring(trimmedPrev.length() - 1400);
+                }
+                prompt.append("PREVIOUS SPOKEN NARRATION CONTEXT (your own recent words from the preceding page — use this continuity when referring back to \"the previous vector\", \"the formula we just discussed\", or continuing a sentence across page boundaries, WITHOUT re-reading the previous page):\n\"\"\"\n")
+                        .append(trimmedPrev)
+                        .append("\n\"\"\"\n\n");
+            }
 
             if (!rawText.isEmpty()) {
                 prompt.append("Extracted page text:\n\"\"\"\n").append(rawText).append("\n\"\"\"");

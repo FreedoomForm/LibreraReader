@@ -218,6 +218,7 @@ public final class GemmaLiveTalkController {
     private volatile String activePersonaDisplayName = "ИИ";
     private volatile boolean activeRuLocale = true;
     private volatile String activePageImageBase64 = "";
+    private volatile String activePointerSnippet = "";
     private volatile AppBookmark activePageConversationBookmark = null;
     private final Object bookmarkSaveLock = new Object();
 
@@ -509,6 +510,9 @@ public final class GemmaLiveTalkController {
         this.awaitingMicOffFlush = false;
         mainHandler.removeCallbacks(finishMicOffFlushRunnable);
 
+        // Keep ambient background music playing softly throughout Live Talk!
+        NarratorMusicCatalog.Player.get().onLiveTalkStarted();
+
         // 1. Immediately pause book narration while preserving exact reading marker & resume pointer!
         pauseBookNarratorImmediately(appCtx);
 
@@ -556,6 +560,7 @@ public final class GemmaLiveTalkController {
 
         NarratorContextTracker.StopSnapshot snap =
                 NarratorContextTracker.get().captureSnapshot(fallbackPage0, fallbackTotal, fallbackPageText);
+        activePointerSnippet = NarratorContextTracker.buildPointerContextSnippet(snap, fallbackPageText);
         GemmaVoicePersona persona = GemmaVoicePersona.resolveActivePersona(appCtx);
         boolean ruLocale = GemmaVoicePersona.isRussianLocale(appCtx);
         activeRuLocale = ruLocale;
@@ -664,6 +669,7 @@ public final class GemmaLiveTalkController {
         liveUserTranscript = "";
         liveAiTranscript = "";
         lastPausingForThought = false;
+        NarratorMusicCatalog.Player.get().onLiveTalkEnded(autoResumeBook);
         postStatus(State.IDLE, "");
 
         if (autoResumeBook && sessionAppContext != null) {
@@ -1317,6 +1323,20 @@ public final class GemmaLiveTalkController {
             String userText,
             String aiReplyText,
             AppBookmark existingPageAiBookmark) {
+        return persistConversationExchangeToBookmarks(
+                bookPath, page1, totalPages, ruLocale, personaName, userText, aiReplyText, "", existingPageAiBookmark);
+    }
+
+    public static AppBookmark persistConversationExchangeToBookmarks(
+            String bookPath,
+            int page1,
+            int totalPages,
+            boolean ruLocale,
+            String personaName,
+            String userText,
+            String aiReplyText,
+            String pointerSnippet,
+            AppBookmark existingPageAiBookmark) {
         if (TxtUtils.isEmpty(bookPath) || (TxtUtils.isEmpty(userText) && TxtUtils.isEmpty(aiReplyText))) {
             return existingPageAiBookmark;
         }
@@ -1345,6 +1365,9 @@ public final class GemmaLiveTalkController {
             target.text = prev + "\n\n" + turnBlock.toString();
             target.p = pct;
         }
+        if (TxtUtils.isNotEmpty(pointerSnippet)) {
+            target.ptr = pointerSnippet.trim();
+        }
         BookmarksData.get().add(target);
         return target;
     }
@@ -1363,6 +1386,7 @@ public final class GemmaLiveTalkController {
                     activePersonaDisplayName,
                     userText,
                     aiReplyText,
+                    activePointerSnippet,
                     activePageConversationBookmark);
         }
         final String bPath = activeBookPath;

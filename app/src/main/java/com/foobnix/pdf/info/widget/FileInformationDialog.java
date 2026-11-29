@@ -514,6 +514,24 @@ public class FileInformationDialog {
             infoDialog.dismiss();
         });
 
+        TextView exportMp3Btn = dialog.findViewById(R.id.ttsExportMp3LibraryBtn);
+        if (exportMp3Btn != null) {
+            if (ExtUtils.isMediaContent(file.getPath())) {
+                exportMp3Btn.setVisibility(View.GONE);
+            } else {
+                exportMp3Btn.setText(com.foobnix.tts.GemmaVoicePersona.isRussianLocale(a)
+                        ? "⬇ Скачать аудиокнигу (MP3)"
+                        : "⬇ Download Audiobook (MP3)");
+                exportMp3Btn.setOnClickListener(v -> {
+                    if (infoDialog != null) {
+                        infoDialog.dismiss();
+                        infoDialog = null;
+                    }
+                    com.foobnix.tts.Mp3ExportDialog.showForBookFile(a, file);
+                });
+            }
+        }
+
         View openFile = dialog.findViewById(R.id.openFile);
         // openFile.setVisibility(ExtUtils.isNotSupportedFile(file) ? View.GONE :
         // View.VISIBLE);

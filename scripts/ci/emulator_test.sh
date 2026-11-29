@@ -281,12 +281,27 @@ tap_id "editorialDisplayBtn"
 sleep 2
 snap "09_reader_settings_display"
 
-# 10: Reader Settings -> Audio Tab (Voice & Speed, Highlighting, Sleep Timer)
+# 10: Reader Settings -> Audio Tab (Voice & Speed, Highlighting, Sleep Timer, Download MP3)
 tap_text "Audio"
 sleep 2
 snap "10_reader_settings_audio"
 
-# 11: Reader Settings -> Controls Tab (Warm rose toggle switches)
+# 10b: Scroll down Audio tab & open Download Audiobook (MP3) modal!
+adb shell input swipe 540 1850 540 950 300
+sleep 1
+tap_id "ttsExportMp3AudioTabBtn"
+sleep 2
+snap "10b_mp3_export_dialog"
+if ! grep -q "ttsExportMp3ConfirmBtn" uidump.xml; then
+  echo "::error::MP3 EXPORT DIALOG DID NOT OPEN FROM AUDIO TAB"
+  exit 1
+fi
+tap_text "Cancel"
+sleep 1
+
+# Re-open Reader Settings -> Controls Tab (Warm rose toggle switches)
+tap_id "editorialDisplayBtn"
+sleep 1
 tap_text "Controls"
 sleep 2
 snap "11_reader_settings_controls"
@@ -341,13 +356,17 @@ snap "12c_tts_tap_placed_marker"
 tap_id "ttsPlay"
 sleep 3
 
-# 12d: Verify Microphone ON/OFF toggle opens the compact Bottom-Right Notes window (no bottom strip / no Lock Mic)
+# 12d: Verify Microphone ON/OFF toggle opens the compact Bottom-Right Notes window showing ONLY live conversation!
 adb shell pm grant "$PKG" android.permission.RECORD_AUDIO 2>/dev/null || true
 tap_id "ttsLiveTalkBtn"
 sleep 1
 snap "12d_live_talk_bottom_right_notes"
 if ! grep -q "editorialNotesOverlayCard" uidump.xml || ! grep -q "editorialNotesLiveStatus" uidump.xml; then
   echo "::error::COMPACT BOTTOM-RIGHT NOTES WINDOW OR LIVE STATUS NOT RENDERED AFTER TAPPING ttsLiveTalkBtn"
+  exit 1
+fi
+if grep -q "editorialNotesList" uidump.xml || grep -q "editorialNotesAddBookmarkBtn" uidump.xml; then
+  echo "::error::SAVED BOOKMARKS LIST MUST BE HIDDEN DURING ACTIVE LIVE CONVERSATION"
   exit 1
 fi
 if grep -q "ttsMicLockBtn" uidump.xml; then
@@ -369,16 +388,50 @@ sleep 1
 tap_id "ttsLiveTalkBtn"
 sleep 2
 
-# 13: Bookmarks / Notes window at bottom-right + add bookmark + interactive enlarge & shrink verification!
+# 12f: Verify inner transport buttons (ttsNext / ttsPrev) step paragraph/image pointer & outer buttons step pages!
+tap_id "ttsNext"
+sleep 2
+tap_id "ttsPrev"
+sleep 2
+snap "12f_transport_element_step"
+
+# 13: Bookmarks / Notes window grouped by page + Bookmark Detail View with Pointer Header + interactive resize!
 tap_id "ttsQuickBookmark"
 sleep 1
-tap_text "+ Bookmark current page"
-sleep 2
+tap_id "editorialNotesAddBookmarkBtn"
+sleep 1
+tap_id "ttsNext"
+sleep 1
+tap_id "editorialNotesAddBookmarkBtn"
+sleep 1
 snap "13_reader_bookmarks_modal"
 if ! grep -q "editorialNotesResizeBottomLeft" uidump.xml || ! grep -q "editorialNotesResizeBottomRight" uidump.xml || ! grep -q "editorialNotesResizeTopLeft" uidump.xml; then
   echo "::error::RESIZE HANDLES MISSING ON FLOATING NOTES WINDOW"
   exit 1
 fi
+
+# 13d: Tap a bookmark inside the grouped Page card -> must open Bookmark Detail View (with Page + Pointer header above text!)
+python3 - <<'PY' | xargs -r adb shell input tap
+import re
+xml = open('uidump.xml', errors='ignore').read()
+for m in re.finditer(r'<node [^>]+>', xml):
+    s = m.group(0)
+    if 'Fast bookmark' in s or 'Быстрая закладка' in s or '↳' in s:
+        b = re.search(r'bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', s)
+        if b:
+            x1, y1, x2, y2 = map(int, b.groups())
+            print((x1 + x2) // 2, (y1 + y2) // 2)
+            break
+PY
+sleep 1
+snap "13d_bookmark_detail_pointer_view"
+if ! grep -q "editorialNotesDetailSection" uidump.xml || ! grep -q "editorialNotesDetailPointerHeader" uidump.xml || ! grep -q "editorialNotesDetailBody" uidump.xml; then
+  echo "::error::TAPPING BOOKMARK DID NOT OPEN BOOKMARK DETAIL VIEW WITH READING POINTER HEADER"
+  exit 1
+fi
+tap_id "editorialNotesDetailBackBtn"
+sleep 1
+snap "13_reader_bookmarks_modal"
 
 read -r W0 H0 TLX TLY < <(python3 - <<'PY'
 import re
@@ -571,6 +624,12 @@ BGM_STARTS=$(grep -c "tts bgMusic start:" logcat-tts.txt || true)
 echo "Narrator background music start events: ${BGM_STARTS:-0}"
 if [ "${BGM_STARTS:-0}" = "0" ]; then
   echo "::error::NARRATOR BACKGROUND MUSIC PLAYER DID NOT START BUNDLED AUDIO ASSET"
+  exit 1
+fi
+STEP_ELEMS=$(grep -c "tts step element:" logcat-tts.txt || true)
+echo "Transport inner element step events: ${STEP_ELEMS:-0}"
+if [ "${STEP_ELEMS:-0}" = "0" ]; then
+  echo "::error::INNER TRANSPORT BUTTONS (ttsPrev / ttsNext) DID NOT STEP PARAGRAPH/IMAGE POINTER"
   exit 1
 fi
 ULE=$(grep -c "UnsatisfiedLinkError" logcat-tts.txt || true)

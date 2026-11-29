@@ -887,7 +887,16 @@ import java.util.concurrent.Future;
             TTSEngine.get().clearReadingMarker();
             AppSP.get().lastBookParagraph = 0;
             //stopMediaSesstionAndReleaweWakeLock();
-            playPage("", AppSP.get().lastBookPage - 1, null);
+            playPage("", Math.max(0, AppSP.get().lastBookPage - 1), null);
+        }
+
+        if (TTSNotification.TTS_NEXT_ELEMENT.equals(intent.getAction())) {
+            stepReadingElement(this, null, 1);
+            return START_STICKY;
+        }
+        if (TTSNotification.TTS_PREV_ELEMENT.equals(intent.getAction())) {
+            stepReadingElement(this, null, -1);
+            return START_STICKY;
         }
 
         if (ACTION_PLAY_CURRENT_PAGE.equals(intent.getAction())) {
@@ -1172,6 +1181,11 @@ import java.util.concurrent.Future;
     private volatile int edgeResumePage = -1;
     private volatile int edgeResumeSegIdx = 0;
     private volatile int edgeResumeBoundaryIdx = 0;
+    private volatile String activeEdgeBookPath = null;
+    private volatile int activeEdgePage = -1;
+    private volatile List<GemmaPageReader.Segment> activeEdgeSegments =
+            java.util.Collections.emptyList();
+    private static final ExecutorService elementNavExec = Executors.newSingleThreadExecutor();
 
     /** Parallel lookahead pool for pre-analyzing & pre-synthesizing upcoming pages (N+1, N+2) while page N plays. */
     private final ExecutorService nextPagePrefetchExec = Executors.newFixedThreadPool(2);
@@ -1376,6 +1390,235 @@ import java.util.concurrent.Future;
         EventBus.getDefault().post(new MessageTTSWord(page, wordIndex, wordRect, sentenceRects));
         android.util.Log.i(TTS_DIAG,
                 "tts marker placed by tap: page=" + page + " idx=" + wordIndex);
+    }
+
+    /**
+     * Outer transport buttons (`<` / `>`): moves backward or forward between pages.
+     */
+    public static void stepReadingPage(
+            final Context context,
+            final DocumentController controller,
+            final int pageDelta) {
+        if (GemmaLiveTalkController.get().isActive()) {
+            GemmaLiveTalkController.get().stopSession();
+        }
+        if (TTSEngine.get().isMp3()) {
+            if (pageDelta > 0) {
+                TTSEngine.get().mp3Next();
+            } else {
+                TTSEngine.get().mp3Prev();
+            }
+            return;
+        }
+        final boolean wasPlaying = TTSEngine.get().isPlaying();
+        int curPage0 = controller != null
+                ? Math.max(0, controller.getCurentPageFirst1() - 1)
+                : Math.max(0, AppSP.get().lastBookPage);
+        int totalPages = controller != null
+                ? Math.max(1, controller.getPageCount())
+                : Math.max(1, AppSP.get().lastBookPageCount);
+        int targetPage0 = Math.max(0, Math.min(totalPages - 1, curPage0 + pageDelta));
+        if (targetPage0 == curPage0 && !wasPlaying) {
+            return;
+        }
+
+        clearEdgeResumeStateStatic();
+        TTSEngine.get().clearReadingMarker();
+        AppSP.get().lastBookParagraph = 0;
+        AppSP.get().lastBookPage = targetPage0;
+
+        if (controller != null) {
+            controller.onGoToPage(targetPage0 + 1);
+        }
+        try {
+            EventBus.getDefault().post(new MessageTTSWord(targetPage0, -1));
+        } catch (Throwable ignored) {}
+
+        if (wasPlaying && context != null && isTTSGranted(context)) {
+            if (controller != null && controller.getCurrentBook() != null) {
+                playBookPage(
+                        targetPage0,
+                        controller.getCurrentBook().getPath(),
+                        "",
+                        controller.getBookWidth(),
+                        controller.getBookHeight(),
+                        BookCSS.get().fontSizeSp,
+                        controller.getTitle());
+            } else {
+                final TTSService svc = serviceRef;
+                if (svc != null) {
+                    svc.playPage("", targetPage0, null);
+                }
+            }
+        }
+    }
+
+    /**
+     * Inner transport buttons right next to Play (`↺` / `↻`): steps the reading pointer
+     * to the previous or next paragraph OR illustration/image on the page (wrapping across
+     * page boundaries if at the first/last element), updating both highlight and playback!
+     */
+    public static void stepReadingElement(
+            final Context context,
+            final DocumentController controller,
+            final int elementDelta) {
+        if (GemmaLiveTalkController.get().isActive()) {
+            GemmaLiveTalkController.get().stopSession();
+        }
+        if (TTSEngine.get().isMp3() && TTSEngine.get().mp != null) {
+            try {
+                int pos = TTSEngine.get().mp.getCurrentPosition();
+                int dur = TTSEngine.get().mp.getDuration();
+                int target = Math.max(0, Math.min(dur, pos + (elementDelta > 0 ? 10_000 : -10_000)));
+                TTSEngine.get().mp.seekTo(target);
+            } catch (Throwable ignored) {}
+            return;
+        }
+
+        final boolean wasPlaying = TTSEngine.get().isPlaying();
+        final Handler uiHandler = new Handler(Looper.getMainLooper());
+
+        elementNavExec.execute(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    final TTSService svc = serviceRef;
+                    String bookPath = (controller != null && controller.getCurrentBook() != null)
+                            ? controller.getCurrentBook().getPath()
+                            : AppSP.get().lastBookPath;
+                    if (TxtUtils.isEmpty(bookPath)) {
+                        return;
+                    }
+                    int curPage0 = controller != null
+                            ? Math.max(0, controller.getCurentPageFirst1() - 1)
+                            : Math.max(0, AppSP.get().lastBookPage);
+                    int totalPages = controller != null
+                            ? Math.max(1, controller.getPageCount())
+                            : Math.max(1, AppSP.get().lastBookPageCount);
+
+                    CodecDocument doc = controller != null
+                            ? controller.getCodecDocument()
+                            : (svc != null ? svc.getDC() : null);
+                    if (doc == null) {
+                        return;
+                    }
+
+                    List<GemmaPageReader.Segment> activeSegs = null;
+                    int activeSegIdx = -1;
+                    if (svc != null
+                            && bookPath.equals(svc.activeEdgeBookPath)
+                            && svc.activeEdgePage == curPage0
+                            && !svc.activeEdgeSegments.isEmpty()) {
+                        activeSegs = svc.activeEdgeSegments;
+                        if (bookPath.equals(svc.edgeResumeBookPath) && svc.edgeResumePage == curPage0) {
+                            activeSegIdx = svc.edgeResumeSegIdx;
+                        }
+                    }
+
+                    boolean markerOnCurPage = TTSEngine.get().hasReadingMarkerForPage(bookPath, curPage0);
+                    int curWordIdx = markerOnCurPage ? TTSEngine.get().getReadingMarkerWordIndex() : -1;
+                    RectF curMarkerRect = markerOnCurPage ? TTSEngine.get().getReadingMarkerWordRect() : null;
+
+                    List<TtsPageElementNavigator.NavElement> elems =
+                            TtsPageElementNavigator.extractPageElements(doc, bookPath, curPage0, activeSegs);
+                    int curIdx = TtsPageElementNavigator.findCurrentElementIndex(
+                            elems, curWordIdx, curMarkerRect, activeSegIdx);
+
+                    int nextIdx;
+                    if (curIdx < 0) {
+                        nextIdx = elementDelta > 0 ? 0 : (elems.size() - 1);
+                    } else {
+                        nextIdx = curIdx + elementDelta;
+                    }
+
+                    int targetPage0 = curPage0;
+                    TtsPageElementNavigator.NavElement targetElem = null;
+                    if (!elems.isEmpty() && nextIdx >= 0 && nextIdx < elems.size()) {
+                        targetElem = elems.get(nextIdx);
+                    } else {
+                        int adjPage0 = curPage0 + (elementDelta > 0 ? 1 : -1);
+                        if (adjPage0 < 0 || adjPage0 >= totalPages) {
+                            return;
+                        }
+                        targetPage0 = adjPage0;
+                        List<TtsPageElementNavigator.NavElement> adjElems =
+                                TtsPageElementNavigator.extractPageElements(doc, bookPath, adjPage0, null);
+                        if (!adjElems.isEmpty()) {
+                            targetElem = adjElems.get(elementDelta > 0 ? 0 : (adjElems.size() - 1));
+                        }
+                    }
+
+                    final int finalPage0 = targetPage0;
+                    final String finalBookPath = bookPath;
+                    final TtsPageElementNavigator.NavElement chosen = targetElem;
+
+                    AppSP.get().lastBookPage = finalPage0;
+                    AppSP.get().lastBookParagraph = 0;
+
+                    if (chosen != null) {
+                        TTSEngine.get().setReadingMarker(
+                                finalBookPath,
+                                finalPage0,
+                                chosen.firstWordIndex,
+                                chosen.focusRect,
+                                chosen.lineRects);
+                        if (svc != null) {
+                            if (chosen.gemmaSegmentIndex >= 0 && finalPage0 == curPage0) {
+                                svc.edgeResumeBookPath = finalBookPath;
+                                svc.edgeResumePage = finalPage0;
+                                svc.edgeResumeSegIdx = chosen.gemmaSegmentIndex;
+                                svc.edgeResumeBoundaryIdx = 0;
+                            } else {
+                                svc.resetEdgeResumeState();
+                            }
+                        }
+                        android.util.Log.i(TTS_DIAG,
+                                "tts step element: page=" + finalPage0
+                                        + " isImage=" + chosen.isImage
+                                        + " wordIdx=" + chosen.firstWordIndex);
+                    } else {
+                        TTSEngine.get().clearReadingMarker();
+                        if (svc != null) {
+                            svc.resetEdgeResumeState();
+                        }
+                    }
+
+                    uiHandler.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            if (controller != null && controller.getCurentPageFirst1() != finalPage0 + 1) {
+                                controller.onGoToPage(finalPage0 + 1);
+                            }
+                            if (chosen != null) {
+                                EventBus.getDefault().post(new MessageTTSWord(
+                                        finalPage0,
+                                        chosen.firstWordIndex,
+                                        chosen.focusRect,
+                                        chosen.lineRects));
+                            } else {
+                                EventBus.getDefault().post(new MessageTTSWord(finalPage0, -1));
+                            }
+                            if (wasPlaying && context != null && isTTSGranted(context)) {
+                                if (controller != null && controller.getCurrentBook() != null) {
+                                    playBookPage(
+                                            finalPage0,
+                                            finalBookPath,
+                                            "",
+                                            controller.getBookWidth(),
+                                            controller.getBookHeight(),
+                                            BookCSS.get().fontSizeSp,
+                                            controller.getTitle());
+                                } else if (svc != null) {
+                                    svc.playPage("", finalPage0, null);
+                                }
+                            }
+                        }
+                    });
+                } catch (Throwable t) {
+                    LOG.e(t);
+                }
+            }
+        });
     }
 
     private byte[] capturePageJpeg(CodecPage page) {
@@ -1988,6 +2231,9 @@ import java.util.concurrent.Future;
                                             segPitch = Math.max(0.5f, Math.min(2.0f, AppState.get().ttsPitch * vf.pitch));
                                             NarratorContextTracker.get().onSegmentlistExpanded(
                                                     streamedSegments, segVoice, segLang, vf);
+                                            activeEdgeBookPath = bookPath;
+                                            activeEdgePage = pageNumber;
+                                            activeEdgeSegments = new ArrayList<GemmaPageReader.Segment>(streamedSegments);
                                             streamLock.notifyAll();
                                         }
                                         // Immediately kick off parallel Edge TTS synthesis on the batch pool as soon
@@ -2104,7 +2350,10 @@ import java.util.concurrent.Future;
             snapshotSegments = new ArrayList<GemmaPageReader.Segment>(streamedSegments);
         }
 
-        String sample = snapshotSegments.get(0).text;
+        final String sample = snapshotSegments.get(0).text;
+        activeEdgeBookPath = bookPath;
+        activeEdgePage = pageNumber;
+        activeEdgeSegments = snapshotSegments;
         final String voice = EdgeTtsClient.resolveVoice(
                 AppState.get().ttsEdgeVoice, detectedLang, gemmaVoice, sample);
 
@@ -2174,13 +2423,15 @@ import java.util.concurrent.Future;
                         if (sb != null && cy >= sb.top - 0.02f && cy <= sb.bottom + 0.02f) {
                             tmpStartIdx = sIdx;
                             tmpStartBoundaryIdx = 0;
-                            initialAlignPtr = resumeWordIdx;
+                            initialAlignPtr = resumeWordIdx >= TtsPageElementNavigator.IMAGE_MARKER_BASE_INDEX
+                                    ? 0 : resumeWordIdx;
                             break;
                         }
                     }
                 }
             } else if (!located) {
-                initialAlignPtr = resumeWordIdx;
+                initialAlignPtr = resumeWordIdx >= TtsPageElementNavigator.IMAGE_MARKER_BASE_INDEX
+                        ? 0 : resumeWordIdx;
             }
             edgeResumeBookPath = bookPath;
             edgeResumePage = pageNumber;

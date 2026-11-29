@@ -193,39 +193,20 @@ public class TTSControlsView extends FrameLayout {
         seekMax = (TextView) view.findViewById(R.id.seekMax);
         layoutMp3 = view.findViewById(R.id.layoutMp3);
 
+        // Inner buttons right next to Play/Mic (`↺` / `↻`): step pointer across paragraphs & images!
         ttsNext.setOnClickListener(new OnClickListener() {
             @Override
             public void onClick(View v) {
-                if (!TTSService.isTTSGranted(context)) {
-                    return;
-                }
-                PendingIntent next = PendingIntent.getService(
-                        context, 0,
-                        new Intent(TTSNotification.TTS_NEXT, null, context, TTSService.class),
-                        PendingIntent.FLAG_IMMUTABLE);
-                try {
-                    next.send();
-                } catch (CanceledException e) {
-                    LOG.d(e);
-                }
+                TTSService.stepReadingElement(context, controller, 1);
+                refreshBookProgress();
             }
         });
 
         ttsPrev.setOnClickListener(new OnClickListener() {
             @Override
             public void onClick(View v) {
-                if (!TTSService.isTTSGranted(context)) {
-                    return;
-                }
-                PendingIntent prev = PendingIntent.getService(
-                        context, 0,
-                        new Intent(TTSNotification.TTS_PREV, null, context, TTSService.class),
-                        PendingIntent.FLAG_IMMUTABLE);
-                try {
-                    prev.send();
-                } catch (CanceledException e) {
-                    LOG.d(e);
-                }
+                TTSService.stepReadingElement(context, controller, -1);
+                refreshBookProgress();
             }
         });
 
@@ -424,25 +405,20 @@ public class TTSControlsView extends FrameLayout {
             });
         }
 
+        // Outer chevron buttons (`<` / `>`): navigate between pages!
         if (ttsPrevPageBtn != null) {
             ttsPrevPageBtn.setOnClickListener(new OnClickListener() {
                 @Override public void onClick(View v) {
-                    if (controller != null) {
-                        int p = Math.max(1, controller.getCurentPageFirst1() - 1);
-                        controller.onGoToPage(p);
-                        refreshBookProgress();
-                    }
+                    TTSService.stepReadingPage(context, controller, -1);
+                    refreshBookProgress();
                 }
             });
         }
         if (ttsNextPageBtn != null) {
             ttsNextPageBtn.setOnClickListener(new OnClickListener() {
                 @Override public void onClick(View v) {
-                    if (controller != null) {
-                        int p = Math.min(Math.max(1, controller.getPageCount()), controller.getCurentPageFirst1() + 1);
-                        controller.onGoToPage(p);
-                        refreshBookProgress();
-                    }
+                    TTSService.stepReadingPage(context, controller, 1);
+                    refreshBookProgress();
                 }
             });
         }

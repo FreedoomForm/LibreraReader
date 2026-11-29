@@ -562,10 +562,51 @@ public final class NarratorMusicCatalog {
             });
         }
 
+        public void onLiveTalkStarted() {
+            ensureHandler().post(new Runnable() {
+                @Override
+                public void run() {
+                    liveTalkActive = true;
+                    narrationPaused = false;
+                    if (!AppState.get().ttsBgMusicEnabled
+                            || MODE_OFF.equalsIgnoreCase(AppState.get().ttsBgMusicMode)
+                            || TRACK_NONE.equalsIgnoreCase(AppState.get().ttsBgMusicMode)) {
+                        return;
+                    }
+                    float gentleCueVol = Math.min(0.14f,
+                            lastRequestedCueVol > 0f ? lastRequestedCueVol * 0.72f : 0.12f);
+                    applySegmentCueInternal(lastRequestedCueTrack, gentleCueVol);
+                }
+            });
+        }
+
+        public void onLiveTalkEnded(final boolean willResumeNarration) {
+            ensureHandler().post(new Runnable() {
+                @Override
+                public void run() {
+                    liveTalkActive = false;
+                    if (willResumeNarration) {
+                        if (AppState.get().ttsBgMusicEnabled
+                                && !MODE_OFF.equalsIgnoreCase(AppState.get().ttsBgMusicMode)) {
+                            applySegmentCueInternal(lastRequestedCueTrack, lastRequestedCueVol);
+                        }
+                    } else if (!TTSEngine.get().isPlaying()) {
+                        narrationPaused = true;
+                        targetGain = 0f;
+                        scheduleFadeTick();
+                    }
+                }
+            });
+        }
+
         public void onNarrationPaused() {
             ensureHandler().post(new Runnable() {
                 @Override
                 public void run() {
+                    if (liveTalkActive) {
+                        // Keep ambient background music playing gently throughout Live Talk with Gemma!
+                        return;
+                    }
                     narrationPaused = true;
                     targetGain = 0f;
                     scheduleFadeTick();
@@ -577,6 +618,9 @@ public final class NarratorMusicCatalog {
             ensureHandler().post(new Runnable() {
                 @Override
                 public void run() {
+                    if (liveTalkActive) {
+                        return;
+                    }
                     narrationPaused = true;
                     lastRequestedCueTrack = "";
                     stopImmediateInternal();
