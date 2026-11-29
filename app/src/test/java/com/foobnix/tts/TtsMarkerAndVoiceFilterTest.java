@@ -1870,6 +1870,15 @@ public class TtsMarkerAndVoiceFilterTest {
                     0.12f, res.segments.get(3).box.left, 0.005f);
             assertEquals("Swapped [ymin,xmin,ymax,xmax] GLM box must auto-transpose via IoU onto FIG1 top=0.42",
                     0.42f, res.segments.get(3).box.top, 0.005f);
+
+            // 3. Verify Gemma 31B / GLM unescaped inner-quote & trailing-comma JSON healer in both batch and SSE modes!
+            String broken31bJson = "{\"languageCode\":\"ru\",\"recommendedVoice\":\"ru-RU-DmitryNeural\",\"segments\":["
+                    + "{\"id\":\"P2\",\"kind\":\"text\",\"text\":\"При нагревании стержня его энергия растёт по формуле \"Е равно эм це квадрат\".\",\"box\":[100,240,900,360],},"
+                    + "],}";
+            GemmaPageReader.PageResult healedRes = GemmaPageReader.parseJsonRootObject(broken31bJson, "");
+            assertNotNull("healMalformedModelJson must recover unescaped inner quotes & trailing commas", healedRes);
+            assertEquals(1, healedRes.segments.size());
+            assertTrue(healedRes.segments.get(0).text.contains("Е равно эм це квадрат"));
         } finally {
             com.foobnix.model.AppState.get().cfRouterUrl = "";
             GemmaPageReader.setActiveProvider(com.foobnix.model.AppState.AI_PROVIDER_AUTO);

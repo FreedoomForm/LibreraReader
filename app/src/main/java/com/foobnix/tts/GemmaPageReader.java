@@ -1609,7 +1609,14 @@ public final class GemmaPageReader {
                         } else if (ch == '\\') {
                             escaped = true;
                         } else if (ch == '"') {
-                            inString = false;
+                            if (j + 1 >= len) {
+                                // Wait for next streamed char to confirm whether this quote closes the JSON string
+                                scanPos = objStart;
+                                return;
+                            }
+                            if (isGenuineJsonClosingQuote(rawJsonAccum, j, len)) {
+                                inString = false;
+                            }
                         }
                     } else {
                         if (ch == '"') {
@@ -1638,7 +1645,12 @@ public final class GemmaPageReader {
 
         private void onCompleteSegmentJson(String segJson) {
             try {
-                JSONObject s = new JSONObject(segJson);
+                JSONObject s;
+                try {
+                    s = new JSONObject(segJson);
+                } catch (Throwable parseErr) {
+                    s = new JSONObject(healMalformedModelJson(segJson));
+                }
                 String text = s.optString("text", "").trim();
                 if (text.isEmpty()) {
                     return;
@@ -2382,7 +2394,7 @@ public final class GemmaPageReader {
         final boolean hasAnchors = anchorBlocks != null && !anchorBlocks.isEmpty();
 
         StringBuilder sys = new StringBuilder(1400);
-        sys.append("Prepare ONE book page for Microsoft Edge Neural TTS. Return ONLY raw JSON.\n")
+        sys.append("Prepare ONE book page for Microsoft Edge Neural TTS. Return ONLY raw JSON (NEVER put unescaped `\"` inside `text` strings — use `«...»` or no quotes).\n")
                 .append("Rules:\n")
                 .append("1. LANGUAGE (`languageCode`): Output ALL segments in the EXACT language of the book page itself (even if persona prompt is in another language), switching ONLY if persona explicitly asks to translate.\n")
                 .append("2. VOICE (`recommendedVoice`): Best Edge Neural voice for `languageCode` (e.g. \"ru-RU-DmitryNeural\",\"ru-RU-SvetlanaNeural\",\"en-US-AndrewMultilingualNeural\",\"de-DE-FlorianMultilingualNeural\")");
@@ -2502,7 +2514,7 @@ public final class GemmaPageReader {
             p.append("3. VOICE FILTER (`voiceFilter`): Tune `pitch`(0.82..1.20; ~0.90 elder baritone),`rate`(0.84..1.20),`formantScale`(0.88..1.12),`bassDb`,`midWarmthDb`,`presenceDb`,`trebleDb`(-6..+6),`warmthDrive`(0..0.35),`breathiness`(0..0.15),`vibratoDepth`(0..0.22),`vibratoHz`(4.5..5.5),`roomMix`(0..0.15),`presetLabel`.\n");
         }
 
-        p.append("4. SEGMENTS (`segments` in reading order):\n")
+        p.append("4. SEGMENTS (`segments` in reading order; NEVER use unescaped `\"` inside `text` — use `«...»` or no quotes):\n")
                 .append("   - VERBATIM `kind:\"text\"`: Emit each `[P1]..[Pn]` with its `\"id\":\"P1\"` word-for-word faithful to printed words! Do NOT paraphrase or skip prose; ONLY expand `.0`/decimals/units/abbreviations into natural spoken words (`5.0 м`->`5 метров`, `9.8 m/s²`->`9.8 meters per second squared`, `20 °C`->`20 градусов Цельсия`, `т.е.`->`то есть`, `рис. 2`->`рисунок 2`).\n")
                 .append("   - VECTORS, MATH & FIGURES (`kind:\"visual\"`): Never read raw vector/matrix digits `(1,-1,1)` mechanically — explain their meaning & operations in living words (referencing preceding context naturally) as `kind:\"visual\"`! For figures/diagrams/formulas, set `\"id\":\"FIG1\"`")
                 .append(hasVisionImage || !hasAnchors ? " and `\"box\":[ymin,xmin,ymax,xmax]` (0..1000)" : "")
@@ -2685,7 +2697,12 @@ public final class GemmaPageReader {
             if (jsonText == null || jsonText.isEmpty()) {
                 return null;
             }
-            JSONObject obj = new JSONObject(jsonText);
+            JSONObject obj;
+            try {
+                obj = new JSONObject(jsonText);
+            } catch (Throwable parseErr) {
+                obj = new JSONObject(healMalformedModelJson(jsonText));
+            }
             String lang = obj.optString("languageCode", "");
             String voice = obj.optString("recommendedVoice", "");
             String pageBgMusic = NarratorMusicCatalog.normalizeTrackId(obj.optString("bgMusic", ""));
@@ -2886,6 +2903,96 @@ public final class GemmaPageReader {
 
     private static float clamp01(float v) {
         return Math.max(0f, Math.min(1f, v));
+    }
+
+    /**
+     * Determines whether the `"` at `quoteIdx` inside a JSON string is a genuine JSON closing quote
+     * (followed by `:`, `}`, `]`, or `,` before another JSON key/element) vs an unescaped inner quote
+     * emitted inside prose/formula speech (e.g. `"по формуле "Е равно эм це квадрат"."`).
+     */
+    static boolean isGenuineJsonClosingQuote(CharSequence s, int quoteIdx, int limit) {
+        int k = quoteIdx + 1;
+        while (k < limit && Character.isWhitespace(s.charAt(k))) {
+            k++;
+        }
+        if (k >= limit) {
+            return true;
+        }
+        char next = s.charAt(k);
+        if (next == ':' || next == '}' || next == ']') {
+            return true;
+        }
+        if (next == ',') {
+            int m = k + 1;
+            while (m < limit && Character.isWhitespace(s.charAt(m))) {
+                m++;
+            }
+            if (m >= limit) {
+                return true;
+            }
+            char afterComma = s.charAt(m);
+            // In our JSON schema, a comma after a string value is followed by `"key"`, `{`, `}`, `]`, digit, `-`, `t`, `f`, `n`
+            return afterComma == '"' || afterComma == '{' || afterComma == '}' || afterComma == ']'
+                    || afterComma == '[' || afterComma == '-' || Character.isDigit(afterComma);
+        }
+        return false;
+    }
+
+    /**
+     * Repairs common LLM JSON formatting glitches (unescaped inner double quotes inside `"text"`
+     * values, raw control newlines inside strings, and trailing commas before `}` or `]`).
+     */
+    static String healMalformedModelJson(String raw) {
+        if (raw == null || raw.isEmpty()) {
+            return "";
+        }
+        int len = raw.length();
+        StringBuilder sb = new StringBuilder(len + 16);
+        boolean inString = false;
+        boolean escaped = false;
+        for (int i = 0; i < len; i++) {
+            char c = raw.charAt(i);
+            if (inString) {
+                if (escaped) {
+                    sb.append(c);
+                    escaped = false;
+                } else if (c == '\\') {
+                    sb.append(c);
+                    escaped = true;
+                } else if (c == '\n') {
+                    sb.append("\\n");
+                } else if (c == '\r') {
+                    // skip raw CR inside string
+                } else if (c == '"') {
+                    if (isGenuineJsonClosingQuote(raw, i, len)) {
+                        sb.append('"');
+                        inString = false;
+                    } else {
+                        sb.append("\\\"");
+                    }
+                } else {
+                    sb.append(c);
+                }
+            } else {
+                if (c == '"') {
+                    sb.append('"');
+                    inString = true;
+                } else if (c == ',') {
+                    int m = i + 1;
+                    while (m < len && Character.isWhitespace(raw.charAt(m))) {
+                        m++;
+                    }
+                    if (m < len && (raw.charAt(m) == '}' || raw.charAt(m) == ']')) {
+                        // Drop trailing comma before `}` or `]`
+                        continue;
+                    }
+                    sb.append(',');
+                } else {
+                    sb.append(c);
+                }
+            }
+        }
+        return sb.toString();
     }
 
     static String stripJsonFences(String s) {

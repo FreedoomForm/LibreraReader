@@ -70,6 +70,68 @@ def make_synthetic_diagram_png_b64() -> str:
     return base64.b64encode(png).decode("ascii")
 
 
+def _is_genuine_closing_quote(s: str, q_idx: int) -> bool:
+    n = len(s)
+    k = q_idx + 1
+    while k < n and s[k].isspace():
+        k += 1
+    if k >= n:
+        return True
+    nxt = s[k]
+    if nxt in (":", "}", "]"):
+        return True
+    if nxt == ",":
+        m = k + 1
+        while m < n and s[m].isspace():
+            m += 1
+        if m >= n:
+            return True
+        ac = s[m]
+        return ac in ('"', "{", "}", "]", "[", "-") or ac.isdigit()
+    return False
+
+
+def heal_malformed_model_json(raw: str) -> str:
+    n = len(raw)
+    out = []
+    in_str = False
+    esc = False
+    for i, c in enumerate(raw):
+        if in_str:
+            if esc:
+                out.append(c)
+                esc = False
+            elif c == "\\":
+                out.append(c)
+                esc = True
+            elif c == "\n":
+                out.append("\\n")
+            elif c == "\r":
+                continue
+            elif c == '"':
+                if _is_genuine_closing_quote(raw, i):
+                    out.append('"')
+                    in_str = False
+                else:
+                    out.append('\\"')
+            else:
+                out.append(c)
+        else:
+            if c == '"':
+                out.append('"')
+                in_str = True
+            elif c == ",":
+                m = i + 1
+                while m < n and raw[m].isspace():
+                    m += 1
+                if m < n and raw[m] in ("}", "]"):
+                    continue
+                out.append(",")
+            else:
+                out.append(c)
+    return "".join(out)
+
+
 def parse_json_from_text(raw: str) -> dict:
     s = raw.strip()
     if s.startswith("```"):
@@ -82,7 +144,11 @@ def parse_json_from_text(raw: str) -> dict:
     end = s.rfind("}")
     if start < 0 or end <= start:
         raise ValueError(f"No JSON object found in model output: {raw[:400]}")
-    return json.loads(s[start : end + 1])
+    sliced = s[start : end + 1]
+    try:
+        return json.loads(sliced)
+    except Exception:
+        return json.loads(heal_malformed_model_json(sliced))
 
 
 def word_overlap_ratio(expected: str, actual: str) -> float:
@@ -164,11 +230,16 @@ def stream_gemma(model_id: str, payload: dict, retries: int = 3) -> dict:
     return {"model": model_id, "status": "exhausted"}
 
 
-def stream_zai(payload: dict, retries: int = 8) -> dict:
-    data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+def stream_zai(payload: dict, retries: int = 4) -> dict:
     last_code = None
     last_err = ""
     for attempt in range(1, retries + 1):
+        p_copy = dict(payload)
+        if attempt == 2:
+            p_copy["thinking"] = {"type": "enabled"}
+        elif attempt == 3 and "thinking" in p_copy:
+            del p_copy["thinking"]
+        data = json.dumps(p_copy, ensure_ascii=False).encode("utf-8")
         t0 = time.time()
         req = urllib.request.Request(
             ZAI_URL,
@@ -185,7 +256,7 @@ def stream_zai(payload: dict, retries: int = 8) -> dict:
         try:
             content_parts = []
             reasoning_chars = 0
-            with urllib.request.urlopen(req, timeout=75) as resp:
+            with urllib.request.urlopen(req, timeout=65) as resp:
                 for raw_line in resp:
                     line = raw_line.decode("utf-8", errors="replace").strip()
                     if not line.startswith("data:"):
@@ -215,12 +286,12 @@ def stream_zai(payload: dict, retries: int = 8) -> dict:
             last_err = e.read().decode("utf-8", errors="replace")[:350]
             print(f"[Z.ai attempt {attempt}/{retries}] HTTP {e.code}: {last_err}")
             if attempt < retries:
-                time.sleep(min(12.0, 3.0 * attempt))
+                time.sleep(min(6.0, 2.5 * attempt))
         except Exception as e:
             last_err = str(e)[:300]
             print(f"[Z.ai attempt {attempt}/{retries}] Error: {last_err}")
             if attempt < retries:
-                time.sleep(min(12.0, 3.0 * attempt))
+                time.sleep(min(6.0, 2.5 * attempt))
     return {"status": f"http_{last_code or 'err'}", "detail": last_err, "attempts": retries}
 
 
@@ -232,7 +303,7 @@ def _run_trials(report: dict):
 
     # ---------------- PART 1: Google AI Studio Gemma 4 26B & 31B Live 15K-TPM + Vision Audit ----------------
     gemma_prose_prompt = (
-        "Audiobook director. Return RAW JSON ONLY (no ```json).\n"
+        "Audiobook director. Return RAW JSON ONLY (no ```json, and NEVER use unescaped \" inside text strings — use «...» or no quotes).\n"
         'SCHEMA: {"languageCode":"ru","recommendedVoice":"ru-RU-DmitryNeural","bgMusic":"none","bgVolume":0.0,'
         '"segments":[{"id":"P1","kind":"text","text":"...","box":[100,80,220,920]}]}\n'
         "1. LANGUAGE RULE: Everything in book's language.\n"
@@ -333,7 +404,7 @@ def _run_trials(report: dict):
         ],
     }
 
-    z1 = stream_zai(zai_payload_1, retries=8)
+    z1 = stream_zai(zai_payload_1, retries=4)
     if z1["status"] == "ok":
         live_ok_models.append("glm-4.6v-flash")
         parsed1 = parse_json_from_text(z1["raw"])
