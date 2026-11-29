@@ -470,8 +470,8 @@ public final class GemmaLiveTalkController {
                 breathPauseCount = 0;
                 listeningIdleStartMs = SystemClock.elapsedRealtime();
                 lastRemainingSilenceSec = 5;
-                smartTurnDetector.resetForNewTurn();
-                postStatus(State.LISTENING, getLocalizedIdlePrompt());
+                smartTurnDetector.reset();
+                postStatus(State.LISTENING, "");
                 mainHandler.removeCallbacks(restartRecognizerRunnable);
                 mainHandler.postDelayed(restartRecognizerRunnable, 140L);
                 mainHandler.postDelayed(smartTurnLoopRunnable, 180L);
@@ -1590,7 +1590,7 @@ public final class GemmaLiveTalkController {
                     } else {
                         lastHttpErrorCode = resp.code();
                         String errBody = resp.body() != null ? resp.body().string() : "";
-                        LOG.e("GemmaLiveTalk HTTP " + lastHttpErrorCode + " (attempt " + attempt + "): " + errBody);
+                        LOG.d("GemmaLiveTalk HTTP " + lastHttpErrorCode + " (attempt " + attempt + "): " + errBody);
                     }
                 } catch (Throwable netErr) {
                     LOG.e(netErr, "GemmaLiveTalk stream attempt " + attempt);
