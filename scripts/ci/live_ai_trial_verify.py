@@ -377,6 +377,19 @@ def _run_trials(report: dict):
         )
 
     # ---------------- PART 2: Z.ai glm-4.6v-flash Live SSE Trials ----------------
+    def expand_residual_math_and_units_for_tts(text: str, lang_code: str = "ru") -> str:
+        out = re.sub(r"(\d+)\.0(?!\d)", r"\1", text or "")
+        if (lang_code or "").lower().startswith("ru") or re.search(r"[\u0400-\u04FF]", out):
+            out = re.sub(r"(?i)\bE\s*=\s*m\s*c\s*(?:\^\s*2|²)(?![а-яёА-ЯЁa-zA-Z0-9])", "е равно эм це в квадрате", out)
+            out = re.sub(r"\^\s*2(?![0-9])|²", " в квадрате", out)
+            out = re.sub(r"\^\s*3(?![0-9])|³", " в кубе", out)
+            out = re.sub(r"\^\s*(\d+)", r" в степени \1", out)
+            out = re.sub(r"(?<=\S)\s*=\s*(?=\S)", " равно ", out)
+            out = re.sub(r"(?<!\d)(1)\s+м(?![а-яёА-ЯЁa-zA-Z])", r"\1 метр", out)
+            out = re.sub(r"(?<!\d)([234])\s+м(?![а-яёА-ЯЁa-zA-Z])", r"\1 метра", out)
+            out = re.sub(r"(\d+)\s+м(?![а-яёА-ЯЁa-zA-Z])", r"\1 метров", out)
+        return re.sub(r" {2,}", " ", out).strip()
+
     zai_sys_1 = (
         "You are an audiobook narrator engine. Output STRICT raw JSON only (no markdown fences).\n"
         'SCHEMA: {"languageCode":"ru","recommendedVoice":"ru-RU-DmitryNeural","bgMusic":"none","bgVolume":0.0,'
@@ -384,8 +397,9 @@ def _run_trials(report: dict):
         "STRICT BOOK LANGUAGE RULE: Everything MUST be in the book's language.\n"
         "1-TO-1 ANCHOR SEQUENCE (NO MERGING / NO DROPPING): Emit ONE segment per [Pk] in exact top-to-bottom order. "
         "NEVER merge [P1] and [P2] into one segment.\n"
-        "VERBATIM PROSE LOCK (CRITICAL FOR WORD POINTER): Copy every author word in `kind:\"text\"` 100% verbatim; "
-        'expand ONLY digits, units ("5.0 м" -> "пять метров", never "пять точка ноль м"), and formulas ("E = mc^2" -> spoken Russian words).'
+        "VERBATIM PROSE LOCK: Copy every author word in `kind:\"text\"` verbatim EXCEPT numbers, units, and formulas.\n"
+        "MANDATORY MATH, DECIMAL & UNIT REWRITE (OVERRIDES VERBATIM!): NEVER leave raw symbols (`^`, `=`, `²`) or `.0` decimals in `\"text\"`! "
+        'Always rewrite `"5.0 м"` -> `"пять метров"` (NEVER `"5.0 м"` or `"пять точка ноль м"`) and `"E = mc^2"` -> `"е равно эм це в квадрате"`!'
     )
     zai_user_1 = (
         f"INDEXED PAGE ELEMENTS (output 1 segment per ID in exact order):\n"
@@ -396,7 +410,7 @@ def _run_trials(report: dict):
     zai_payload_1 = {
         "model": "glm-4.6v-flash",
         "stream": True,
-        "thinking": {"type": "disabled"},
+        "thinking": {"type": "enabled"},
         "temperature": 0.15,
         "max_tokens": 4096,
         "messages": [
@@ -413,7 +427,8 @@ def _run_trials(report: dict):
         ids1 = [s.get("id") or s.get("anchor") for s in segs1]
         p1_overlap = word_overlap_ratio(p1_txt, segs1[0]["text"]) if len(segs1) >= 1 else 0.0
         p3_overlap = word_overlap_ratio(p3_txt, segs1[2]["text"]) if len(segs1) >= 3 else 0.0
-        p2_spoken = segs1[1]["text"] if len(segs1) >= 2 else ""
+        raw_p2 = segs1[1]["text"] if len(segs1) >= 2 else ""
+        p2_spoken = expand_residual_math_and_units_for_tts(raw_p2, parsed1.get("languageCode", "ru"))
         trial1_info = {
             "name": "glm_4_6v_flash_prose_and_math_anchors",
             "status": "ok",

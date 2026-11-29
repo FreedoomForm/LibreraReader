@@ -1332,6 +1332,63 @@ public final class GemmaPageReader {
         out.add(new Segment(false, finalSpokenText, exactBox, music, vol));
     }
 
+    static boolean hasFormulaOrDecimalUnitSignals(String text) {
+        if (text == null || text.isEmpty()) return false;
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (c == '=' || c == '^' || c == '²' || c == '³' || c == '√' || c == '∑' || c == '∫' || c == '≈' || c == '±') {
+                return true;
+            }
+            if (c == '.' && i > 0 && i + 1 < text.length()
+                    && Character.isDigit(text.charAt(i - 1))
+                    && text.charAt(i + 1) == '0'
+                    && (i + 2 >= text.length() || !Character.isDigit(text.charAt(i + 2)))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    static String expandResidualMathAndUnitsForTts(String text, String langCode) {
+        if (text == null || text.isEmpty()) return "";
+        String out = text;
+        boolean ru = (langCode != null && langCode.toLowerCase(Locale.US).startsWith("ru")) || containsCyrillic(out);
+
+        // Strip trailing .0 on exact integer measurements (5.0 -> 5, never "пять точка ноль" / "five point zero")
+        out = out.replaceAll("(\\d+)\\.0(?!\\d)", "$1");
+
+        if (ru) {
+            out = out.replaceAll("(?i)\\bE\\s*=\\s*m\\s*c\\s*(?:\\^\\s*2|²)(?![а-яёА-ЯЁa-zA-Z0-9])", "е равно эм це в квадрате");
+            out = out.replaceAll("\\^\\s*2(?![0-9])", " в квадрате");
+            out = out.replaceAll("²", " в квадрате");
+            out = out.replaceAll("\\^\\s*3(?![0-9])", " в кубе");
+            out = out.replaceAll("³", " в кубе");
+            out = out.replaceAll("\\^\\s*(\\d+)", " в степени $1");
+            out = out.replaceAll("(?<=\\S)\\s*=\\s*(?=\\S)", " равно ");
+            out = out.replaceAll("(?<!\\d)(1)\\s+м(?![а-яёА-ЯЁa-zA-Z])", "$1 метр");
+            out = out.replaceAll("(?<!\\d)([234])\\s+м(?![а-яёА-ЯЁa-zA-Z])", "$1 метра");
+            out = out.replaceAll("(\\d+)\\s+м(?![а-яёА-ЯЁa-zA-Z])", "$1 метров");
+        } else {
+            out = out.replaceAll("(?i)\\bE\\s*=\\s*m\\s*c\\s*(?:\\^\\s*2|²)\\b", "E equals m c squared");
+            out = out.replaceAll("\\^\\s*2(?![0-9])", " squared");
+            out = out.replaceAll("²", " squared");
+            out = out.replaceAll("\\^\\s*3(?![0-9])", " cubed");
+            out = out.replaceAll("³", " cubed");
+            out = out.replaceAll("\\^\\s*(\\d+)", " to the power of $1");
+            out = out.replaceAll("(?<=\\S)\\s*=\\s*(?=\\S)", " equals ");
+        }
+        return out.replaceAll(" {2,}", " ").trim();
+    }
+
+    private static boolean containsCyrillic(String s) {
+        if (s == null) return false;
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (c >= '\u0400' && c <= '\u04FF') return true;
+        }
+        return false;
+    }
+
     private static int findTextAnchorIndexById(List<AnchorBlock> textAnchors, String normId) {
         for (int i = 0; i < textAnchors.size(); i++) {
             if (normId.equalsIgnoreCase(textAnchors.get(i).id)) {
@@ -1651,7 +1708,7 @@ public final class GemmaPageReader {
                 } catch (Throwable parseErr) {
                     s = new JSONObject(healMalformedModelJson(segJson));
                 }
-                String text = s.optString("text", "").trim();
+                String text = expandResidualMathAndUnitsForTts(s.optString("text", "").trim(), headerLang);
                 if (text.isEmpty()) {
                     return;
                 }
@@ -2376,7 +2433,7 @@ public final class GemmaPageReader {
             root.put("zaiSystemPrompt", zaiPrompts[0]);
             root.put("zaiUserPrompt", zaiPrompts[1]);
             root.put("zaiTemperature", hasCustomPrompt ? 0.28 : 0.15);
-            root.put("zaiEnableThinking", hasImage || hasCustomPrompt);
+            root.put("zaiEnableThinking", hasImage || hasCustomPrompt || hasFormulaOrDecimalUnitSignals(rawText));
             return root.toString();
         } catch (Exception e) {
             throw new IllegalStateException(e);
@@ -2409,7 +2466,7 @@ public final class GemmaPageReader {
 
         sys.append("4. STRICT 1-TO-1 ANCHOR & VERBATIM RULE (`segments`):\n")
                 .append("   - Every input `[P1]`, `[P2]`, ... MUST become its OWN separate `{\"id\":\"P1\",\"kind\":\"text\",\"text\":\"...\"}` segment in exact order! NEVER merge `[P1]` and `[P2]`, NEVER paraphrase, reorder, or rewrite author words!\n")
-                .append("   - Inside `kind:\"text\"`, change ONLY numbers/decimals/units, formulas & abbreviations into natural grammatically declined spoken words (`5.0 м`->`5 метров` [never `пять точка ноль м`], `9.8 m/s²`->`9.8 meters per second squared`, `20 °C`->`20 градусов Цельсия`, `E=mc²` in Russian->`е равно эм це в квадрате` [never English `и равно эм си`], `т.е.`->`то есть`, `рис. 2`->`рисунок 2`).\n")
+                .append("   - MANDATORY MATH, DECIMAL & UNIT REWRITE (OVERRIDES VERBATIM!): NEVER leave raw symbols (`^`, `=`, `²`, `³`) or `.0` decimals in `\"text\"`! Always rewrite numbers/decimals/units, formulas & abbreviations into natural grammatically declined spoken words (`5.0 м`->`пять метров` [NEVER `5.0 м` or `пять точка ноль м`], `9.8 m/s²`->`nine point eight meters per second squared`, `20 °C`->`двадцать градусов Цельсия`, `E = mc^2` or `E=mc²` in Russian->`е равно эм це в квадрате` [NEVER `E = mc^2` or `и равно эм си`], `т.е.`->`то есть`, `рис. 2`->`рисунок два`).\n")
                 .append("   - VECTORS, MATRICES & MATHEMATICAL CONTINUITY RULE: Never read `(1, -1, 1)` mechanically as raw digits — explain vectors, matrices, equations, diagrams, or persona thoughts in living human words (referencing preceding context like `предыдущий вектор` naturally) ONLY as separate `kind:\"visual\"` segments!\n");
 
         if (hasCustomPrompt) {
@@ -2473,7 +2530,7 @@ public final class GemmaPageReader {
                 messages.put(new JSONObject().put("role", "user").put("content", prompts[1]));
             }
 
-            boolean enableThinking = hasVisionImage || hasCustomPrompt;
+            boolean enableThinking = hasVisionImage || hasCustomPrompt || hasFormulaOrDecimalUnitSignals(rawText);
             JSONObject root = new JSONObject();
             root.put("model", ZAI_MODEL_ID);
             root.put("messages", messages);
@@ -2721,7 +2778,7 @@ public final class GemmaPageReader {
                 for (int i = 0; i < segArr.length(); i++) {
                     JSONObject s = segArr.optJSONObject(i);
                     if (s == null) continue;
-                    String text = s.optString("text", "").trim();
+                    String text = expandResidualMathAndUnitsForTts(s.optString("text", "").trim(), lang);
                     if (text.isEmpty()) continue;
                     String kind = s.optString("kind", "text").trim().toLowerCase(Locale.US);
                     boolean isVisual = "visual".equals(kind) || "image".equals(kind) || "figure".equals(kind);

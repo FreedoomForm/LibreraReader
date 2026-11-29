@@ -1898,6 +1898,15 @@ public class TtsMarkerAndVoiceFilterTest {
             assertNotNull("healMalformedModelJson must recover unescaped inner quotes & trailing commas", healedRes);
             assertEquals(1, healedRes.segments.size());
             assertTrue(healedRes.segments.get(0).text.contains("Е равно эм це квадрат"));
+
+            // 4. Verify formula/decimal thinking trigger + residual math/unit expansion safety net!
+            assertFalse(GemmaPageReader.hasFormulaOrDecimalUnitSignals("Глава первая. Марсельский порт."));
+            assertTrue(GemmaPageReader.hasFormulaOrDecimalUnitSignals("При нагревании стержня длиной 5.0 м по формуле E = mc^2."));
+            String expandedMath = GemmaPageReader.expandResidualMathAndUnitsForTts(
+                    "При нагревании стержня длиной 5.0 м его внутренняя энергия возрастает по формуле E = mc^2.", "ru");
+            assertFalse("Residual .0 decimal or ^ must never reach Edge TTS", expandedMath.contains("5.0") || expandedMath.contains("^"));
+            assertTrue(expandedMath.contains("5 метров"));
+            assertTrue(expandedMath.contains("е равно эм це в квадрате"));
         } finally {
             com.foobnix.model.AppState.get().cfRouterUrl = "";
             GemmaPageReader.setActiveProvider(com.foobnix.model.AppState.AI_PROVIDER_AUTO);
