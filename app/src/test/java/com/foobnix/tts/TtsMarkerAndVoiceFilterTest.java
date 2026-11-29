@@ -1762,7 +1762,7 @@ public class TtsMarkerAndVoiceFilterTest {
         }
     }
 
-    @Test
+    @Test(timeout = 20000)
     public void smartRouterFailover15kTpmAndGlmPointerCoordinateRepairs() throws Exception {
         GemmaPageReader.clearCache();
         GemmaPageReader.testRetryDelayOverrideMs = 1L;
@@ -1815,12 +1815,22 @@ public class TtsMarkerAndVoiceFilterTest {
                     // Fallback reaches Z.ai glm-4.6v-flash AND exercises ALL THREE GLM repairs simultaneously:
                     //  (a) Merged P1 + P2 into a single segment with slight word drift + appended teacher commentary,
                     //  (b) Visual segment with transposed [ymin, xmin, ymax, xmax] = [420, 120, 740, 880] instead of [120, 420, 880, 740]!
-                    String glmSse = "data: {\"choices\":[{\"delta\":{\"content\":\"{\\\"languageCode\\\":\\\"ru\\\",\\\"recommendedVoice\\\":\\\"ru-RU-DmitryNeural\\\",\\\"segments\":[\"}}]}\n"
-                            + "data: {\"choices\":[{\"delta\":{\"content\":\"{\\\"id\\\":\\\"P1\\\",\\\"kind\\\":\\\"text\\\",\\\"text\\\":\\\"Первый абзац книги содержит точные слова автора без цифр. Второй абзац продолжает мысль автора на этой же странице. Обратите внимание, как плавно автор переходит к сути!\\\"},\"}}]}\n"
-                            + "data: {\"choices\":[{\"delta\":{\"content\":\"{\\\"kind\\\":\\\"visual\\\",\\\"box\\\":[420,120,740,880],\\\"text\\\":\\\"На схеме показан контур тока.\\\"}\"}}]}\n"
-                            + "data: {\"choices\":[{\"delta\":{\"content\":\"]}\"}}]}\n"
-                            + "data: [DONE]\n";
-                    return new GemmaPageReader.MockHttpResponse(200, glmSse, null);
+                    try {
+                        String c1 = "{\"languageCode\":\"ru\",\"recommendedVoice\":\"ru-RU-DmitryNeural\",\"segments\":[";
+                        String c2 = "{\"id\":\"P1\",\"kind\":\"text\",\"text\":\"Первый абзац книги содержит точные слова автора без цифр. Второй абзац продолжает мысль автора на этой же странице. Обратите внимание, как плавно автор переходит к сути!\"},";
+                        String c3 = "{\"kind\":\"visual\",\"box\":[420,120,740,880],\"text\":\"На схеме показан контур тока.\"}";
+                        String c4 = "]}";
+                        StringBuilder sbSse = new StringBuilder();
+                        for (String chunk : new String[]{c1, c2, c3, c4}) {
+                            JSONObject ev = new JSONObject().put("choices", new org.json.JSONArray()
+                                    .put(new JSONObject().put("delta", new JSONObject().put("content", chunk))));
+                            sbSse.append("data: ").append(ev.toString()).append("\n");
+                        }
+                        sbSse.append("data: [DONE]\n");
+                        return new GemmaPageReader.MockHttpResponse(200, sbSse.toString(), null);
+                    } catch (Exception e) {
+                        throw new RuntimeException(e);
+                    }
                 }
             };
 
