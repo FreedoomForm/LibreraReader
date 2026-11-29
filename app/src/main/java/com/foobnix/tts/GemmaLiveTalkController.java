@@ -270,6 +270,7 @@ public final class GemmaLiveTalkController {
 
     // Session context captured when the user taps Live Talk
     private volatile String activeSystemPrompt = "";
+    private volatile String activeTextOnlySystemPrompt = "";
     private volatile String activeVoiceId = "";
     private volatile String activeLangCode = "";
     private volatile VoiceFilterEngine.Params activeVoiceFilter = VoiceFilterEngine.Params.NEUTRAL;
@@ -652,7 +653,7 @@ public final class GemmaLiveTalkController {
         final String scenarioPrompt = TxtUtils.isNotEmpty(AppState.get().ttsGemmaPrompt)
                 ? AppState.get().ttsGemmaPrompt
                 : (persona != null ? persona.getPrompt(ruLocale) : "");
-        final String personaKey = personaName + "|" + scenarioPrompt;
+        final String personaKey = GemmaPageReader.getActiveProvider() + "|" + personaName + "|" + scenarioPrompt;
 
         long nowElapsed = SystemClock.elapsedRealtime();
         final boolean reuseWarmSession;
@@ -676,9 +677,11 @@ public final class GemmaLiveTalkController {
                 lastAiHadVisualFocus = false;
                 warmSessionBookPath = activeBookPath;
                 warmSessionPersonaKey = personaKey;
-                // Provisional system prompt before async 10-page backfill finishes
+                // Provisional system prompts before async 10-page backfill finishes
                 activeSystemPrompt = NarratorContextTracker.buildStableSessionSystemPrompt(
-                        personaName, scenarioPrompt, snap);
+                        personaName, scenarioPrompt, snap, true);
+                activeTextOnlySystemPrompt = NarratorContextTracker.buildStableSessionSystemPrompt(
+                        personaName, scenarioPrompt, snap, false);
             }
             warmSessionLastUsedElapsedMs = nowElapsed;
         }
@@ -735,7 +738,9 @@ public final class GemmaLiveTalkController {
                                                     pageImgIndex0, totalPagesFinal, fallbackPageTextFinal);
                                     currentStopSnapshot = refreshed;
                                     activeSystemPrompt = NarratorContextTracker.buildStableSessionSystemPrompt(
-                                            personaName, scenarioPrompt, refreshed);
+                                            personaName, scenarioPrompt, refreshed, true);
+                                    activeTextOnlySystemPrompt = NarratorContextTracker.buildStableSessionSystemPrompt(
+                                            personaName, scenarioPrompt, refreshed, false);
                                 }
                             }
                         }
@@ -1613,20 +1618,25 @@ public final class GemmaLiveTalkController {
         final String contextualUserMessage;
         final String turnImageBase64;
 
+        final boolean slavicLabels = snap != null
+                ? NarratorContextTracker.isSlavicSnapshot(snap)
+                : activeRuLocale;
+        final String questionLabel = slavicLabels ? "Вопрос читателя: " : "Reader's question: ";
+
         synchronized (conversationHistory) {
             needFreshPageGrounding = !groundedPagesInWarmSession.contains(curPage0);
             if (needFreshPageGrounding) {
                 String pageBlock = NarratorContextTracker.buildPageGroundingContextBlock(snap);
                 contextualUserMessage = pageBlock.isEmpty()
                         ? userUtterance
-                        : (pageBlock + "\nВопрос читателя: " + userUtterance);
+                        : (pageBlock + "\n" + questionLabel + userUtterance);
                 turnImageBase64 = TxtUtils.isNotEmpty(activePageImageBase64) ? activePageImageBase64 : "";
             } else {
                 String delta = NarratorContextTracker.buildIncrementalPointerDelta(
                         lastGroundedPage0, lastGroundedSegIdx, lastGroundedWordIdx, snap);
                 contextualUserMessage = delta.isEmpty()
                         ? userUtterance
-                        : (delta + "Вопрос читателя: " + userUtterance);
+                        : (delta + questionLabel + userUtterance);
                 turnImageBase64 = ""; // Page image ALREADY lives stably in earlier history turn -> 0KB resend!
             }
 
@@ -1723,36 +1733,16 @@ public final class GemmaLiveTalkController {
         int clauseCounter = 0;
         StringBuilder pendingClause = new StringBuilder();
         int lastHttpErrorCode = 0;
+        final boolean useGemma = GemmaPageReader.isGemmaProviderActive();
+        final String modelBrand = GemmaPageReader.getActiveModelBrandName();
+        final String latestPageImgB64 = !turnImageBase64.isEmpty()
+                ? turnImageBase64
+                : (TxtUtils.isNotEmpty(activePageImageBase64) ? activePageImageBase64 : "");
         try {
-            JSONObject reqRoot = new JSONObject();
-            reqRoot.put("model", GemmaPageReader.MODEL_ID);
-            reqRoot.put("stream", true);
-            reqRoot.put("thinking", new JSONObject().put("type", "disabled"));
-            reqRoot.put("temperature", 0.55);
-            reqRoot.put("max_tokens", 2048);
+            boolean allowZaiVision = !useGemma
+                    && shouldUseZaiVisionForLiveTurn(userUtterance, snap, latestPageImgB64, historySnapshot);
 
-            JSONArray messagesArr = new JSONArray();
-            if (TxtUtils.isNotEmpty(activeSystemPrompt)) {
-                messagesArr.put(new JSONObject()
-                        .put("role", "system")
-                        .put("content", activeSystemPrompt));
-            }
-            for (ChatTurn t : historySnapshot) {
-                if (t == null || TxtUtils.isEmpty(t.text)) continue;
-                String mappedRole = "model".equals(t.role) || "assistant".equals(t.role) ? "assistant" : "user";
-                messagesArr.put(new JSONObject()
-                        .put("role", mappedRole)
-                        .put("content", t.text));
-            }
-            messagesArr.put(new JSONObject()
-                    .put("role", "user")
-                    .put("content", contextualUserMessage));
-            reqRoot.put("messages", messagesArr);
-
-            final String reqPayloadJson = reqRoot.toString();
-            final String authHeader = "Bearer " + apiKey.trim();
-
-            // Unlimited retry loop while GLM-4.7-Flash hasn't answered, until cancelled!
+            // Unlimited retry loop while the active AI model hasn't answered, until cancelled!
             int attempt = 0;
             while (!combinedCancel.isCancelled()) {
                 attempt++;
@@ -1760,13 +1750,113 @@ public final class GemmaLiveTalkController {
                 rawModelAccum.setLength(0);
                 String retryAfterHeader = null;
 
+                final String targetEndpoint;
+                final String authHeaderValue;
+                final String reqPayloadJson;
+                final boolean zaiVisionAttempt = !useGemma && allowZaiVision && !latestPageImgB64.isEmpty();
+
+                if (useGemma) {
+                    targetEndpoint = GemmaPageReader.GEMMA_STREAM_ENDPOINT;
+                    authHeaderValue = apiKey.trim();
+                    JSONObject reqRoot = new JSONObject();
+                    JSONObject sysInst = new JSONObject();
+                    sysInst.put("parts", new JSONArray().put(new JSONObject().put("text", activeSystemPrompt)));
+                    reqRoot.put("systemInstruction", sysInst);
+
+                    JSONArray contentsArr = new JSONArray();
+                    for (ChatTurn t : historySnapshot) {
+                        if (t == null || TxtUtils.isEmpty(t.text)) continue;
+                        JSONObject c = new JSONObject();
+                        c.put("role", "assistant".equals(t.role) ? "model" : t.role);
+                        JSONArray parts = new JSONArray();
+                        if (attempt == 1 && !t.imageBase64.isEmpty()) {
+                            JSONObject inlineData = new JSONObject();
+                            inlineData.put("mimeType", "image/jpeg");
+                            inlineData.put("data", t.imageBase64);
+                            parts.put(new JSONObject().put("inlineData", inlineData));
+                        }
+                        parts.put(new JSONObject().put("text", t.text));
+                        c.put("parts", parts);
+                        contentsArr.put(c);
+                    }
+
+                    JSONArray userParts = new JSONArray();
+                    if (attempt == 1 && !turnImageBase64.isEmpty()) {
+                        JSONObject inlineData = new JSONObject();
+                        inlineData.put("mimeType", "image/jpeg");
+                        inlineData.put("data", turnImageBase64);
+                        userParts.put(new JSONObject().put("inlineData", inlineData));
+                    }
+                    userParts.put(new JSONObject().put("text", contextualUserMessage));
+                    JSONObject userContent = new JSONObject();
+                    userContent.put("role", "user");
+                    userContent.put("parts", userParts);
+                    contentsArr.put(userContent);
+                    reqRoot.put("contents", contentsArr);
+
+                    JSONObject genCfg = new JSONObject();
+                    genCfg.put("temperature", 0.55);
+                    genCfg.put("thinkingConfig", new JSONObject().put("thinkingLevel", "minimal"));
+                    reqRoot.put("generationConfig", genCfg);
+                    reqPayloadJson = reqRoot.toString();
+                } else {
+                    targetEndpoint = GemmaPageReader.ZAI_ENDPOINT;
+                    authHeaderValue = "Bearer " + apiKey.trim();
+                    String zaiModel = zaiVisionAttempt
+                            ? GemmaPageReader.ZAI_VISION_MODEL_ID
+                            : GemmaPageReader.ZAI_TEXT_MODEL_ID;
+                    boolean enableThinking = !SmartTurnDetector.isStandaloneShortCommand(userUtterance);
+
+                    JSONObject reqRoot = new JSONObject();
+                    reqRoot.put("model", zaiModel);
+                    reqRoot.put("stream", true);
+                    reqRoot.put("thinking", new JSONObject().put("type", enableThinking ? "enabled" : "disabled"));
+                    reqRoot.put("temperature", 0.78);
+                    reqRoot.put("max_tokens", 8192);
+
+                    JSONArray messagesArr = new JSONArray();
+                    String sysPromptToUse = zaiVisionAttempt
+                            ? activeSystemPrompt
+                            : (TxtUtils.isNotEmpty(activeTextOnlySystemPrompt) ? activeTextOnlySystemPrompt : activeSystemPrompt);
+                    if (TxtUtils.isNotEmpty(sysPromptToUse)) {
+                        messagesArr.put(new JSONObject()
+                                .put("role", "system")
+                                .put("content", sysPromptToUse));
+                    }
+                    for (ChatTurn t : historySnapshot) {
+                        if (t == null || TxtUtils.isEmpty(t.text)) continue;
+                        String mappedRole = "model".equals(t.role) || "assistant".equals(t.role) ? "assistant" : "user";
+                        messagesArr.put(new JSONObject()
+                                .put("role", mappedRole)
+                                .put("content", t.text));
+                    }
+                    if (zaiVisionAttempt) {
+                        JSONArray contentArr = new JSONArray();
+                        contentArr.put(new JSONObject()
+                                .put("type", "image_url")
+                                .put("image_url", new JSONObject().put("url", "data:image/jpeg;base64," + latestPageImgB64)));
+                        contentArr.put(new JSONObject()
+                                .put("type", "text")
+                                .put("text", contextualUserMessage));
+                        messagesArr.put(new JSONObject()
+                                .put("role", "user")
+                                .put("content", contentArr));
+                    } else {
+                        messagesArr.put(new JSONObject()
+                                .put("role", "user")
+                                .put("content", contextualUserMessage));
+                    }
+                    reqRoot.put("messages", messagesArr);
+                    reqPayloadJson = reqRoot.toString();
+                }
+
                 try {
                     GemmaPageReader.acquireZaiSlot(GemmaPageReader.PRIORITY_LIVE_TALK, combinedCancel);
                     try {
                         GemmaPageReader.TestHttpTransport mockTransport = GemmaPageReader.testTransportOverride;
                         if (mockTransport != null) {
                             GemmaPageReader.MockHttpResponse mockResp = mockTransport.execute(
-                                    GEMMA_ONLY_STREAM_ENDPOINT, authHeader, reqPayloadJson, true);
+                                    targetEndpoint, authHeaderValue, reqPayloadJson, true);
                             retryAfterHeader = mockResp.retryAfterHeader;
                             if (mockResp.statusCode >= 200 && mockResp.statusCode < 300) {
                                 for (String line : mockResp.bodyOrSseLines.split("\n")) {
@@ -1784,16 +1874,23 @@ public final class GemmaLiveTalkController {
                                 }
                             } else {
                                 lastHttpErrorCode = mockResp.statusCode;
+                                if (zaiVisionAttempt && mockResp.statusCode == 400) {
+                                    allowZaiVision = false;
+                                }
                             }
                         } else {
-                            Request req = new Request.Builder()
-                                    .url(GEMMA_ONLY_STREAM_ENDPOINT)
+                            Request.Builder rb = new Request.Builder()
+                                    .url(targetEndpoint)
                                     .header("Content-Type", "application/json")
                                     .header("Accept", "text/event-stream")
-                                    .header("Accept-Language", "en-US,en")
-                                    .header("Authorization", authHeader)
-                                    .post(RequestBody.create(JSON_MEDIA, reqPayloadJson))
-                                    .build();
+                                    .post(RequestBody.create(JSON_MEDIA, reqPayloadJson));
+                            if (useGemma) {
+                                rb.header("x-goog-api-key", authHeaderValue);
+                            } else {
+                                rb.header("Accept-Language", "en-US,en")
+                                        .header("Authorization", authHeaderValue);
+                            }
+                            Request req = rb.build();
 
                             Call call = GemmaPageReader.getSharedHttpClient().newCall(req);
                             callRef.set(call);
@@ -1841,12 +1938,15 @@ public final class GemmaLiveTalkController {
                                     }
                                 } else {
                                     lastHttpErrorCode = resp.code();
+                                    if (zaiVisionAttempt && lastHttpErrorCode == 400) {
+                                        allowZaiVision = false;
+                                    }
                                     String errBody = resp.body() != null ? resp.body().string() : "";
-                                    LOG.d("GemmaLiveTalk GLM-4.7-Flash HTTP " + lastHttpErrorCode
+                                    LOG.d("GemmaLiveTalk " + modelBrand + " HTTP " + lastHttpErrorCode
                                             + " (attempt " + attempt + "): " + errBody);
                                 }
                             } catch (Throwable netErr) {
-                                LOG.e(netErr, "GemmaLiveTalk GLM-4.7-Flash stream attempt " + attempt);
+                                LOG.e(netErr, "GemmaLiveTalk " + modelBrand + " stream attempt " + attempt);
                             }
                         }
                     } finally {
@@ -1856,7 +1956,7 @@ public final class GemmaLiveTalkController {
                     break;
                 }
 
-                // Exit retry loop as soon as GLM-4.7-Flash produced a non-empty spoken reply!
+                // Exit retry loop as soon as the active model produced a non-empty spoken reply!
                 if (!sanitizeSpokenReplyChunk(rawModelAccum.toString()).isEmpty() || clauseCounter > 0) {
                     break;
                 }
@@ -1866,8 +1966,8 @@ public final class GemmaLiveTalkController {
                 }
 
                 postStatus(State.THINKING, activeRuLocale
-                        ? ("“" + userUtterance + "” · ожидание ответа GLM-4.7-Flash (#" + (attempt + 1) + ")…")
-                        : ("“" + userUtterance + "” · retrying GLM-4.7-Flash (#" + (attempt + 1) + ")…"));
+                        ? ("“" + userUtterance + "” · ожидание ответа " + modelBrand + " (#" + (attempt + 1) + ")…")
+                        : ("“" + userUtterance + "” · retrying " + modelBrand + " (#" + (attempt + 1) + ")…"));
                 try {
                     GemmaPageReader.sleepRetryBackoff(attempt, retryAfterHeader, combinedCancel);
                 } catch (GemmaPageReader.CancelledException cancelledEx) {
@@ -1912,9 +2012,9 @@ public final class GemmaLiveTalkController {
                 saveTurnToPageNotes(userUtterance, fullReply);
             } else if (!combinedCancel.isCancelled()) {
                 String fallbackErr = activeRuLocale
-                        ? "⚠️ Не удалось получить ответ от GLM-4.7-Flash"
+                        ? "⚠️ Не удалось получить ответ от " + modelBrand
                         + (lastHttpErrorCode > 0 ? " (код " + lastHttpErrorCode + ")." : " (проверьте сеть).")
-                        : "⚠️ Could not get a reply from GLM-4.7-Flash"
+                        : "⚠️ Could not get a reply from " + modelBrand
                         + (lastHttpErrorCode > 0 ? " (HTTP " + lastHttpErrorCode + ")." : " (check network).");
                 liveAiTranscript = fallbackErr;
                 postStatus(State.SPEAKING, fallbackErr);
@@ -2053,6 +2153,50 @@ public final class GemmaLiveTalkController {
                 mp3File.delete();
             } catch (Throwable ignored) {}
         }
+    }
+
+    static boolean shouldUseZaiVisionForLiveTurn(
+            String userUtterance,
+            NarratorContextTracker.StopSnapshot snap,
+            String pageImageB64,
+            List<ChatTurn> history) {
+        boolean hasImg = pageImageB64 != null && !pageImageB64.isEmpty();
+        if (!hasImg && history != null) {
+            for (ChatTurn t : history) {
+                if (t != null && t.imageBase64 != null && !t.imageBase64.isEmpty()) {
+                    hasImg = true;
+                    break;
+                }
+            }
+        }
+        if (!hasImg) {
+            return false;
+        }
+        if (userUtterance != null) {
+            String low = userUtterance.toLowerCase(Locale.ROOT);
+            String[] visualHints = new String[]{
+                    "рисун", "картин", "схем", "график", "таблиц", "диаграм", "формул",
+                    "чертеж", "чертёж", "иллюстрац", "фото", "стрелк", "покажи", "изображ",
+                    "вектор", "матриц", "уравнен", "координат",
+                    "image", "picture", "figure", "diagram", "chart", "graph", "table",
+                    "formula", "equation", "photo", "illustration", "arrow", "show me", "look at"
+            };
+            for (String kw : visualHints) {
+                if (low.contains(kw)) {
+                    return true;
+                }
+            }
+        }
+        if (snap != null) {
+            String pageTxt = (snap.spokenSoFarOnCurrentPage + " " + snap.unreadRemainderOnCurrentPage).trim();
+            if (pageTxt.length() < 60) {
+                return true;
+            }
+            if (TtsPageElementNavigator.pageLikelyNeedsVision(pageTxt, null)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private void postStatus(final State state, final String subtitle) {

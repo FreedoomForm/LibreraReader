@@ -776,11 +776,11 @@
     <string name="ai_filter_male">Мужские</string>
     <string name="ai_filter_multilingual">Авто-голос</string>
     <string name="ai_design_narrator_title">Создать свой голос-сценарий</string>
-    <string name="ai_design_narrator_subtitle">Опишите, кого хотите услышать — GLM-4.7-Flash сама подберёт голос и сохранит его</string>
+    <string name="ai_design_narrator_subtitle">Опишите, кого хотите услышать — ИИ (GLM / Gemma) подберёт голос и сохранит его</string>
     <string name="ai_trending_voices_title">Сценарии и образы ИИ</string>
     <string name="ai_voice_collections_title">Подборки голосов</string>
     <string name="ai_my_saved_voices_title">Мои сохранённые голоса</string>
-    <string name="ai_gemma_auto_voice_badge">GLM-4.7-Flash сама подбирает голос и тембр под язык книги</string>
+    <string name="ai_gemma_auto_voice_badge">GLM-4.7 + 4.6V Vision / Gemma 4 подбирает голос и тембр под язык книги</string>
     <string name="ai_voice_name_hint">Название голоса (напр.: Альберт Эйнштейн, Добрая бабушка…)</string>
     <string name="ai_voice_scenario_hint">Опишите образ рассказчика, тембр и то, как он объясняет рисунки и идеи…</string>
     <string name="ai_save_new_voice_btn">Сохранить как голос и выбрать</string>
@@ -793,7 +793,7 @@
     <string name="ai_reset">Сбросить</string>
     <string name="ai_apply_save">Сохранить</string>
     <string name="ai_sleep_timer_off">Таймер сна: Выкл</string>
-    <string name="ai_live_talk_btn">Включить микрофон (разговор с GLM-4.7-Flash)</string>
+    <string name="ai_live_talk_btn">Включить микрофон (разговор с ИИ-рассказчиком)</string>
     <string name="ai_live_mic_off">Выключить микрофон</string>
     <string name="ai_live_listening">Слушаю вас…</string>
     <string name="ai_live_listening_countdown">Слушаю… (чтение через %1$d с)</string>
@@ -803,8 +803,8 @@
     <string name="ai_notes_empty_hint">Разговоры с ИИ об этой странице автоматически сохраняются здесь.</string>
     <string name="ai_notes_resize_desc">Изменить размер окна заметок</string>
     <string name="ai_notes_toggle_size_desc">Развернуть или уменьшить окно заметок</string>
-    <string name="ai_live_thinking">GLM-4.7-Flash думает…</string>
-    <string name="ai_live_speaking">GLM-4.7-Flash отвечает…</string>
+    <string name="ai_live_thinking">ИИ-рассказчик думает…</string>
+    <string name="ai_live_speaking">ИИ-рассказчик отвечает…</string>
     <string name="ai_live_permission_needed">Для живого разговора нужен доступ к микрофону</string>
     <string name="ai_live_end_btn">Готово</string>
 </resources>

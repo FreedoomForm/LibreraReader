@@ -491,7 +491,56 @@ public final class VoiceSelectorDialog {
         body.setOrientation(LinearLayout.VERTICAL);
         body.setPadding(Dips.dpToPx(20), Dips.dpToPx(4), Dips.dpToPx(20), Dips.dpToPx(24));
 
-        // 1. Gemma Auto-Voice Studio Badge Banner
+        // 0. AI Model Switcher Card: GLM-4.7 + 4.6V Vision (Z.ai) <-> Gemma 4 26B Vision (Google)
+        LinearLayout modelSwitcherCard = new LinearLayout(activity);
+        modelSwitcherCard.setOrientation(LinearLayout.VERTICAL);
+        modelSwitcherCard.setPadding(Dips.dpToPx(14), Dips.dpToPx(11), Dips.dpToPx(14), Dips.dpToPx(12));
+        GradientDrawable msCardBg = new GradientDrawable();
+        msCardBg.setColor(SURFACE_CARD);
+        msCardBg.setCornerRadius(Dips.dpToPx(16));
+        msCardBg.setStroke(Dips.dpToPx(1), Color.parseColor("#E5D4D8"));
+        modelSwitcherCard.setBackground(msCardBg);
+
+        TextView msTitle = new TextView(activity);
+        msTitle.setText(ru
+                ? "МОДЕЛЬ ИИ ДЛЯ ЧТЕНИЯ И ЖИВОГО ДИАЛОГА"
+                : "AI MODEL FOR READING & LIVE TALK");
+        msTitle.setTextSize(11f);
+        msTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        msTitle.setTextColor(INK_SECONDARY);
+        msTitle.setPadding(Dips.dpToPx(2), 0, 0, Dips.dpToPx(8));
+        modelSwitcherCard.addView(msTitle);
+
+        LinearLayout msPillRow = new LinearLayout(activity);
+        msPillRow.setOrientation(LinearLayout.HORIZONTAL);
+        final TextView glmPill = new TextView(activity);
+        glmPill.setText(ru ? "✦ GLM-4.7 + Vision (Z.ai)" : "✦ GLM-4.7 + Vision (Z.ai)");
+        glmPill.setGravity(Gravity.CENTER);
+        glmPill.setTextSize(12.5f);
+        glmPill.setTypeface(Typeface.DEFAULT_BOLD);
+        glmPill.setPadding(Dips.dpToPx(8), Dips.dpToPx(8), Dips.dpToPx(8), Dips.dpToPx(8));
+
+        final TextView gemmaPill = new TextView(activity);
+        gemmaPill.setText(ru ? "✦ Gemma 4 26B (Google)" : "✦ Gemma 4 26B (Google)");
+        gemmaPill.setGravity(Gravity.CENTER);
+        gemmaPill.setTextSize(12.5f);
+        gemmaPill.setTypeface(Typeface.DEFAULT_BOLD);
+        gemmaPill.setPadding(Dips.dpToPx(8), Dips.dpToPx(8), Dips.dpToPx(8), Dips.dpToPx(8));
+
+        LinearLayout.LayoutParams mpLp1 = new LinearLayout.LayoutParams(0, Dips.dpToPx(38), 1f);
+        mpLp1.rightMargin = Dips.dpToPx(6);
+        LinearLayout.LayoutParams mpLp2 = new LinearLayout.LayoutParams(0, Dips.dpToPx(38), 1f);
+        mpLp2.leftMargin = Dips.dpToPx(6);
+        msPillRow.addView(glmPill, mpLp1);
+        msPillRow.addView(gemmaPill, mpLp2);
+        modelSwitcherCard.addView(msPillRow);
+
+        LinearLayout.LayoutParams msCardLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        msCardLp.bottomMargin = Dips.dpToPx(10);
+        body.addView(modelSwitcherCard, msCardLp);
+
+        // 1. AI Auto-Voice Studio Badge Banner
         LinearLayout autoBadge = new LinearLayout(activity);
         autoBadge.setOrientation(LinearLayout.HORIZONTAL);
         autoBadge.setGravity(Gravity.CENTER_VERTICAL);
@@ -509,8 +558,7 @@ public final class VoiceSelectorDialog {
         sparkleIcon.setPadding(0, 0, Dips.dpToPx(10), 0);
         autoBadge.addView(sparkleIcon);
 
-        TextView autoBadgeText = new TextView(activity);
-        autoBadgeText.setText(R.string.ai_gemma_auto_voice_badge);
+        final TextView autoBadgeText = new TextView(activity);
         autoBadgeText.setTextSize(12.5f);
         autoBadgeText.setTypeface(Typeface.DEFAULT_BOLD);
         autoBadgeText.setTextColor(ROSE_DARK);
@@ -560,8 +608,7 @@ public final class VoiceSelectorDialog {
         dTitle.setTextColor(INK_PRIMARY);
         designTextCol.addView(dTitle);
 
-        TextView dSub = new TextView(activity);
-        dSub.setText(R.string.ai_design_narrator_subtitle);
+        final TextView dSub = new TextView(activity);
         dSub.setTextSize(12.5f);
         dSub.setTextColor(INK_SECONDARY);
         designTextCol.addView(dSub);
@@ -754,18 +801,90 @@ public final class VoiceSelectorDialog {
                 0, Dips.dpToPx(42), 1f));
         gemmaStudio.addView(studioActions);
 
-        // Optional Z.ai API key link inside Studio
-        TextView apiKeyLink = new TextView(activity);
-        boolean hasKey = !GemmaPageReader.getEffectiveApiKey().isEmpty();
-        apiKeyLink.setText(ru
-                ? (hasKey ? "✓ Ключ Z.ai API (GLM-4.7-Flash) активен (изменить)" : "⚙ Указать свой ключ Z.ai API (необязательно)")
-                : (hasKey ? "✓ Z.ai API Key (GLM-4.7-Flash) active (change)" : "⚙ Set custom Z.ai API key (optional)"));
+        // Optional Z.ai & Google Gemini/Gemma API key link inside Studio + dynamic AI model pill states
+        final TextView apiKeyLink = new TextView(activity);
         apiKeyLink.setTextSize(12f);
         apiKeyLink.setTextColor(INK_SECONDARY);
         apiKeyLink.setPadding(0, Dips.dpToPx(12), 0, 0);
+
+        final Runnable refreshModelUi = new Runnable() {
+            @Override public void run() {
+                boolean isGemma = GemmaPageReader.isGemmaProviderActive();
+                GradientDrawable glmBg = new GradientDrawable();
+                glmBg.setColor(!isGemma ? ROSE_PRIMARY : BG_CREAM);
+                glmBg.setCornerRadius(Dips.dpToPx(14));
+                if (isGemma) {
+                    glmBg.setStroke(Dips.dpToPx(1), BORDER_WARM);
+                }
+                glmPill.setBackground(glmBg);
+                glmPill.setTextColor(!isGemma ? Color.WHITE : INK_PRIMARY);
+
+                GradientDrawable gemmaBg = new GradientDrawable();
+                gemmaBg.setColor(isGemma ? ROSE_PRIMARY : BG_CREAM);
+                gemmaBg.setCornerRadius(Dips.dpToPx(14));
+                if (!isGemma) {
+                    gemmaBg.setStroke(Dips.dpToPx(1), BORDER_WARM);
+                }
+                gemmaPill.setBackground(gemmaBg);
+                gemmaPill.setTextColor(isGemma ? Color.WHITE : INK_PRIMARY);
+
+                if (isGemma) {
+                    autoBadgeText.setText(ru
+                            ? "Gemma 4 26B Vision определяет язык книги, разбирает схемы и подбирает голос автоматически"
+                            : "Gemma 4 26B Vision detects book language, reads diagrams & matches voice automatically");
+                    dSub.setText(ru
+                            ? "Опишите характер или роль — Gemma 4 26B настроит голос, тембр и подачу"
+                            : "Describe a persona or scenario — Gemma 4 26B shapes voice, timbre & style");
+                } else {
+                    autoBadgeText.setText(ru
+                            ? "GLM-4.7-Flash (с мышлением) + GLM-4.6V Vision разбирают текст, схемы и подбирают голос"
+                            : "GLM-4.7-Flash (Thinking) + GLM-4.6V Vision read text, diagrams & match voice automatically");
+                    dSub.setText(ru
+                            ? "Опишите характер или роль — GLM-4.7 настроит голос, тембр и живую подачу"
+                            : "Describe a persona or scenario — GLM-4.7 shapes voice, timbre & style");
+                }
+
+                boolean hasKey = !GemmaPageReader.getEffectiveApiKey().isEmpty();
+                String keyName = isGemma ? "Google Gemini (Gemma 4)" : "Z.ai (GLM-4.7 / 4.6V)";
+                apiKeyLink.setText(ru
+                        ? (hasKey
+                                ? ("✓ Ключ API " + keyName + " активен (настроить ключи Z.ai / Gemma)")
+                                : ("⚙ Указать свой ключ API " + keyName))
+                        : (hasKey
+                                ? ("✓ " + keyName + " API key active (configure Z.ai / Gemma keys)")
+                                : ("⚙ Set custom " + keyName + " API key")));
+            }
+        };
+        refreshModelUi.run();
+
+        glmPill.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                useLocalSystemTts[0] = false;
+                AppState.get().ttsUseEdgeAi = true;
+                AppState.get().ttsUseGemma = true;
+                GemmaPageReader.setActiveProvider(AppState.AI_PROVIDER_ZAI);
+                AppState.get().save(activity);
+                refreshModelUi.run();
+                if (rebuildListsRef[0] != null) rebuildListsRef[0].run();
+                if (onSaved != null) onSaved.run();
+            }
+        });
+        gemmaPill.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                useLocalSystemTts[0] = false;
+                AppState.get().ttsUseEdgeAi = true;
+                AppState.get().ttsUseGemma = true;
+                GemmaPageReader.setActiveProvider(AppState.AI_PROVIDER_GEMMA);
+                AppState.get().save(activity);
+                refreshModelUi.run();
+                if (rebuildListsRef[0] != null) rebuildListsRef[0].run();
+                if (onSaved != null) onSaved.run();
+            }
+        });
+
         apiKeyLink.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
-                showApiKeyDialog(activity, ru);
+                showApiKeyDialog(activity, ru, refreshModelUi);
             }
         });
         gemmaStudio.addView(apiKeyLink);
@@ -1843,7 +1962,7 @@ public final class VoiceSelectorDialog {
         return card;
     }
 
-    private static void showApiKeyDialog(final Activity activity, boolean ru) {
+    private static void showApiKeyDialog(final Activity activity, boolean ru, final Runnable afterSave) {
         final Dialog keyDlg = new Dialog(activity);
         keyDlg.requestWindowFeature(Window.FEATURE_NO_TITLE);
 
@@ -1857,30 +1976,72 @@ public final class VoiceSelectorDialog {
         box.setBackground(bg);
 
         TextView title = new TextView(activity);
-        title.setText(R.string.tts_gemini_api_key);
+        title.setText(ru ? "Ключи API (Z.ai и Google Gemma)" : "API Keys (Z.ai & Google Gemma)");
         title.setTypeface(Typeface.SERIF, Typeface.BOLD);
-        title.setTextSize(18);
+        title.setTextSize(17.5f);
         title.setTextColor(INK_PRIMARY);
         box.addView(title);
 
-        final EditText input = new EditText(activity);
-        input.setHint(R.string.tts_gemini_key_hint);
-        input.setText(AppState.get().geminiApiKey == null ? "" : AppState.get().geminiApiKey);
-        input.setSingleLine(true);
-        input.setTextSize(14f);
-        input.setTextColor(INK_PRIMARY);
-        input.setHintTextColor(INK_SECONDARY);
-        input.setPadding(Dips.dpToPx(14), Dips.dpToPx(10), Dips.dpToPx(14), Dips.dpToPx(10));
-        GradientDrawable inBg = new GradientDrawable();
-        inBg.setColor(SURFACE_CARD);
-        inBg.setCornerRadius(Dips.dpToPx(12));
-        inBg.setStroke(Dips.dpToPx(1), BORDER_WARM);
-        input.setBackground(inBg);
-        LinearLayout.LayoutParams inLp = new LinearLayout.LayoutParams(
+        TextView note = new TextView(activity);
+        note.setText(ru
+                ? "Оба встроенных ключа уже включены. Оставьте поле пустым, чтобы использовать встроенный ключ."
+                : "Built-in keys are included for both models. Leave blank to use the built-in key.");
+        note.setTextSize(12f);
+        note.setTextColor(INK_SECONDARY);
+        note.setPadding(0, Dips.dpToPx(4), 0, Dips.dpToPx(10));
+        box.addView(note);
+
+        TextView zaiLabel = new TextView(activity);
+        zaiLabel.setText(ru ? "Ключ Z.ai (GLM-4.7-Flash / GLM-4.6V-Flash)" : "Z.ai API Key (GLM-4.7-Flash / GLM-4.6V-Flash)");
+        zaiLabel.setTypeface(Typeface.DEFAULT_BOLD);
+        zaiLabel.setTextSize(12.5f);
+        zaiLabel.setTextColor(INK_PRIMARY);
+        box.addView(zaiLabel);
+
+        final EditText zaiInput = new EditText(activity);
+        zaiInput.setHint(ru ? "Встроенный ключ Z.ai активен" : "Built-in Z.ai key active");
+        zaiInput.setText(AppState.get().zaiApiKey == null ? "" : AppState.get().zaiApiKey);
+        zaiInput.setSingleLine(true);
+        zaiInput.setTextSize(13.5f);
+        zaiInput.setTextColor(INK_PRIMARY);
+        zaiInput.setHintTextColor(INK_SECONDARY);
+        zaiInput.setPadding(Dips.dpToPx(14), Dips.dpToPx(10), Dips.dpToPx(14), Dips.dpToPx(10));
+        GradientDrawable inBg1 = new GradientDrawable();
+        inBg1.setColor(SURFACE_CARD);
+        inBg1.setCornerRadius(Dips.dpToPx(12));
+        inBg1.setStroke(Dips.dpToPx(1), BORDER_WARM);
+        zaiInput.setBackground(inBg1);
+        LinearLayout.LayoutParams inLp1 = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        inLp.topMargin = Dips.dpToPx(14);
-        inLp.bottomMargin = Dips.dpToPx(16);
-        box.addView(input, inLp);
+        inLp1.topMargin = Dips.dpToPx(6);
+        inLp1.bottomMargin = Dips.dpToPx(12);
+        box.addView(zaiInput, inLp1);
+
+        TextView gemmaLabel = new TextView(activity);
+        gemmaLabel.setText(ru ? "Ключ Google Gemini (Gemma 4 26B)" : "Google Gemini API Key (Gemma 4 26B)");
+        gemmaLabel.setTypeface(Typeface.DEFAULT_BOLD);
+        gemmaLabel.setTextSize(12.5f);
+        gemmaLabel.setTextColor(INK_PRIMARY);
+        box.addView(gemmaLabel);
+
+        final EditText gemmaInput = new EditText(activity);
+        gemmaInput.setHint(ru ? "Встроенный ключ Google активен (AIza...)" : "Built-in Google key active (AIza...)");
+        gemmaInput.setText(AppState.get().geminiApiKey == null ? "" : AppState.get().geminiApiKey);
+        gemmaInput.setSingleLine(true);
+        gemmaInput.setTextSize(13.5f);
+        gemmaInput.setTextColor(INK_PRIMARY);
+        gemmaInput.setHintTextColor(INK_SECONDARY);
+        gemmaInput.setPadding(Dips.dpToPx(14), Dips.dpToPx(10), Dips.dpToPx(14), Dips.dpToPx(10));
+        GradientDrawable inBg2 = new GradientDrawable();
+        inBg2.setColor(SURFACE_CARD);
+        inBg2.setCornerRadius(Dips.dpToPx(12));
+        inBg2.setStroke(Dips.dpToPx(1), BORDER_WARM);
+        gemmaInput.setBackground(inBg2);
+        LinearLayout.LayoutParams inLp2 = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        inLp2.topMargin = Dips.dpToPx(6);
+        inLp2.bottomMargin = Dips.dpToPx(16);
+        box.addView(gemmaInput, inLp2);
 
         LinearLayout btns = new LinearLayout(activity);
         btns.setOrientation(LinearLayout.HORIZONTAL);
@@ -1909,8 +2070,12 @@ public final class VoiceSelectorDialog {
         save.setBackground(sBg);
         save.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
-                AppState.get().geminiApiKey = input.getText().toString().trim();
+                AppState.get().zaiApiKey = zaiInput.getText().toString().trim();
+                AppState.get().geminiApiKey = gemmaInput.getText().toString().trim();
                 AppState.get().save(activity);
+                if (afterSave != null) {
+                    afterSave.run();
+                }
                 keyDlg.dismiss();
             }
         });
@@ -1920,7 +2085,7 @@ public final class VoiceSelectorDialog {
         keyDlg.setContentView(box);
         if (keyDlg.getWindow() != null) {
             keyDlg.getWindow().setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
-            keyDlg.getWindow().setLayout(Dips.dpToPx(330), ViewGroup.LayoutParams.WRAP_CONTENT);
+            keyDlg.getWindow().setLayout(Dips.dpToPx(340), ViewGroup.LayoutParams.WRAP_CONTENT);
         }
         keyDlg.show();
     }

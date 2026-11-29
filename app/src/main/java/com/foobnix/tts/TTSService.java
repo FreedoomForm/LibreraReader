@@ -1248,6 +1248,7 @@ import java.util.concurrent.Future;
                         String nextRawText = "";
                         String nextCleanedText = "";
                         byte[] nextJpeg = null;
+                        List<GemmaPageReader.AnchorBlock> nextAnchors = null;
 
                         CodecDocument dc = getDC();
                         if (dc == null || prefetchCancel.isCancelled()) {
@@ -1268,8 +1269,31 @@ import java.util.concurrent.Future;
                                         : nextRawText;
                                 boolean alreadyCached = useGemma && GemmaPageReader.isPageCachedOnDisk(
                                         bookPath, nextPage, nextRawText, customPrompt);
-                                if (useGemma && hasGeminiKey && !alreadyCached && GemmaPageReader.isVisionSupported()) {
-                                    nextJpeg = capturePageJpeg(np);
+                                if (useGemma && hasGeminiKey && !alreadyCached) {
+                                    List<TextWord> nextFlat = new ArrayList<TextWord>();
+                                    try {
+                                        TextWord[][] w2d = np.getText();
+                                        if (w2d != null) {
+                                            for (TextWord[] ln : w2d) {
+                                                if (ln == null) continue;
+                                                for (TextWord w : ln) {
+                                                    if (w != null && TxtUtils.isNotEmpty(w.getWord())) {
+                                                        nextFlat.add(w);
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        if (AppState.get().ttsCleanText) {
+                                            TtsTextCleaner.dropUnspokenWords(nextFlat, nextCleanedText);
+                                        }
+                                    } catch (Throwable ignored) {
+                                    }
+                                    List<RectF> nextVisualGaps = TtsPageElementNavigator.detectVisualFigureGaps(np, nextFlat);
+                                    nextAnchors = TtsPageElementNavigator.buildAnchorBlocksForAi(nextFlat, nextVisualGaps);
+                                    boolean needsVision = TtsPageElementNavigator.pageLikelyNeedsVision(nextRawText, nextVisualGaps);
+                                    if (GemmaPageReader.shouldCapturePageVision(needsVision, nextRawText)) {
+                                        nextJpeg = capturePageJpeg(np);
+                                    }
                                 }
                             } finally {
                                 np.recycle();
@@ -1297,6 +1321,7 @@ import java.util.concurrent.Future;
                                     nextPage,
                                     nextJpeg,
                                     nextRawText,
+                                    nextAnchors,
                                     AppState.get().ttsEdgeVoice,
                                     customPrompt,
                                     prevSummaryHint,
@@ -1748,6 +1773,7 @@ import java.util.concurrent.Future;
             String rawPageText;
             String pageHTML;
             List<TextWord> capturedFlat = null;
+            List<GemmaPageReader.AnchorBlock> pageAnchors = null;
             byte[] pageJpegBytes = null;
             final boolean wantEdgeAi = AppState.get().ttsUseEdgeAi && !AppState.get().isEnableAccessibility;
             final boolean wantGemma = wantEdgeAi && AppState.get().ttsUseGemma;
@@ -1823,11 +1849,16 @@ import java.util.concurrent.Future;
                         TTSEngine.get().setTTSSourceWords(null, 0, 0);
                     }
 
-                    // Capture full-page JPEG only when the active AI model accepts vision inputs
+                    // Build real paragraph/figure anchors and capture JPEG when Gemma 4 or Z.ai glm-4.6v-flash needs vision
                     gemmaCachedOnDisk = wantGemma && GemmaPageReader.isPageCachedOnDisk(
                             AppSP.get().lastBookPath, pageNumber, rawPageText, AppState.get().ttsGemmaPrompt);
-                    if (wantGemma && hasGeminiKey && !gemmaCachedOnDisk && GemmaPageReader.isVisionSupported()) {
-                        pageJpegBytes = capturePageJpeg(page);
+                    if (wantGemma && hasGeminiKey && !gemmaCachedOnDisk) {
+                        List<RectF> visualGaps = TtsPageElementNavigator.detectVisualFigureGaps(page, capturedFlat);
+                        pageAnchors = TtsPageElementNavigator.buildAnchorBlocksForAi(capturedFlat, visualGaps);
+                        boolean needsVision = TtsPageElementNavigator.pageLikelyNeedsVision(rawPageText, visualGaps);
+                        if (GemmaPageReader.shouldCapturePageVision(needsVision, rawPageText)) {
+                            pageJpegBytes = capturePageJpeg(page);
+                        }
                     }
                 } finally {
                     page.recycle();
@@ -1914,7 +1945,7 @@ import java.util.concurrent.Future;
             }
             emptyPageCount = 0;
 
-            if (wantEdgeAi && playPageWithEdgeAi(totalPageCount, pageNumber, preText, rawPageText, pageHTML, pageJpegBytes, resumeWordIdx)) {
+            if (wantEdgeAi && playPageWithEdgeAi(totalPageCount, pageNumber, preText, rawPageText, pageHTML, pageJpegBytes, pageAnchors, resumeWordIdx)) {
                 return;
             }
             if (TxtUtils.isEmpty(pageHTML)) {
@@ -2106,6 +2137,7 @@ import java.util.concurrent.Future;
             final String rawPageText,
             final String cleanedPageText,
             final byte[] pageJpegBytes,
+            final List<GemmaPageReader.AnchorBlock> pageAnchors,
             final int resumeWordIdx) {
         final long sessionToken = TTSEngine.get().beginEdgeSession();
         final EdgeTtsClient.CancelCheck cancel = new EdgeTtsClient.CancelCheck() {
@@ -2191,6 +2223,7 @@ import java.util.concurrent.Future;
                                 pageNumber,
                                 pageJpegBytes,
                                 rawPageText,
+                                pageAnchors,
                                 AppState.get().ttsEdgeVoice,
                                 customPrompt,
                                 prevContext,

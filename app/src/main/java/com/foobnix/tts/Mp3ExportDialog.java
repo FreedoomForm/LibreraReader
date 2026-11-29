@@ -259,10 +259,53 @@ public final class Mp3ExportDialog {
         gemmaSwitch.setChecked(AppState.get().ttsUseGemma);
         configContainer.addView(makeToggleRow(
                 activity,
-                ru ? "Умный пересказ формул и схем (GLM-4.7-Flash)" : "GLM-4.7-Flash AI Adaptation (math & figures)",
+                ru ? "Умный пересказ формул и схем с ИИ" : "AI Adaptation (math, tables & figures)",
                 ru ? "Если выключено — быстрый прямой синтез текста без ИИ"
                         : "When off — fast direct text synthesis without AI",
                 gemmaSwitch));
+
+        final LinearLayout aiModelRow = new LinearLayout(activity);
+        aiModelRow.setOrientation(LinearLayout.HORIZONTAL);
+        aiModelRow.setVisibility(gemmaSwitch.isChecked() ? View.VISIBLE : View.GONE);
+        LinearLayout.LayoutParams aiModelRowLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        aiModelRowLp.bottomMargin = Dips.dpToPx(8);
+        configContainer.addView(aiModelRow, aiModelRowLp);
+
+        boolean initGemma = GemmaPageReader.isGemmaProviderActive();
+        final TextView exportGlmChip = makeModeChip(activity, "✦ GLM-4.7 + Vision", !initGemma);
+        final TextView exportGemmaChip = makeModeChip(activity, "✦ Gemma 4 26B", initGemma);
+        LinearLayout.LayoutParams emLp1 = new LinearLayout.LayoutParams(0, Dips.dpToPx(36), 1f);
+        emLp1.rightMargin = Dips.dpToPx(5);
+        LinearLayout.LayoutParams emLp2 = new LinearLayout.LayoutParams(0, Dips.dpToPx(36), 1f);
+        emLp2.leftMargin = Dips.dpToPx(5);
+        aiModelRow.addView(exportGlmChip, emLp1);
+        aiModelRow.addView(exportGemmaChip, emLp2);
+
+        exportGlmChip.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                GemmaPageReader.setActiveProvider(AppState.AI_PROVIDER_ZAI);
+                AppState.get().save(activity);
+                styleModeChip(exportGlmChip, true);
+                styleModeChip(exportGemmaChip, false);
+            }
+        });
+        exportGemmaChip.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                GemmaPageReader.setActiveProvider(AppState.AI_PROVIDER_GEMMA);
+                AppState.get().save(activity);
+                styleModeChip(exportGlmChip, false);
+                styleModeChip(exportGemmaChip, true);
+            }
+        });
+        gemmaSwitch.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+            @Override
+            public void onCheckedChanged(CompoundButton buttonView, boolean isChecked) {
+                aiModelRow.setVisibility(isChecked ? View.VISIBLE : View.GONE);
+            }
+        });
 
         final VoiceFilterEngine.Params savedVf =
                 VoiceFilterEngine.Params.inferFromPrompt(AppState.get().ttsGemmaPrompt);

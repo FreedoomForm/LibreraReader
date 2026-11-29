@@ -482,12 +482,35 @@ public final class Mp3BookExporter {
                             try {
                                 synchronized (finalDoc) {
                                     cp = finalDoc.getPage(page0);
-                                    if (cp != null && !cp.isRecycled()) {
-                                        rawText = TxtUtils.replaceHTMLforTTS(cp.getPageHTML());
-                                        if (effectiveUseGemma && GemmaPageReader.isVisionSupported()) {
-                                            jpegBytes = renderExportPageJpeg(cp);
+                                        if (cp != null && !cp.isRecycled()) {
+                                            rawText = TxtUtils.replaceHTMLforTTS(cp.getPageHTML());
+                                            if (effectiveUseGemma) {
+                                                boolean needsVision = GemmaPageReader.isGemmaProviderActive();
+                                                if (!needsVision) {
+                                                    List<org.ebookdroid.droids.mupdf.codec.TextWord> flat =
+                                                            new ArrayList<org.ebookdroid.droids.mupdf.codec.TextWord>();
+                                                    try {
+                                                        org.ebookdroid.droids.mupdf.codec.TextWord[][] w2d = cp.getText();
+                                                        if (w2d != null) {
+                                                            for (org.ebookdroid.droids.mupdf.codec.TextWord[] ln : w2d) {
+                                                                if (ln == null) continue;
+                                                                for (org.ebookdroid.droids.mupdf.codec.TextWord w : ln) {
+                                                                    if (w != null && TxtUtils.isNotEmpty(w.getWord())) {
+                                                                        flat.add(w);
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    } catch (Throwable ignored) {}
+                                                    List<android.graphics.RectF> gaps =
+                                                            TtsPageElementNavigator.detectVisualFigureGaps(cp, flat);
+                                                    needsVision = TtsPageElementNavigator.pageLikelyNeedsVision(rawText, gaps);
+                                                }
+                                                if (GemmaPageReader.shouldCapturePageVision(needsVision, rawText)) {
+                                                    jpegBytes = renderExportPageJpeg(cp);
+                                                }
+                                            }
                                         }
-                                    }
                                 }
                             } catch (Throwable pageErr) {
                                 LOG.e(pageErr);

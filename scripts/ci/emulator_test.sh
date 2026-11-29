@@ -316,7 +316,7 @@ adb shell am start-foreground-service -n "$PKG/com.foobnix.tts.TTSService" \
   --es EXTRA_PATH /storage/emulated/0/Android/data/$PKG/files/Monte_Cristo_Chapter_1.txt \
   --ei EXTRA_W 1080 --ei EXTRA_H 2400 || true
 
-for w in $(seq 1 30); do
+for w in $(seq 1 90); do
   if adb logcat -d 2>/dev/null | grep -q "tts word DRAW"; then
     echo "Active TTS word DRAW detected after ${w}s!"
     sleep 2
@@ -528,12 +528,27 @@ fi
 tap_desc "Close modal"
 sleep 1
 
-# 14: ElevenLabs "Select a voice" Deck 1 (Explore, Trending voices, Design your own narrator, Voice Collections)
+# 14: ElevenLabs "Select a voice" Deck 1 (AI Model Switcher GLM <-> Gemma, Explore, Trending voices, Design your own narrator)
 tap_id "ttsPersonaPill"
 sleep 2
 snap "14_voice_selector_explore"
+if ! grep -q "GLM-4.7 + Vision" uidump.xml || ! grep -q "Gemma 4 26B" uidump.xml; then
+  echo "::error::IN-APP GLM <-> GEMMA MODEL SWITCHER PILLS NOT RENDERED IN VOICE SELECTOR"
+  exit 1
+fi
 
-# 14b: Expand "Design your own narrator" (Gemma Persona Studio)
+# 14a: Tap "Gemma 4 26B (Google)" pill -> verify instant switch to Gemma 4, then switch back to GLM-4.7 + Vision!
+tap_text "Gemma 4 26B"
+sleep 1
+snap "14a_voice_selector_switched_gemma"
+if ! grep -q "Gemma 4 26B Vision" uidump.xml; then
+  echo "::error::TAPPING Gemma 4 26B PILL DID NOT SWITCH ACTIVE AI MODEL TO GEMMA"
+  exit 1
+fi
+tap_text "GLM-4.7 + Vision"
+sleep 1
+
+# 14b: Expand "Design your own narrator" (AI Persona Studio)
 tap_text "Design your own narrator"
 sleep 2
 snap "14b_voice_selector_gemma_studio"

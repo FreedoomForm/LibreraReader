@@ -548,42 +548,82 @@ public final class EditorialReaderSheets {
                     }
                 });
 
-        // Engine row
+        // Engine & AI Model rows (GLM-4.7 + 4.6V Vision on Z.ai <-> Gemma 4 26B Vision on Google <-> Local Offline)
         final boolean ru = com.foobnix.tts.GemmaVoicePersona.isRussianLocale(activity);
         final TextView engineSub = new TextView(activity);
+        final TextView aiModelSub = new TextView(activity);
         final TextView langSub = new TextView(activity);
         final TextView voiceSub = new TextView(activity);
+        final TextView bgMusicSub = new TextView(activity);
+        final Runnable refreshBgMusicLabel = new Runnable() {
+            @Override public void run() {
+                bgMusicSub.setText(com.foobnix.tts.NarratorMusicCatalog.getModeDisplayLabel(activity));
+            }
+        };
         final Runnable refreshVoiceLabels = new Runnable() {
             @Override public void run() {
+                boolean isGemma = com.foobnix.tts.GemmaPageReader.isGemmaProviderActive();
+                String aiLabel = com.foobnix.tts.GemmaPageReader.getActiveModelDisplayLabel(ru);
+                String aiBrand = com.foobnix.tts.GemmaPageReader.getActiveModelBrandName();
                 engineSub.setText(AppState.get().ttsUseEdgeAi
-                        ? (ru ? "GLM-4.7-Flash (Z.ai) + Edge Neural (Онлайн)" : "GLM-4.7-Flash (Z.ai) + Edge Neural Speech (Online)")
-                        : (ru ? "Локальный синтезатор устройства" : "Local Device Speech Synthesizer"));
+                        ? (ru ? (aiLabel + " + Edge Neural (Онлайн)") : (aiLabel + " + Edge Neural Speech (Online)"))
+                        : (ru ? "Локальный синтезатор устройства (Офлайн)" : "Local Device Speech Synthesizer (Offline)"));
+                aiModelSub.setText(isGemma
+                        ? (ru ? "Gemma 4 26B Vision (Google)" : "Gemma 4 26B Vision (Google)")
+                        : (ru ? "GLM-4.7 + 4.6V Vision (Z.ai)" : "GLM-4.7 + 4.6V Vision (Z.ai)"));
                 langSub.setText(AppState.get().ttsUseEdgeAi
-                        ? (ru ? "Авто (определяется GLM-4.7-Flash по языку книги)" : "Auto (matched by GLM-4.7-Flash to book language)")
+                        ? (ru ? ("Авто (определяется " + aiBrand + " по языку книги)") : ("Auto (matched by " + aiBrand + " to book language)"))
                         : Locale.getDefault().getDisplayLanguage());
                 voiceSub.setText(VoiceSelectorDialog.getActivePersonaLabel(activity));
+                refreshBgMusicLabel.run();
             }
         };
         refreshVoiceLabels.run();
 
+        final Runnable restartTtsIfPlaying = new Runnable() {
+            @Override public void run() {
+                com.foobnix.tts.TTSService.clearEdgeResumeStateStatic();
+                if (com.foobnix.tts.TTSEngine.get().isPlaying() && dc != null) {
+                    com.foobnix.tts.TTSEngine.get().stop();
+                    com.foobnix.tts.TTSService.playPause(activity, dc);
+                }
+            }
+        };
+
         addSelectorRow(activity, col, ru ? "Голосовой движок" : "Engine", engineSub, new View.OnClickListener() {
             @Override public void onClick(View v) {
                 String[] items = new String[]{
-                        ru ? "GLM-4.7-Flash (Z.ai) + Edge Neural (Онлайн)" : "GLM-4.7-Flash (Z.ai) + Edge Neural Speech (Online)",
-                        ru ? "Локальный синтезатор устройства (Офлайн)" : "Local Device Speech Synthesizer (Offline)"
+                        ru ? "GLM-4.7 + 4.6V Vision (Z.ai) + Edge Neural (Онлайн)"
+                                : "GLM-4.7 + 4.6V Vision (Z.ai) + Edge Neural (Online)",
+                        ru ? "Gemma 4 26B Vision (Google) + Edge Neural (Онлайн)"
+                                : "Gemma 4 26B Vision (Google) + Edge Neural (Online)",
+                        ru ? "Локальный синтезатор устройства (Офлайн)"
+                                : "Local Device Speech Synthesizer (Offline)"
                 };
+                int checkedIdx = !AppState.get().ttsUseEdgeAi
+                        ? 2
+                        : (com.foobnix.tts.GemmaPageReader.isGemmaProviderActive() ? 1 : 0);
                 new AlertDialog.Builder(activity)
                         .setTitle(ru ? "Голосовой движок" : "TTS Engine")
-                        .setSingleChoiceItems(items, AppState.get().ttsUseEdgeAi ? 0 : 1,
+                        .setSingleChoiceItems(items, checkedIdx,
                                 new DialogInterface.OnClickListener() {
                                     @Override public void onClick(DialogInterface d, int which) {
-                                        AppState.get().ttsUseEdgeAi = (which == 0);
                                         if (which == 0) {
+                                            AppState.get().ttsUseEdgeAi = true;
                                             AppState.get().ttsUseGemma = true;
                                             AppState.get().ttsEdgeVoice = "";
+                                            com.foobnix.tts.GemmaPageReader.setActiveProvider(AppState.AI_PROVIDER_ZAI);
+                                        } else if (which == 1) {
+                                            AppState.get().ttsUseEdgeAi = true;
+                                            AppState.get().ttsUseGemma = true;
+                                            AppState.get().ttsEdgeVoice = "";
+                                            com.foobnix.tts.GemmaPageReader.setActiveProvider(AppState.AI_PROVIDER_GEMMA);
+                                        } else {
+                                            AppState.get().ttsUseEdgeAi = false;
                                         }
                                         AppState.get().save(activity);
                                         refreshVoiceLabels.run();
+                                        restartTtsIfPlaying.run();
                                         d.dismiss();
                                     }
                                 })
@@ -591,7 +631,36 @@ public final class EditorialReaderSheets {
             }
         });
 
-        // Language row -> auto-detected by Gemma per book
+        // Dedicated AI Model row -> quick switch between GLM (Z.ai) and Gemma 4 (Google)
+        addSelectorRow(activity, col, ru ? "Модель ИИ (GLM / Gemma)" : "AI Model (GLM / Gemma)", aiModelSub, new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                String[] modelItems = new String[]{
+                        ru ? "✦ GLM-4.7-Flash + GLM-4.6V Vision (Z.ai) — с глубоким мышлением"
+                                : "✦ GLM-4.7-Flash + GLM-4.6V Vision (Z.ai) — Thinking + Multimodal",
+                        ru ? "✦ Gemma 4 26B Vision (Google) — нативное зрение и режиссура"
+                                : "✦ Gemma 4 26B Vision (Google) — Native Multimodal"
+                };
+                int checkedModel = com.foobnix.tts.GemmaPageReader.isGemmaProviderActive() ? 1 : 0;
+                new AlertDialog.Builder(activity)
+                        .setTitle(ru ? "Выберите модель ИИ" : "Choose AI Model")
+                        .setSingleChoiceItems(modelItems, checkedModel,
+                                new DialogInterface.OnClickListener() {
+                                    @Override public void onClick(DialogInterface d, int which) {
+                                        AppState.get().ttsUseEdgeAi = true;
+                                        AppState.get().ttsUseGemma = true;
+                                        com.foobnix.tts.GemmaPageReader.setActiveProvider(
+                                                which == 1 ? AppState.AI_PROVIDER_GEMMA : AppState.AI_PROVIDER_ZAI);
+                                        AppState.get().save(activity);
+                                        refreshVoiceLabels.run();
+                                        restartTtsIfPlaying.run();
+                                        d.dismiss();
+                                    }
+                                })
+                        .show();
+            }
+        });
+
+        // Language row -> auto-detected by active AI model per book
         addSelectorRow(activity, col, ru ? "Язык книги" : "Book Language", langSub, new View.OnClickListener() {
             @Override public void onClick(View v) {
                 VoiceSelectorDialog.show(activity, dc, refreshVoiceLabels);
@@ -607,19 +676,11 @@ public final class EditorialReaderSheets {
 
         addSectionDivider(activity, col);
 
-        // Background Music & Atmospheric Soundscape (Gemma Scene Director + 16 studio tracks)
-        final TextView bgMusicSub = new TextView(activity);
-        final Runnable refreshBgMusicLabel = new Runnable() {
-            @Override public void run() {
-                bgMusicSub.setText(com.foobnix.tts.NarratorMusicCatalog.getModeDisplayLabel(activity));
-            }
-        };
-        refreshBgMusicLabel.run();
-
+        // Background Music & Atmospheric Soundscape (AI Scene Director + 16 studio tracks)
         addEditorialToggleRow(activity, col,
                 ru ? "Фоновая музыка для чтеца" : "Narrator Background Music",
-                ru ? "Gemma сама выбирает фоновую музыку и атмосферу под каждую сцену книги"
-                        : "Gemma dynamically selects ambient music & soundscapes for each scene",
+                ru ? "ИИ-режиссёр (GLM / Gemma) сам выбирает фоновую музыку и атмосферу под каждую сцену"
+                        : "AI Director (GLM / Gemma) dynamically selects ambient music & soundscapes for each scene",
                 AppState.get().ttsBgMusicEnabled,
                 new ResultResponse<Boolean>() {
                     @Override public boolean onResultRecive(Boolean checked) {
@@ -640,9 +701,10 @@ public final class EditorialReaderSheets {
                                 com.foobnix.tts.NarratorMusicCatalog.getCatalog();
                         final String[] labels = new String[tracks.size() + 2];
                         final String[] ids = new String[tracks.size() + 2];
+                        String curBrand = com.foobnix.tts.GemmaPageReader.getActiveModelBrandName();
                         labels[0] = ru
-                                ? "✦ Авто — режиссура Gemma по сценам книги"
-                                : "✦ Auto — Gemma Scene-by-Scene Director";
+                                ? ("✦ Авто — режиссура " + curBrand + " по сценам книги")
+                                : ("✦ Auto — " + curBrand + " Scene-by-Scene Director");
                         ids[0] = com.foobnix.tts.NarratorMusicCatalog.MODE_AUTO;
                         labels[1] = ru ? "Без музыки (тишина)" : "Off (Pure Silence)";
                         ids[1] = com.foobnix.tts.NarratorMusicCatalog.MODE_OFF;

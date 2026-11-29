@@ -79,7 +79,7 @@ public final class TtsPageDiskCache {
             safeText = safeText.substring(0, 9000);
         }
         String safePrompt = customPrompt == null ? "" : customPrompt.trim();
-        String raw = "v7|" + GemmaPageReader.MODEL_ID + "|" + (bookPath == null ? "" : bookPath)
+        String raw = "v8|" + GemmaPageReader.getActiveCacheModelTag() + "|" + (bookPath == null ? "" : bookPath)
                 + "|p=" + pageNumber
                 + "|t=" + safeText.hashCode() + ":" + safeText.length()
                 + "|pr=" + safePrompt;

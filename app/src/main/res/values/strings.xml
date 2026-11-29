@@ -784,11 +784,11 @@
     <string name="ai_filter_male">Male</string>
     <string name="ai_filter_multilingual">Auto Voice</string>
     <string name="ai_design_narrator_title">Design your own narrator</string>
-    <string name="ai_design_narrator_subtitle">Write who you want to hear — GLM-4.7-Flash chooses the voice &amp; saves it to your library</string>
+    <string name="ai_design_narrator_subtitle">Write who you want to hear — AI (GLM / Gemma) chooses the voice &amp; saves it to your library</string>
     <string name="ai_trending_voices_title">AI Persona Scenarios</string>
     <string name="ai_voice_collections_title">Voice Collections</string>
     <string name="ai_my_saved_voices_title">My Saved Voices</string>
-    <string name="ai_gemma_auto_voice_badge">GLM-4.7-Flash picks ideal voice &amp; timbre automatically</string>
+    <string name="ai_gemma_auto_voice_badge">GLM-4.7 + 4.6V Vision / Gemma 4 picks ideal voice &amp; timbre automatically</string>
     <string name="ai_voice_name_hint">Voice name (e.g. Albert Einstein, Cozy Grandmother…)</string>
     <string name="ai_voice_scenario_hint">Describe who you want to hear &amp; how they explain illustrations and ideas…</string>
     <string name="ai_save_new_voice_btn">Save as Voice &amp; Select</string>
@@ -801,7 +801,7 @@
     <string name="ai_reset">Reset</string>
     <string name="ai_apply_save">Save</string>
     <string name="ai_sleep_timer_off">Sleep timer: Off</string>
-    <string name="ai_live_talk_btn">Turn on microphone (talk with GLM-4.7-Flash)</string>
+    <string name="ai_live_talk_btn">Turn on microphone (talk with AI Narrator)</string>
     <string name="ai_live_mic_off">Turn off microphone</string>
     <string name="ai_live_listening">Listening…</string>
     <string name="ai_live_listening_countdown">Listening… (book resumes in %1$ds)</string>
@@ -811,8 +811,8 @@
     <string name="ai_notes_empty_hint">Voice dialogues about this page are saved here automatically.</string>
     <string name="ai_notes_resize_desc">Resize notes window</string>
     <string name="ai_notes_toggle_size_desc">Toggle notes window size</string>
-    <string name="ai_live_thinking">GLM-4.7-Flash is thinking…</string>
-    <string name="ai_live_speaking">GLM-4.7-Flash is speaking…</string>
+    <string name="ai_live_thinking">AI Narrator is thinking…</string>
+    <string name="ai_live_speaking">AI Narrator is speaking…</string>
     <string name="ai_live_permission_needed">Microphone permission is required for live voice conversation</string>
     <string name="ai_live_end_btn">Done</string>
 </resources>

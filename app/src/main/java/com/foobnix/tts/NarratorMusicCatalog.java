@@ -442,6 +442,7 @@ public final class NarratorMusicCatalog {
 
     public static String getModeDisplayLabel(Context c) {
         boolean ru = GemmaVoicePersona.isRussianLocale(c);
+        String aiBrand = GemmaPageReader.getActiveModelBrandName();
         if (!AppState.get().ttsBgMusicEnabled) {
             return ru ? "Выкл." : "Off";
         }
@@ -449,9 +450,11 @@ public final class NarratorMusicCatalog {
         if (TxtUtils.isEmpty(mode) || MODE_AUTO.equalsIgnoreCase(mode)) {
             Track active = getTrack(Player.get().getActiveTrackId());
             if (active != null) {
-                return (ru ? "Авто Gemma · " : "Gemma Auto · ") + active.getTitle(ru);
+                return (ru ? ("Авто " + aiBrand + " · ") : (aiBrand + " Auto · ")) + active.getTitle(ru);
             }
-            return ru ? "Авто (режиссура Gemma по сценам)" : "Auto (Gemma Scene Director)";
+            return ru
+                    ? ("Авто (режиссура " + aiBrand + " по сценам)")
+                    : ("Auto (" + aiBrand + " Scene Director)");
         }
         if (MODE_OFF.equalsIgnoreCase(mode) || TRACK_NONE.equalsIgnoreCase(mode)) {
             return ru ? "Выкл." : "Off";
@@ -460,7 +463,9 @@ public final class NarratorMusicCatalog {
         if (fixed != null) {
             return fixed.getTitle(ru);
         }
-        return ru ? "Авто (режиссура Gemma по сценам)" : "Auto (Gemma Scene Director)";
+        return ru
+                ? ("Авто (режиссура " + aiBrand + " по сценам)")
+                : ("Auto (" + aiBrand + " Scene Director)");
     }
 
     // =========================================================================
