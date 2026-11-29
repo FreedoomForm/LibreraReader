@@ -1265,12 +1265,16 @@ public class TtsMarkerAndVoiceFilterTest {
                     GemmaPageReader.getEffectiveApiKey());
 
             // Verify unified Z.ai OpenAI-compatible v4 Chat Completions JSON request schema for glm-4.6v-flash (both text-only & image)
+            String defaultProseReq = GemmaPageReader.buildRequestJson(
+                    null, "Глава первая. Марсельский порт.", "ru-RU-DmitryNeural", "", "", true);
+            assertEquals("disabled", new org.json.JSONObject(defaultProseReq).getJSONObject("thinking").getString("type"));
+
             String streamReq = GemmaPageReader.buildRequestJson(
                     null, "Глава первая. Марсельский порт.", "ru-RU-DmitryNeural", "Читай тепло", "", true);
             org.json.JSONObject root = new org.json.JSONObject(streamReq);
             assertEquals("glm-4.6v-flash", root.getString("model"));
             assertTrue(root.getBoolean("stream"));
-            assertEquals("disabled", root.getJSONObject("thinking").getString("type"));
+            assertEquals("enabled", root.getJSONObject("thinking").getString("type"));
             assertEquals(8192, root.getInt("max_tokens"));
             assertEquals(0.28, root.getDouble("temperature"), 0.001);
             assertFalse("Text-only call without JPEG bytes omits image_url while keeping glm-4.6v-flash",
