@@ -52,6 +52,21 @@ public final class GemmaPageReader {
         }
     }
 
+    private static void safeLogD(Object... args) {
+        try {
+            LOG.d(args);
+        } catch (Throwable ignored) {
+            // AppsConfig.<clinit> touches android.os.Build.DEVICE in plain JVM unit tests
+        }
+    }
+
+    private static void safeLogE(Throwable t) {
+        try {
+            LOG.e(t);
+        } catch (Throwable ignored) {
+        }
+    }
+
     public interface StreamListener {
         void onHeaderReady(
                 String languageCode,
@@ -865,7 +880,7 @@ public final class GemmaPageReader {
 
         PageResult diskCached = TtsPageDiskCache.getGemmaPage(diskKey);
         if (diskCached != null && !diskCached.segments.isEmpty()) {
-            LOG.d("GemmaPageReader streaming disk cache HIT for page", pageNumber);
+            safeLogD("GemmaPageReader streaming disk cache HIT for page", pageNumber);
             memCache.put(diskKey, diskCached);
             emitCachedResultToStreamListener(diskCached, listener);
             return diskCached;
@@ -878,7 +893,7 @@ public final class GemmaPageReader {
 
         InFlightCall existing = inFlightCalls.get(diskKey);
         if (existing != null) {
-            LOG.d("GemmaPageReader streaming joining in-flight prefetch for page", pageNumber);
+            safeLogD("GemmaPageReader streaming joining in-flight prefetch for page", pageNumber);
             while (existing.latch.getCount() > 0) {
                 if (cancel != null && cancel.isCancelled()) {
                     throw new CancelledException();
@@ -1040,11 +1055,11 @@ public final class GemmaPageReader {
                         }
                         diagLog("tts zai retry: model=" + MODEL_ID + " page=" + pageNumber
                                 + " attempt=" + attempt + " reason=empty_stream_segments");
-                        LOG.d("GemmaPageReader GLM-4.7-Flash SSE empty answer on attempt", attempt, "- retrying");
+                        safeLogD("GemmaPageReader GLM-4.7-Flash SSE empty answer on attempt", attempt, "- retrying");
                     } else {
                         diagLog("tts zai retry: model=" + MODEL_ID + " page=" + pageNumber
                                 + " attempt=" + attempt + " status=" + statusCode);
-                        LOG.d("GemmaPageReader GLM-4.7-Flash SSE HTTP", statusCode,
+                        safeLogD("GemmaPageReader GLM-4.7-Flash SSE HTTP", statusCode,
                                 "attempt", attempt, extractApiError(errorBody));
                     }
                 } catch (CancelledException ce) {
@@ -1063,7 +1078,7 @@ public final class GemmaPageReader {
                             return partial;
                         }
                     }
-                    LOG.d("GemmaPageReader GLM-4.7-Flash SSE network error attempt", attempt, ioe.getMessage());
+                    safeLogD("GemmaPageReader GLM-4.7-Flash SSE network error attempt", attempt, ioe.getMessage());
                 } finally {
                     releaseZaiSlot();
                 }
@@ -1118,7 +1133,7 @@ public final class GemmaPageReader {
 
         PageResult diskCached = TtsPageDiskCache.getGemmaPage(diskKey);
         if (diskCached != null && !diskCached.segments.isEmpty()) {
-            LOG.d("GemmaPageReader disk cache HIT for page", pageNumber);
+            safeLogD("GemmaPageReader disk cache HIT for page", pageNumber);
             memCache.put(diskKey, diskCached);
             return diskCached;
         }
@@ -1130,7 +1145,7 @@ public final class GemmaPageReader {
 
         InFlightCall existing = inFlightCalls.get(diskKey);
         if (existing != null) {
-            LOG.d("GemmaPageReader joining in-flight prefetch for page", pageNumber);
+            safeLogD("GemmaPageReader joining in-flight prefetch for page", pageNumber);
             while (existing.latch.getCount() > 0) {
                 if (cancel != null && cancel.isCancelled()) {
                     throw new CancelledException();
@@ -1261,11 +1276,11 @@ public final class GemmaPageReader {
                         }
                         diagLog("tts zai retry: model=" + MODEL_ID + " page=" + pageNumber
                                 + " attempt=" + attempt + " reason=empty_segments");
-                        LOG.d("GemmaPageReader GLM-4.7-Flash empty answer on attempt", attempt, "- retrying");
+                        safeLogD("GemmaPageReader GLM-4.7-Flash empty answer on attempt", attempt, "- retrying");
                     } else {
                         diagLog("tts zai retry: model=" + MODEL_ID + " page=" + pageNumber
                                 + " attempt=" + attempt + " status=" + statusCode);
-                        LOG.d("GemmaPageReader GLM-4.7-Flash HTTP", statusCode,
+                        safeLogD("GemmaPageReader GLM-4.7-Flash HTTP", statusCode,
                                 "attempt", attempt, extractApiError(respBody));
                     }
                 } catch (CancelledException ce) {
@@ -1277,7 +1292,7 @@ public final class GemmaPageReader {
                         myCall.error = ce;
                         throw ce;
                     }
-                    LOG.d("GemmaPageReader GLM-4.7-Flash network error attempt", attempt, ioe.getMessage());
+                    safeLogD("GemmaPageReader GLM-4.7-Flash network error attempt", attempt, ioe.getMessage());
                 } finally {
                     releaseZaiSlot();
                 }
@@ -1461,7 +1476,7 @@ public final class GemmaPageReader {
             }
             return parseJsonRootObject(jsonText, customPrompt);
         } catch (Throwable t) {
-            LOG.e(t);
+            safeLogE(t);
             return null;
         }
     }
@@ -1515,7 +1530,7 @@ public final class GemmaPageReader {
             }
             return new PageResult(lang, voice, filterParams, pageBgMusic, pageBgVolume, segments);
         } catch (Throwable t) {
-            LOG.e(t);
+            safeLogE(t);
             return null;
         }
     }
