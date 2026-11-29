@@ -911,12 +911,21 @@ public class TtsMarkerAndVoiceFilterTest {
 
         // Verify live conversation prompt also enforces natural vector/matrix explanation
         NarratorContextTracker.StopSnapshot snap = new NarratorContextTracker.StopSnapshot(
-                3, 20, 1, 4, "вектор",
+                "/book.pdf",
+                "Линейная алгебра",
+                3,
+                20,
+                1,
+                4,
+                "вектор",
                 "Мы рассмотрели первый вектор перемещения.",
                 "Затем прибавим второй вектор.",
-                "Страница о сложении векторов.",
-                "", "ru-RU-SvetlanaNeural", "ru", VoiceFilterEngine.Params.NEUTRAL);
-        String livePrompt = NarratorContextTracker.get().buildLiveConversationSystemPrompt(snap, "", true);
+                "ru-RU-SvetlanaNeural",
+                "ru",
+                VoiceFilterEngine.Params.NEUTRAL,
+                Collections.<NarratorContextTracker.PageNarrationEntry>emptyList());
+        String livePrompt = NarratorContextTracker.buildLiveConversationSystemPrompt(
+                "Gemma", "", snap);
         assertTrue("Live talk system prompt must forbid robotic vector/matrix coordinate readout",
                 livePrompt.contains("(1, -1, 1)") && livePrompt.contains("предыдущий вектор"));
 
