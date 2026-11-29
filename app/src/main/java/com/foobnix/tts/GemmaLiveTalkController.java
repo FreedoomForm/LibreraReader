@@ -261,10 +261,7 @@ public final class GemmaLiveTalkController {
                         return;
                     }
                     long elapsedIdle = now - listeningIdleStartMs;
-                    int remSec = Math.max(0, (int) Math.ceil(
-                            (SmartTurnDetector.NO_SPEECH_AUTO_RESUME_MS - elapsedIdle) / 1000.0));
-                    if (remSec != lastRemainingSilenceSec || lastPausingForThought) {
-                        lastRemainingSilenceSec = remSec;
+                    if (lastPausingForThought) {
                         lastPausingForThought = false;
                         postStatus(State.LISTENING, "");
                     }
@@ -783,7 +780,14 @@ public final class GemmaLiveTalkController {
                     latestPartialHyp = "";
                     breathPauseCount++;
                 }
-                long retryDelayMs = (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY) ? 350L : 90L;
+                if (error == 12 || error == 13) {
+                    // ERROR_LANGUAGE_NOT_SUPPORTED / UNAVAILABLE -> fall back to device default language
+                    activeLangCode = "";
+                }
+                long retryDelayMs = (error == SpeechRecognizer.ERROR_NO_MATCH
+                        || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT)
+                        ? 140L
+                        : 850L;
                 mainHandler.removeCallbacks(restartRecognizerRunnable);
                 mainHandler.postDelayed(restartRecognizerRunnable, retryDelayMs);
             }

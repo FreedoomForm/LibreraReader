@@ -1119,6 +1119,7 @@ public final class EditorialReaderSheets {
 
         // Saved bookmarks / page notes section
         private final TextView countTv;
+        private final TextView emptyHintTv;
         private final ListView listView;
         private final BaseAdapter bAdapter;
         private final List<AppBookmark> bookmarks = new ArrayList<AppBookmark>();
@@ -1339,6 +1340,14 @@ public final class EditorialReaderSheets {
             topAction.addView(addBtn);
             bodyContainer.addView(topAction);
 
+            emptyHintTv = new TextView(activity);
+            emptyHintTv.setText(R.string.ai_notes_empty_hint);
+            emptyHintTv.setTypeface(Typeface.SERIF, Typeface.ITALIC);
+            emptyHintTv.setTextSize(11f);
+            emptyHintTv.setTextColor(INK_SUB);
+            emptyHintTv.setPadding(Dips.dpToPx(12), Dips.dpToPx(2), Dips.dpToPx(12), Dips.dpToPx(10));
+            bodyContainer.addView(emptyHintTv);
+
             // 2c. Compact Scrollable Notes & Saved AI Conversations List
             listView = new ListView(activity);
             listView.setId(R.id.editorialNotesList);
@@ -1557,14 +1566,16 @@ public final class EditorialReaderSheets {
             ViewGroup.LayoutParams lp = listView.getLayoutParams();
             if (lp == null) return;
             boolean liveShown = liveSection.getVisibility() == VISIBLE;
-            int targetDp;
             if (bookmarks.isEmpty()) {
-                targetDp = liveShown ? 28 : 56;
-            } else if (bookmarks.size() == 1) {
-                targetDp = liveShown ? 105 : 132;
-            } else {
-                targetDp = liveShown ? 138 : 176;
+                emptyHintTv.setVisibility(VISIBLE);
+                listView.setVisibility(GONE);
+                return;
             }
+            emptyHintTv.setVisibility(GONE);
+            listView.setVisibility(VISIBLE);
+            int targetDp = (bookmarks.size() == 1)
+                    ? (liveShown ? 98 : 118)
+                    : (liveShown ? 136 : 172);
             lp.height = Dips.dpToPx(targetDp);
             listView.setLayoutParams(lp);
         }

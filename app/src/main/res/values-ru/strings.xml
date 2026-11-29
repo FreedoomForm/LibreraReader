@@ -799,6 +799,7 @@
     <string name="ai_live_listening_countdown">Слушаю… (чтение через %1$d с)</string>
     <string name="ai_live_pause_for_thought">Пауза для передышки — продолжайте мысль…</string>
     <string name="ai_live_send_now">Отправить ↵</string>
+    <string name="ai_notes_empty_hint">Разговоры с ИИ об этой странице автоматически сохраняются здесь.</string>
     <string name="ai_live_thinking">Gemma думает…</string>
     <string name="ai_live_speaking">Gemma отвечает…</string>
     <string name="ai_live_permission_needed">Для живого разговора нужен доступ к микрофону</string>

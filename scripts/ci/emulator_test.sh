@@ -344,7 +344,7 @@ sleep 3
 # 12d: Verify Microphone ON/OFF toggle opens the compact Bottom-Right Notes window (no bottom strip / no Lock Mic)
 adb shell pm grant "$PKG" android.permission.RECORD_AUDIO 2>/dev/null || true
 tap_id "ttsLiveTalkBtn"
-sleep 2
+sleep 1
 snap "12d_live_talk_bottom_right_notes"
 if ! grep -q "editorialNotesOverlayCard" uidump.xml || ! grep -q "editorialNotesLiveStatus" uidump.xml; then
   echo "::error::COMPACT BOTTOM-RIGHT NOTES WINDOW OR LIVE STATUS NOT RENDERED AFTER TAPPING ttsLiveTalkBtn"
@@ -355,8 +355,8 @@ if grep -q "ttsMicLockBtn" uidump.xml; then
   exit 1
 fi
 
-# 12e: Wait for 5-second silence auto-resume (2s + 5s = 7s total > 5.0s) and verify AI resumes book narration!
-sleep 5
+# 12e: Wait for 5-second silence auto-resume and verify AI resumes book narration automatically!
+sleep 6
 snap "12e_live_talk_5s_auto_resume"
 if grep -q "editorialNotesLiveStatus" uidump.xml; then
   echo "::error::5-SECOND SILENCE AUTO-RESUME DID NOT EXIT LIVE LISTENING STATE"
