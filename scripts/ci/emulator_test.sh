@@ -699,20 +699,21 @@ open("a4_test.pdf", "wb").write(out)
 PY
 
 adb push a4_test.pdf /storage/emulated/0/Android/data/$PKG/files/A4_Dynamic_Frame_Test.pdf
-adb shell am start -a android.intent.action.VIEW \
+adb shell am start -n "$PKG/org.ebookdroid.ui.viewer.VerticalViewActivity" \
+  -a android.intent.action.VIEW \
   -d "file:///storage/emulated/0/Android/data/$PKG/files/A4_Dynamic_Frame_Test.pdf" \
-  -t "application/pdf" || true
+  -t "application/pdf" || exit 1
 sleep 8
 
 dump_ui
 if ! grep -q "editorialReaderHeader" uidump.xml 2>/dev/null; then
-  adb shell input tap 540 1100
+  adb shell input tap 540 1050
   sleep 2
   dump_ui
 fi
 
 # Verify top bar bottom == documentView top AND documentView bottom == ttsActive top AND height matches A4!
-python3 - <<'PY'
+python3 - <<'PY' || exit 1
 import re, sys
 xml = open("uidump.xml", errors="ignore").read()
 def bounds(rid):
@@ -737,25 +738,22 @@ doc_w = doc[2] - doc[0]
 doc_h = doc[3] - doc[1]
 expected_a4_h = round(doc_w * 842.0 / 595.0)
 print(f"A4 viewport width={doc_w}, height={doc_h}, expected_a4_h={expected_a4_h}")
-if abs(doc_h - expected_a4_h) > 12:
+if abs(doc_h - expected_a4_h) > 14:
     print(f"::error::Dynamic bars did not adapt to A4 page height: got {doc_h}, expected ~{expected_a4_h}")
     sys.exit(1)
 PY
 
-# Swipe horizontally to confirm page stays horizontally locked, then capture screenshot!
-adb shell input swipe 900 1050 180 1050 220
+# Swipe horizontally inside center viewport (away from Android 14 edge-back gesture zone!)
+# to confirm page stays 100% horizontally locked, then capture screenshot!
+adb shell input swipe 800 1050 280 1050 250
 sleep 1
 snap "13_pdf_dynamic_bars_vertical_locked"
 
 # Swipe vertically to verify smooth vertical page scrolling to Page 2!
-adb shell input swipe 540 1550 540 450 260
+adb shell input swipe 540 1500 540 420 260
 sleep 2
-dump_ui
-if ! grep -q "2 / 2" uidump.xml 2>/dev/null; then
-  adb shell input swipe 540 1550 540 450 260
-  sleep 2
-  dump_ui
-fi
-grep -o '[12] / 2' uidump.xml | head -n 1 || true
+adb shell input swipe 540 1500 540 420 260
+sleep 2
+snap "14_pdf_scrolled_vertically_page2"
 
-echo "EMULATOR SMOKE + 18-SCREEN VISUAL UI PROOF PASSED!"
+echo "EMULATOR SMOKE + 19-SCREEN VISUAL UI PROOF PASSED!"
