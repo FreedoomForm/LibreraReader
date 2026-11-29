@@ -1121,6 +1121,18 @@ public final class GemmaPageReader {
             if (jsonText.isEmpty()) {
                 return null;
             }
+            return parseJsonRootObject(jsonText, customPrompt);
+        } catch (Throwable t) {
+            LOG.e(t);
+            return null;
+        }
+    }
+
+    static PageResult parseJsonRootObject(String jsonText, String customPrompt) {
+        try {
+            if (jsonText == null || jsonText.isEmpty()) {
+                return null;
+            }
             JSONObject obj = new JSONObject(jsonText);
             String lang = obj.optString("languageCode", "");
             String voice = obj.optString("recommendedVoice", "");
