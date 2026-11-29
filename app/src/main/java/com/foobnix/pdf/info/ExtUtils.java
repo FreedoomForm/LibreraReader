@@ -996,6 +996,16 @@ public class ExtUtils {
             return;
         }
 
+        if (!AppState.get().migratedVerticalLockedScrollV1) {
+            AppState.get().migratedVerticalLockedScrollV1 = true;
+            AppState.get().isLockPDF = true;
+            AppState.get().lockBooksByDefault = true;
+            if (AppSP.get().readingMode == AppState.READING_MODE_BOOK) {
+                AppSP.get().readingMode = AppState.READING_MODE_SCROLL;
+            }
+            AppState.get().save(c);
+        }
+
         if (AppSP.get().readingMode == AppState.READING_MODE_BOOK) {
             openHorizontalView(c, uri, percent, playlist, bookmarkText, bookmarkPageText);
             return;

@@ -1171,4 +1171,41 @@ public class TtsMarkerAndVoiceFilterTest {
         assertFalse("Gear 1 must fast-flush the opening phrase for minimal Time-To-First-Audio", fastCheck.isEmpty());
         assertEquals("Отличный вопрос,", fastCheck.get(0));
     }
+
+    @Test
+    public void dynamicReaderPageFrame_hugsFixedLayoutPagesAndPreservesReflowableViewport() {
+        int parentW = 1080;
+        int parentH = 2260;
+        int minTopH = 146;
+        int minBotH = 435;
+
+        // 1. Standard A4 PDF (210 x 297 mm -> aspect 0.70707): renderedPageH = round(1080 / 0.70707) = 1527
+        float a4Aspect = 210f / 297f;
+        int expectedA4H = Math.round(parentW / a4Aspect);
+        int[] a4Extras = com.foobnix.pdf.info.view.ReaderPageFrameHelper.computeDynamicPanelExtras(
+                parentW, parentH, minTopH, minBotH, true, true, a4Aspect);
+        assertTrue("Top bar must dynamically expand to hug A4 page top", a4Extras[0] > 0);
+        assertTrue("Bottom dock must dynamically expand to hug A4 page bottom", a4Extras[1] > 0);
+        int actualViewportH = parentH - (minTopH + a4Extras[0]) - (minBotH + a4Extras[1]);
+        assertEquals("Viewport between dynamic bars must match A4 page height exactly", expectedA4H, actualViewportH);
+
+        // 2. US Letter PDF (8.5 x 11 -> aspect 0.7727): renderedPageH = 1398
+        float letterAspect = 8.5f / 11f;
+        int expectedLetterH = Math.round(parentW / letterAspect);
+        int[] letterExtras = com.foobnix.pdf.info.view.ReaderPageFrameHelper.computeDynamicPanelExtras(
+                parentW, parentH, minTopH, minBotH, true, true, letterAspect);
+        assertEquals(expectedLetterH, parentH - (minTopH + letterExtras[0]) - (minBotH + letterExtras[1]));
+
+        // 3. Reflowable EPUB/TXT (aspect = 0f): compact bars, zero extra padding
+        int[] reflowExtras = com.foobnix.pdf.info.view.ReaderPageFrameHelper.computeDynamicPanelExtras(
+                parentW, parentH, minTopH, minBotH, true, true, 0f);
+        assertEquals(0, reflowExtras[0]);
+        assertEquals(0, reflowExtras[1]);
+
+        // 4. Tall narrow strip PDF (renderedPageH >= maxViewportH): zero extra padding, never negative
+        int[] tallExtras = com.foobnix.pdf.info.view.ReaderPageFrameHelper.computeDynamicPanelExtras(
+                parentW, parentH, minTopH, minBotH, true, true, 0.45f);
+        assertEquals(0, tallExtras[0]);
+        assertEquals(0, tallExtras[1]);
+    }
 }

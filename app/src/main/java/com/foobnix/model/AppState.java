@@ -584,7 +584,7 @@ public class AppState {
     public boolean isCustomizeBgAndColors = false;
     @IgnoreHashCode public boolean isVibration = true;
     public boolean isExperimental = false;
-    @IgnoreHashCode public boolean isLockPDF = false;
+    @IgnoreHashCode public boolean isLockPDF = true;
     @IgnoreHashCode public boolean isCropPDF = false;
     public boolean selectingByLetters = Arrays.asList("ja", "zh", "ko", "vi")
                                               .contains(Urls.getLangCode());
@@ -630,7 +630,8 @@ public class AppState {
     public String bookTags = "";
     public String recentTag = "";
     public boolean isRestoreSearchQuery = false;
-    public boolean lockBooksByDefault = false;
+    public boolean lockBooksByDefault = true;
+    public boolean migratedVerticalLockedScrollV1 = false;
     public String searchQuery = "";
     @IgnoreHashCode public int hashCode = 0;
     @IgnoreHashCode public boolean isSelectTexByTouch = false;

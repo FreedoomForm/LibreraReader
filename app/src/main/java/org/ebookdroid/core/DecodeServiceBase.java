@@ -510,7 +510,21 @@ public class DecodeServiceBase implements DecodeService {
 
     @Override
     public int getPageCount() {
-        return codecDocument != null ? codecDocument.getPageCount(view.getWidth(), view.getHeight(), BookCSS.get().fontSizeSp) : 0;
+        if (codecDocument == null) {
+            return 0;
+        }
+        int vw = view.getWidth();
+        int vh = view.getHeight();
+        if (vw > 0 && vh > 0) {
+            com.foobnix.model.AppSP.get().lastBookWidth = vw;
+            com.foobnix.model.AppSP.get().lastBookHeight = vh;
+            com.foobnix.model.AppSP.get().liveReaderWidth = vw;
+            com.foobnix.model.AppSP.get().liveReaderHeight = vh;
+            if (com.foobnix.model.AppSP.get().lastBookPath != null) {
+                com.foobnix.model.AppSP.get().liveReaderPath = com.foobnix.model.AppSP.get().lastBookPath;
+            }
+        }
+        return codecDocument.getPageCount(vw, vh, BookCSS.get().fontSizeSp);
     }
 
     @Override

@@ -1864,6 +1864,7 @@ public class DocumentWrapperUI {
             ttsActive.setLayoutParams(lp);
         }
         ttsActive.setVisibility(TxtUtils.visibleIf(showDock));
+        com.foobnix.pdf.info.view.ReaderPageFrameHelper.syncReaderFrame(a, dc);
     }
 
     public void hide() {
@@ -1874,6 +1875,7 @@ public class DocumentWrapperUI {
             editorialHeader.setVisibility(View.GONE);
         }
         showTtsControls();
+        com.foobnix.pdf.info.view.ReaderPageFrameHelper.syncReaderFrame(a, dc);
         imageMenuArrow.setImageResource(android.R.drawable.arrow_down_float);
     }
 
@@ -1908,6 +1910,7 @@ public class DocumentWrapperUI {
         bottomBar.setVisibility(View.GONE);
         seekLine.setVisibility(View.GONE);
         showTtsControls();
+        com.foobnix.pdf.info.view.ReaderPageFrameHelper.syncReaderFrame(a, dc);
         imageMenuArrow.setImageResource(android.R.drawable.arrow_up_float);
     }
 

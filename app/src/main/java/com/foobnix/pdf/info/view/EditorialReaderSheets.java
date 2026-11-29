@@ -2016,7 +2016,7 @@ public final class EditorialReaderSheets {
                     initH,
                     Gravity.BOTTOM | Gravity.END);
             lp.rightMargin = Dips.dpToPx(10);
-            lp.bottomMargin = Dips.dpToPx(164);
+            lp.bottomMargin = ReaderPageFrameHelper.computeFloatingCardBottomMargin(activity);
             return lp;
         }
 

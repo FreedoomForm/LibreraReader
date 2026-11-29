@@ -24,6 +24,9 @@
             android:id="@+id/pager2"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
+            android:layout_above="@+id/ttsActive"
+            android:layout_below="@+id/actionBar"
+            android:layout_alignWithParentIfMissing="true"
             android:layout_centerInParent="false" />
 
         <LinearLayout
@@ -170,6 +173,7 @@
             android:id="@+id/actionBar"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
+            android:layout_alignParentTop="true"
             android:background="@color/editorial_bg_surface"
             android:clickable="true"
             android:gravity="center"

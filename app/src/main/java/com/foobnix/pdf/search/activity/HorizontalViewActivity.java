@@ -2392,6 +2392,7 @@ public class HorizontalViewActivity extends AdsFragmentActivity {
         }
         boolean showDock = !TTSEngine.get().isShutdown() || AppState.get().isEditMode;
         ttsActive.setVisibility(TxtUtils.visibleIf(showDock));
+        com.foobnix.pdf.info.view.ReaderPageFrameHelper.syncReaderFrame(this, dc);
     }
 
     @Override

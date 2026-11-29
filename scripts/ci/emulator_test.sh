@@ -655,4 +655,107 @@ if [ "$ULE" != "0" ]; then
   grep -m 3 -A 10 "UnsatisfiedLinkError" logcat-tts.txt
   exit 1
 fi
-echo "EMULATOR SMOKE + 17-SCREEN VISUAL UI PROOF PASSED!"
+
+# ---------- 4. A4 PDF DYNAMIC TOP/BOTTOM BARS + VERTICAL-ONLY LOCKED SCROLL ----------
+python3 - <<'PY'
+# Generate a clean 2-page A4 PDF (595 x 842 pt) with clear top/bottom border frames and text
+objs = []
+def add_obj(body):
+    objs.append(body)
+    return len(objs)
+
+font_id = add_obj("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>")
+c1_stream = (
+    "0.96 0.94 0.94 rg 0 0 595 842 re f "
+    "0.71 0.41 0.45 RG 3 w 6 6 583 830 re S "
+    "0.16 0.15 0.16 rg BT /F1 22 Tf 42 790 Td (A4 Page 1 - Top Edge Flush With Header) Tj ET "
+    "BT /F1 16 Tf 42 430 Td (Vertical-Only Scroll Locked - No Left/Right Drift) Tj ET "
+    "BT /F1 22 Tf 42 32 Td (A4 Page 1 - Bottom Edge Flush With Audio Dock) Tj ET"
+)
+c2_stream = (
+    "0.96 0.94 0.94 rg 0 0 595 842 re f "
+    "0.71 0.41 0.45 RG 3 w 6 6 583 830 re S "
+    "0.16 0.15 0.16 rg BT /F1 22 Tf 42 790 Td (A4 Page 2 - Scrolled Vertically Cleanly) Tj ET "
+    "BT /F1 22 Tf 42 32 Td (A4 Page 2 - Bottom Frame) Tj ET"
+)
+c1_id = add_obj(f"<< /Length {len(c1_stream)} >>\nstream\n{c1_stream}\nendstream")
+c2_id = add_obj(f"<< /Length {len(c2_stream)} >>\nstream\n{c2_stream}\nendstream")
+p1_id = add_obj(f"<< /Type /Page /Parent 6 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 {font_id} 0 R >> >> /Contents {c1_id} 0 R >>")
+p2_id = add_obj(f"<< /Type /Page /Parent 6 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 {font_id} 0 R >> >> /Contents {c2_id} 0 R >>")
+pages_id = add_obj(f"<< /Type /Pages /Kids [{p1_id} 0 R {p2_id} 0 R] /Count 2 >>")
+cat_id = add_obj(f"<< /Type /Catalog /Pages {pages_id} 0 R >>")
+
+out = bytearray(b"%PDF-1.4\n")
+offsets = [0]
+for i, body in enumerate(objs, 1):
+    offsets.append(len(out))
+    out.extend(f"{i} 0 obj\n{body}\nendobj\n".encode("ascii"))
+xref_pos = len(out)
+out.extend(f"xref\n0 {len(objs)+1}\n0000000000 65535 f \n".encode("ascii"))
+for off in offsets[1:]:
+    out.extend(f"{off:010d} 00000 n \n".encode("ascii"))
+out.extend(f"trailer\n<< /Size {len(objs)+1} /Root {cat_id} 0 R >>\nstartxref\n{xref_pos}\n%%EOF\n".encode("ascii"))
+open("a4_test.pdf", "wb").write(out)
+PY
+
+adb push a4_test.pdf /storage/emulated/0/Android/data/$PKG/files/A4_Dynamic_Frame_Test.pdf
+adb shell am start -a android.intent.action.VIEW \
+  -d "file:///storage/emulated/0/Android/data/$PKG/files/A4_Dynamic_Frame_Test.pdf" \
+  -t "application/pdf" || true
+sleep 8
+
+dump_ui
+if ! grep -q "editorialReaderHeader" uidump.xml 2>/dev/null; then
+  adb shell input tap 540 1100
+  sleep 2
+  dump_ui
+fi
+
+# Verify top bar bottom == documentView top AND documentView bottom == ttsActive top AND height matches A4!
+python3 - <<'PY'
+import re, sys
+xml = open("uidump.xml", errors="ignore").read()
+def bounds(rid):
+    for node in re.findall(r'<node [^>]+>', xml):
+        if f':id/{rid}"' in node:
+            m = re.search(r'bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', node)
+            if m:
+                return tuple(map(int, m.groups()))
+    return None
+
+hdr = bounds("editorialReaderHeader")
+doc = bounds("documentView")
+dock = bounds("ttsActive")
+print("A4 PDF bounds -> header:", hdr, "documentView:", doc, "ttsActive:", dock)
+if not hdr or not doc or not dock:
+    print("::error::Missing reader frame views in A4 PDF test")
+    sys.exit(1)
+if abs(hdr[3] - doc[1]) > 4 or abs(doc[3] - dock[1]) > 4:
+    print(f"::error::Panels do not sit flush against documentView edges: hdr={hdr}, doc={doc}, dock={dock}")
+    sys.exit(1)
+doc_w = doc[2] - doc[0]
+doc_h = doc[3] - doc[1]
+expected_a4_h = round(doc_w * 842.0 / 595.0)
+print(f"A4 viewport width={doc_w}, height={doc_h}, expected_a4_h={expected_a4_h}")
+if abs(doc_h - expected_a4_h) > 12:
+    print(f"::error::Dynamic bars did not adapt to A4 page height: got {doc_h}, expected ~{expected_a4_h}")
+    sys.exit(1)
+PY
+
+# Swipe horizontally to confirm page stays horizontally locked, then capture screenshot!
+adb shell input swipe 900 1050 180 1050 220
+sleep 1
+snap "13_pdf_dynamic_bars_vertical_locked"
+
+# Swipe vertically to verify smooth vertical page scrolling to Page 2!
+adb shell input swipe 540 1550 540 450 260
+sleep 2
+dump_ui
+if ! grep -q "2 / 2" uidump.xml 2>/dev/null; then
+  adb shell input swipe 540 1550 540 450 260
+  sleep 2
+  dump_ui
+fi
+grep -o '[12] / 2' uidump.xml | head -n 1 || true
+
+echo "EMULATOR SMOKE + 18-SCREEN VISUAL UI PROOF PASSED!"

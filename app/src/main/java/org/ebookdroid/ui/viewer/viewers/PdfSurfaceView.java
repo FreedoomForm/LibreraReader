@@ -172,6 +172,13 @@ public final class PdfSurfaceView extends android.view.View implements IView{
     }
 
 
+    @Override
+    public final void scrollBy(final int x, final int y) {
+        final boolean lockHorizontal = com.foobnix.model.AppSP.get().isLocked
+                || base.getZoomModel().getZoom() <= 1.001f;
+        scrollTo(lockHorizontal ? 0 : (getScrollX() + x), getScrollY() + y);
+    }
+
     /**
      * {@inheritDoc}
      *
@@ -185,8 +192,10 @@ public final class PdfSurfaceView extends android.view.View implements IView{
             public void run() {
                 final IViewController dc = base.getDocumentController();
                 final Rect l = dc.getScrollLimits();
+                final boolean lockHorizontal = com.foobnix.model.AppSP.get().isLocked
+                        || base.getZoomModel().getZoom() <= 1.001f;
 
-                final int xx = MathUtils.adjust(x, l.left, l.right);
+                final int xx = lockHorizontal ? 0 : MathUtils.adjust(x, l.left, l.right);
                 final int yy = MathUtils.adjust(y, l.top, l.bottom);
                 PdfSurfaceView.super.scrollTo(xx, yy);
                 EventBus.getDefault().post(new MessagePageXY(MessagePageXY.TYPE_HIDE));

@@ -223,6 +223,9 @@ public class AdvGuestureDetector extends SimpleOnGestureListener implements IMul
             }
         }
 
+        if (avc != null && avc.getView() != null) {
+            clickUtils.initForView(avc.getView().getWidth(), avc.getView().getHeight());
+        }
         if (clickUtils.isClickRight(e.getX(), e.getY())) {
             docCtrl.onRightPress();
 
@@ -274,13 +277,13 @@ public class AdvGuestureDetector extends SimpleOnGestureListener implements IMul
             if (Math.abs(vY / vX) < 0.5) {
                 y = 0;
             }
-            if (isNoLock()) {
+            final float zoom = avc.base.getZoomModel().getZoom();
+            if (isNoLock() && zoom > 1.001f) {
                 avc.getView().startFling(x, y, l);
                 avc.getView().redrawView();
             } else {
                 avc.getView().startFling(0, y, l);
                 avc.getView().redrawView();
-
             }
 
             return true;
@@ -316,7 +319,8 @@ public class AdvGuestureDetector extends SimpleOnGestureListener implements IMul
 
         if (delta > value) {
             t = System.currentTimeMillis();
-            if (isNoLock() || (e2.getPointerCount() == 2 && !(AppSP.get().readingMode == AppState.READING_MODE_MUSICIAN) && AppState.get().isZoomInOutWithLock)) {
+            final float zoom = avc.base.getZoomModel().getZoom();
+            if (isNoLock() && zoom > 1.001f) {
                 avc.getView().scrollBy(d1, d2);
             } else {
                 avc.getView().scrollBy(0, d2);

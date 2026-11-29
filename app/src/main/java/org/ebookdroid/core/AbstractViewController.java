@@ -176,7 +176,8 @@ public abstract class AbstractViewController extends AbstractComponentController
             }
 
 
-            goToPage(toPage, bs.x, bs.y);
+            final float initX = com.foobnix.model.AppSP.get().isLocked ? 0f : bs.x;
+            goToPage(toPage, initX, bs.y);
 
         }
     }
@@ -184,7 +185,7 @@ public abstract class AbstractViewController extends AbstractComponentController
     protected final void updatePosition(final Page page, final ViewState viewState) {
         if (page != null) {
             final PointF pos = viewState.getPositionOnPage(page);
-            SettingsManager.positionChanged(pos.x, pos.y);
+            SettingsManager.positionChanged(com.foobnix.model.AppSP.get().isLocked ? 0f : pos.x, pos.y);
         }
     }
 

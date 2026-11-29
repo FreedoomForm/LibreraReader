@@ -22,7 +22,10 @@
         <FrameLayout
             android:id="@+id/documentView"
             android:layout_width="match_parent"
-            android:layout_height="match_parent" />
+            android:layout_height="match_parent"
+            android:layout_above="@+id/ttsActive"
+            android:layout_below="@+id/document_title_bar"
+            android:layout_alignWithParentIfMissing="true" />
 
         <LinearLayout
             android:id="@+id/musicButtonPanel"

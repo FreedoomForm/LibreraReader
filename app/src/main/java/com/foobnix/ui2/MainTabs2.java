@@ -668,6 +668,16 @@ public class MainTabs2 extends AdsFragmentActivity {
                 LOG.e(e);
             }
 
+            if (!AppState.get().migratedVerticalLockedScrollV1) {
+                AppState.get().migratedVerticalLockedScrollV1 = true;
+                AppState.get().isLockPDF = true;
+                AppState.get().lockBooksByDefault = true;
+                if (AppSP.get().readingMode == AppState.READING_MODE_BOOK) {
+                    AppSP.get().readingMode = AppState.READING_MODE_SCROLL;
+                }
+                AppState.get().save(MainTabs2.this);
+            }
+
             boolean isEasyMode = AppSP.get().readingMode == AppState.READING_MODE_BOOK;
             Safe.run(() -> {
 

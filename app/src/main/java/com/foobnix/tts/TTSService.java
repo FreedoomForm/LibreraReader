@@ -910,7 +910,13 @@ import java.util.concurrent.Future;
             AppSP.get().lastBookPath = intent.getStringExtra(EXTRA_PATH);
             String anchor = intent.getStringExtra(EXTRA_ANCHOR);
             int extraW = intent.getIntExtra(EXTRA_W, -1);
-            if (extraW > 0) {
+            if (AppSP.get().liveReaderWidth > 0
+                    && AppSP.get().liveReaderHeight > 0
+                    && AppSP.get().lastBookPath != null
+                    && AppSP.get().lastBookPath.equals(AppSP.get().liveReaderPath)) {
+                AppSP.get().lastBookWidth = AppSP.get().liveReaderWidth;
+                AppSP.get().lastBookHeight = AppSP.get().liveReaderHeight;
+            } else if (extraW > 0) {
                 AppSP.get().lastBookWidth = extraW;
                 AppSP.get().lastBookHeight = intent.getIntExtra(EXTRA_H, 2400);
             }
