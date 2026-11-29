@@ -144,26 +144,31 @@ jobs:
 
       - name: Live API Trial-and-Error Verification (GLM-4.6V-Flash + Gemma 4 26B & 31B 15K-TPM Audit)
         run: |
-          python3 scripts/ci/live_ai_trial_verify.py
+          python3 scripts/ci/live_ai_trial_verify.py 2>&1 | tee gradle-build.log
+          test "${PIPESTATUS[0]}" -eq 0
 
       - name: Build APK (fdroid flavor, release-optimized R8) + TTS/VoiceFilter unit tests
         run: |
           chmod +x gradlew
-          ./gradlew :app:testFdroidDebugUnitTest --tests "com.foobnix.tts.TtsMarkerAndVoiceFilterTest" --no-daemon --stacktrace 2>&1 | tee gradle-build.log
+          ./gradlew :app:testFdroidDebugUnitTest --tests "com.foobnix.tts.TtsMarkerAndVoiceFilterTest" --no-daemon --stacktrace 2>&1 | tee -a gradle-build.log
           test "${PIPESTATUS[0]}" -eq 0
           ./gradlew :app:assembleFdroidRelease --no-daemon --stacktrace 2>&1 | tee -a gradle-build.log
           test "${PIPESTATUS[0]}" -eq 0
 
-      - name: Publish build diagnostic log on failure (librera-ui-proof)
-        if: failure()
+      - name: Publish live AI trial report & build diagnostic log (librera-ui-proof)
+        if: always()
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          TRIAL_JSON=$(cat build/live_ai_trial_report.json 2>/dev/null || echo "{}")
           TEST_XML=$(cat app/build/test-results/testFdroidDebugUnitTest/*.xml 2>/dev/null || true)
-          BODY_TXT=$(grep -E "error:|Execution failed|AAPT|Caused by:|What went wrong" -A 4 -B 1 gradle-build.log | tail -c 60000 || tail -c 60000 gradle-build.log)
-          python3 - "$BODY_TXT" "$TEST_XML" <<'PY'
+          BODY_TXT=$(grep -E "Z.ai Trial|Gemma Trial|Traceback|AssertionError|error:|Execution failed|AAPT|Caused by:|What went wrong" -A 8 -B 2 gradle-build.log | tail -c 50000 || true)
+          if [ -z "$BODY_TXT" ]; then
+            BODY_TXT=$(tail -c 50000 gradle-build.log 2>/dev/null || true)
+          fi
+          python3 - "$TRIAL_JSON" "$BODY_TXT" "$TEST_XML" <<'PY'
           import json, os, sys, urllib.request
-          combined = sys.argv[1][-60000:] + ("\n\nTEST_XML:\n" + sys.argv[2][-25000:] if sys.argv[2] else "")
+          combined = "LIVE_AI_TRIAL_REPORT:\n" + sys.argv[1][-20000:] + "\n\nBUILD_LOG:\n" + sys.argv[2][-45000:] + ("\n\nTEST_XML:\n" + sys.argv[3][-20000:] if sys.argv[3] else "")
           body = "```\n" + combined[-85000:] + "\n```"
           repo = "FreedoomForm/LibreraReader"
           tag = "librera-ui-proof"

@@ -210,7 +210,22 @@ def stream_gemma(model_id: str, payload: dict) -> dict:
 
 
 def main():
-    report = {"zaiTrials": [], "gemmaTrials": []}
+    report = {"zaiTrials": [], "gemmaTrials": [], "error": None}
+    try:
+        _run_trials(report)
+    except Exception as e:
+        import traceback
+        report["error"] = traceback.format_exc()
+        print("LIVE TRIAL EXCEPTION:\n", report["error"])
+        raise
+    finally:
+        os.makedirs("build", exist_ok=True)
+        with open("build/live_ai_trial_report.json", "w", encoding="utf-8") as f:
+            json.dump(report, f, ensure_ascii=False, indent=2)
+        print("Saved build/live_ai_trial_report.json successfully.")
+
+
+def _run_trials(report):
 
     # ---------------- TRIAL 1: Z.ai glm-4.6v-flash Multi-Paragraph Verbatim + Math ----------------
     p1_txt = "Первый закон термодинамики выражает сохранение энергии в тепловых процессах замкнутой системы."
@@ -350,11 +365,6 @@ def main():
             assert res_m["promptTokenCount"] < 800, (
                 f"15K-TPM budget exceeded on {m}: promptTokenCount={res_m['promptTokenCount']}"
             )
-
-    os.makedirs("build", exist_ok=True)
-    with open("build/live_ai_trial_report.json", "w", encoding="utf-8") as f:
-        json.dump(report, f, ensure_ascii=False, indent=2)
-    print("Saved build/live_ai_trial_report.json successfully.")
 
 
 if __name__ == "__main__":
