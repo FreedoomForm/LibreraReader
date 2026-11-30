@@ -241,7 +241,7 @@ DYNAMIC_VOICE_RULE = (
 )
 
 MATH_VECTOR_RULE = (
-    "   - MATH & VECTORS (CRITICAL) `kind:\\\"text\\\"`->`kind:\\\"visual\\\"`: NEVER read raw vector/matrix "
+    "   - MATH/VECTORS & FIGURES (CRITICAL) `kind:\\\"text\\\"`->`kind:\\\"visual\\\"`: NEVER read raw vector/matrix "
     "digits `(1,-1,1)` mechanically («один, минус один, один»)! Explain in living human words WHAT the "
     "vector/matrix/formula means and WHICH operation happens, and NATURALLY REFER BACK to your own "
     "earlier words/vectors («возьмём предыдущий вектор и прибавим к нему новый — соответствующие "
