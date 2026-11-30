@@ -89,45 +89,61 @@ export default async function handler(request) {
   let lastStatus = 503;
   let lastErr = "All upstream candidates exhausted";
 
-  for (let i = 0; i < plan.length; i++) {
-    const cand = plan[i];
-    const st = cand.st;
-    st.reqs++;
-    st.tokens += estTokens;
+  for (let wave = 0; wave < 2; wave++) {
+    if (wave > 0) {
+      await new Promise((resolve) => setTimeout(resolve, 2500));
+    }
+    for (let i = 0; i < plan.length; i++) {
+      const cand = plan[i];
+      const st = cand.st;
+      st.reqs++;
+      st.tokens += estTokens;
 
-    const url = cand.provider === "google"
-      ? `${GOOGLE_STREAM_BASE}${cand.model}:streamGenerateContent?alt=sse`
-      : ZAI_STREAM_URL;
-    const headers = cand.provider === "google"
-      ? {
-          "Content-Type": "application/json",
-          "Accept": "text/event-stream",
-          "x-goog-api-key": cand.key
-        }
-      : {
-          "Content-Type": "application/json",
-          "Accept": "text/event-stream",
-          "Accept-Language": "en-US,en",
-          "Authorization": `Bearer ${cand.key}`
-        };
-    const payload = cand.provider === "google"
-      ? buildGooglePayload(reqSpec)
-      : buildZaiPayload(reqSpec);
+      const url = cand.provider === "google"
+        ? `${GOOGLE_STREAM_BASE}${cand.model}:streamGenerateContent?alt=sse`
+        : ZAI_STREAM_URL;
+      const headers = cand.provider === "google"
+        ? {
+            "Content-Type": "application/json",
+            "Accept": "text/event-stream",
+            "x-goog-api-key": cand.key
+          }
+        : {
+            "Content-Type": "application/json",
+            "Accept": "text/event-stream",
+            "Accept-Language": "en-US,en",
+            "Authorization": `Bearer ${cand.key}`
+          };
+      const payload = cand.provider === "google"
+        ? buildGooglePayload(reqSpec)
+        : buildZaiPayload(reqSpec);
 
-    try {
-      const resp = await fetch(url, { method: "POST", headers, body: payload });
-      if (resp.ok && resp.body) {
-        st.totalOk++;
-        st.lastErr = "";
-        if (cand.model === GEMMA_26B) edgeState.stats.gemma26bServed++;
-        else if (cand.model === GEMMA_31B) edgeState.stats.gemma31bServed++;
-        else edgeState.stats.glmFallbackServed++;
-        if (i > 0) edgeState.stats.failoverEvents++;
+      try {
+        const resp = await fetch(url, { method: "POST", headers, body: payload });
+        if (resp.ok && resp.body) {
+          st.totalOk++;
+          st.lastErr = "";
+          if (cand.model === GEMMA_26B) edgeState.stats.gemma26bServed++;
+          else if (cand.model === GEMMA_31B) edgeState.stats.gemma31bServed++;
+          else edgeState.stats.glmFallbackServed++;
+          if (i > 0 || wave > 0) edgeState.stats.failoverEvents++;
 
-        if (cacheKey && cand.provider === "google") {
-          const [clientStream, cacheStream] = resp.body.tee();
-          captureEdgeCacheAsync(cacheKey, cacheStream);
-          return new Response(clientStream, {
+          if (cacheKey && cand.provider === "google") {
+            const [clientStream, cacheStream] = resp.body.tee();
+            captureEdgeCacheAsync(cacheKey, cacheStream);
+            return new Response(clientStream, {
+              status: 200,
+              headers: {
+                "Content-Type": "text/event-stream; charset=utf-8",
+                "Cache-Control": "no-store",
+                "Access-Control-Allow-Origin": "*",
+                "X-Routed-Model": cand.model,
+                "X-Routed-Provider": cand.provider
+              }
+            });
+          }
+
+          return new Response(resp.body, {
             status: 200,
             headers: {
               "Content-Type": "text/event-stream; charset=utf-8",
@@ -139,33 +155,22 @@ export default async function handler(request) {
           });
         }
 
-        return new Response(resp.body, {
-          status: 200,
-          headers: {
-            "Content-Type": "text/event-stream; charset=utf-8",
-            "Cache-Control": "no-store",
-            "Access-Control-Allow-Origin": "*",
-            "X-Routed-Model": cand.model,
-            "X-Routed-Provider": cand.provider
-          }
-        });
+        lastStatus = resp.status;
+        const errText = (await resp.text()).slice(0, 240);
+        lastErr = `HTTP ${lastStatus} on ${cand.model}: ${errText}`;
+        st.lastErr = lastErr;
+        if (lastStatus === 429 || lastStatus >= 500) {
+          st.total429++;
+          const ra = parseInt(resp.headers.get("Retry-After") || "45", 10);
+          st.cooldownUntilMs = Date.now() + Math.min(180, Math.max(15, ra || 45)) * 1000;
+        } else if (lastStatus === 401 || lastStatus === 403) {
+          st.cooldownUntilMs = Date.now() + 600000;
+        }
+      } catch (e) {
+        lastErr = `${cand.model} network error: ${e && e.message ? e.message : String(e)}`;
+        st.lastErr = lastErr;
+        st.cooldownUntilMs = Date.now() + 15000;
       }
-
-      lastStatus = resp.status;
-      const errText = (await resp.text()).slice(0, 240);
-      lastErr = `HTTP ${lastStatus} on ${cand.model}: ${errText}`;
-      st.lastErr = lastErr;
-      if (lastStatus === 429 || lastStatus >= 500) {
-        st.total429++;
-        const ra = parseInt(resp.headers.get("Retry-After") || "45", 10);
-        st.cooldownUntilMs = Date.now() + Math.min(180, Math.max(15, ra || 45)) * 1000;
-      } else if (lastStatus === 401 || lastStatus === 403) {
-        st.cooldownUntilMs = Date.now() + 600000;
-      }
-    } catch (e) {
-      lastErr = `${cand.model} network error: ${e && e.message ? e.message : String(e)}`;
-      st.lastErr = lastErr;
-      st.cooldownUntilMs = Date.now() + 15000;
     }
   }
 

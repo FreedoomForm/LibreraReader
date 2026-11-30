@@ -520,21 +520,34 @@ def _run_trials(report: dict):
     ota_json = json.loads(urllib.request.urlopen(urllib.request.Request(vercel_base + "/api/ota-pool", headers={"User-Agent": "librera-ci"}), timeout=20).read().decode("utf-8"))
     assert str(ota_json.get("body", "")).startswith("LBR1."), f"Expected encrypted LBR1 OTA pool on /api/ota-pool"
 
-    route_req = urllib.request.Request(
-        vercel_base + "/v1/route",
-        data=json.dumps({
-            "mode": "page",
-            "gemmaPrompt": 'Return RAW JSON ONLY: {"languageCode":"ru","recommendedVoice":"ru-RU-DmitryNeural","segments":[{"id":"P1","kind":"text","text":"Проверка шлюза прошла успешно."}]}',
-            "zaiSystemPrompt": "Return RAW JSON ONLY.",
-            "zaiUserPrompt": '{"languageCode":"ru","recommendedVoice":"ru-RU-DmitryNeural","segments":[{"id":"P1","kind":"text","text":"Проверка шлюза прошла успешно."}]}',
-            "zaiEnableThinking": False,
-        }).encode("utf-8"),
-        headers={"Content-Type": "application/json", "Accept": "text/event-stream", "User-Agent": "librera-ci"},
-        method="POST",
-    )
-    with urllib.request.urlopen(route_req, timeout=45) as r_sse:
-        routed_model = r_sse.headers.get("X-Routed-Model", "")
-        sse_body = r_sse.read().decode("utf-8", "replace")
+    routed_model = ""
+    sse_body = ""
+    for v_attempt in range(5):
+        route_req = urllib.request.Request(
+            vercel_base + "/v1/route",
+            data=json.dumps({
+                "mode": "page",
+                "gemmaPrompt": 'Return RAW JSON ONLY: {"languageCode":"ru","recommendedVoice":"ru-RU-DmitryNeural","segments":[{"id":"P1","kind":"text","text":"Проверка шлюза прошла успешно."}]}',
+                "zaiSystemPrompt": "Return RAW JSON ONLY.",
+                "zaiUserPrompt": '{"languageCode":"ru","recommendedVoice":"ru-RU-DmitryNeural","segments":[{"id":"P1","kind":"text","text":"Проверка шлюза прошла успешно."}]}',
+                "zaiEnableThinking": False,
+            }).encode("utf-8"),
+            headers={"Content-Type": "application/json", "Accept": "text/event-stream", "User-Agent": "librera-ci"},
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(route_req, timeout=50) as r_sse:
+                routed_model = r_sse.headers.get("X-Routed-Model", "")
+                sse_body = r_sse.read().decode("utf-8", "replace")
+            if "data:" in sse_body:
+                break
+        except urllib.error.HTTPError as he:
+            if he.code in (429, 502, 503, 504) and v_attempt < 4:
+                wait_s = 6 * (v_attempt + 1)
+                print(f"[Vercel /v1/route attempt {v_attempt + 1}/5] HTTP {he.code} — waiting {wait_s}s for TPM window...")
+                time.sleep(wait_s)
+                continue
+            raise
     assert "data:" in sse_body, f"Expected SSE stream from {vercel_base}/v1/route, got: {sse_body[:200]}"
     report["vercelRouterLive"] = {
         "url": vercel_base,
