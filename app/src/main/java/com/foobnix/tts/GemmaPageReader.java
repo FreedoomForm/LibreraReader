@@ -1205,6 +1205,7 @@ public final class GemmaPageReader {
 
     public static void clearCache() {
         memCache.clear();
+        resetQuotaRouterState();
     }
 
     public static boolean isPageCachedOnDisk(
