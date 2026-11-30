@@ -409,4 +409,15 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        code = main()
+    except BaseException as e:
+        import traceback
+        traceback.print_exc()
+        RESULTS.append(("UNCAUGHT CRASH", False, True, repr(e)[:400]))
+        try:
+            publish_report(True, False)
+        except Exception:
+            pass
+        code = 1
+    sys.exit(code)
