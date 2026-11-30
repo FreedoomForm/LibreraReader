@@ -2336,7 +2336,7 @@ public class TtsMarkerAndVoiceFilterTest {
                         streamed.add(segment);
                     }
                 });
-        sseParser.feedSseDataLine("data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"{\\\"languageCode\\\":\\\"ru\\\",\\\"recommendedVoice\\\":\\\"ru-RU-SvetlanaNeural\\\",}\"}}]}");
+        sseParser.feedSseDataLine("data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"{\\\"languageCode\\\":\\\"ru\\\",\\\"recommendedVoice\\\":\\\"ru-RU-SvetlanaNeural\\\",\"}}]}");
         sseParser.feedSseDataLine("data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"\\\"segments\\\":[{\\\"kind\\\":\\\"text\\\",\\\"text\\\":\\\"Он сказал доброе утро.\\\",\\\"voice\\\":\\\"en-US-BrianMultilingualNeural\\\",\\\"voiceFilter\\\":{\\\"pitch\\\":0.88}},{\\\"kind\\\":\\\"text\\\",\\\"text\\\":\\\"Она ответила.\\\"}]\"}}]}");
         sseParser.feedSseDataLine("data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"}\"},\"finish_reason\":\"stop\"}]}");
         sseParser.feedSseDataLine("data: [DONE]");
