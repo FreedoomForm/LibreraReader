@@ -1605,7 +1605,7 @@ public final class GemmaLiveTalkController {
             final String apiKey,
             final String userUtterance,
             final EdgeTtsClient.CancelCheck turnCancel) throws Exception {
-        if (TxtUtils.isEmpty(apiKey)) {
+        if (TxtUtils.isEmpty(apiKey) && !GemmaPageReader.hasAiAccess()) {
             onGemmaReplyFinished(mySession);
             return;
         }

@@ -658,6 +658,20 @@ public final class GemmaPageReader {
         return !g.isEmpty() ? g : getEffectiveZaiApiKey();
     }
 
+    /**
+     * True when AI page analysis is reachable: a user-provided direct API key OR the
+     * server-side Smart AI Router (keyless mode — the router holds all provider keys).
+     */
+    public static boolean hasAiAccess() {
+        try {
+            if (!getEffectiveApiKey().isEmpty()) {
+                return true;
+            }
+        } catch (Throwable ignored) {
+        }
+        return !getEffectiveCloudflareRouterUrl().isEmpty();
+    }
+
     // ==================== SLIDING-WINDOW QUOTA & COOLDOWN ROUTER ====================
 
     static final class SlotQuotaState {

@@ -1244,7 +1244,8 @@ import java.util.concurrent.Future;
                         final boolean useGemma = AppState.get().ttsUseGemma;
                         final String customPrompt = AppState.get().ttsGemmaPrompt;
                         final String apiKey = useGemma ? GemmaPageReader.getEffectiveApiKey() : "";
-                        final boolean hasGeminiKey = TxtUtils.isNotEmpty(apiKey);
+                        final boolean hasGeminiKey = TxtUtils.isNotEmpty(apiKey)
+                                || GemmaPageReader.hasAiAccess();
 
                         String nextRawText = "";
                         String nextCleanedText = "";
@@ -1783,7 +1784,8 @@ import java.util.concurrent.Future;
             final boolean wantEdgeAi = AppState.get().ttsUseEdgeAi && !AppState.get().isEnableAccessibility;
             final boolean wantGemma = wantEdgeAi && AppState.get().ttsUseGemma;
             final String apiKey = wantGemma ? GemmaPageReader.getEffectiveApiKey() : "";
-            final boolean hasGeminiKey = TxtUtils.isNotEmpty(apiKey);
+            final boolean hasGeminiKey = TxtUtils.isNotEmpty(apiKey)
+                    || GemmaPageReader.hasAiAccess();
             boolean gemmaCachedOnDisk = false;
 
             if (wantEdgeAi) {
@@ -2190,6 +2192,7 @@ import java.util.concurrent.Future;
                 : "";
         final String apiKey = useGemma ? GemmaPageReader.getEffectiveApiKey() : "";
         final boolean canStreamGemma = useGemma && (TxtUtils.isNotEmpty(apiKey)
+                || GemmaPageReader.hasAiAccess()
                 || GemmaPageReader.isPageCachedOnDisk(bookPath, pageNumber, rawPageText, customPrompt));
 
         final File cacheDir = new File(getCacheDir(), "edge_tts");
