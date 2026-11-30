@@ -2331,11 +2331,17 @@ public final class GemmaPageReader {
 
                 List<UpstreamCandidate> candidates = buildRoutePlan(apiKey, estTokens, preferGlmFirst);
                 int sameModelRetryAttempt = 0;
+                String trackedSid = null;
+                long trackedSinceMs = 0L;
                 for (int cIdx = 0; cIdx < candidates.size(); cIdx++) {
                     if (cancel != null && cancel.isCancelled()) {
                         throw new CancelledException();
                     }
                     UpstreamCandidate cand = candidates.get(cIdx);
+                    if (!cand.sid.equals(trackedSid)) {
+                        trackedSid = cand.sid;
+                        trackedSinceMs = System.currentTimeMillis();
+                    }
                     boolean retrySameCandidate = false;
                     final boolean isZai = PROVIDER_ZAI.equals(cand.provider);
                     final boolean isCf = PROVIDER_CF.equals(cand.provider);
@@ -2593,10 +2599,18 @@ public final class GemmaPageReader {
                     }
 
                     if (retrySameCandidate) {
-                        sameModelRetryAttempt++;
-                        sleepRetryBackoff(sameModelRetryAttempt, lastRetryAfter, cancel);
-                        cIdx--;
-                        continue;
+                        if (!firstTokenSeen.get() && System.currentTimeMillis() - trackedSinceMs >= ttftBudgetMs()) {
+                            // The model produced NO token across its quick retries within the TTFT budget —
+                            // stop hammering it and rotate to the next model ("по кругу, пока не ответит вовремя").
+                            diagLog("tts ai ttft-rotate: model=" + cand.modelId + " page=" + pageNumber
+                                    + " no first token within " + ttftBudgetMs() + "ms of retries -> next model");
+                            sameModelRetryAttempt = 0;
+                        } else {
+                            sameModelRetryAttempt++;
+                            sleepRetryBackoff(sameModelRetryAttempt, lastRetryAfter, cancel);
+                            cIdx--;
+                            continue;
+                        }
                     }
                     sameModelRetryAttempt = 0;
                 }

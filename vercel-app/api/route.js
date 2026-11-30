@@ -107,9 +107,19 @@ export default async function handler(request) {
         : buildZaiPayload(reqSpec);
 
       let switchedByRateLimit = false;
+      const candStartTs = Date.now();
       for (let sameTry = 0; sameTry < 4; sameTry++) {
         if (sameTry > 0) {
           await new Promise((resolve) => setTimeout(resolve, 1200 * sameTry));
+        }
+        if (Date.now() - candStartTs >= TTFT_BUDGET_MS) {
+          // The model hasn't answered within the TTFT budget even across quick retries —
+          // stop hammering it and rotate to the next model.
+          lastStatus = 503;
+          lastErr = `TTFT > ${TTFT_BUDGET_MS}ms (no answer) on ${cand.model}`;
+          st.lastErr = lastErr;
+          slowRotations++;
+          break;
         }
         st.reqs++;
         st.tokens += estTokens;
