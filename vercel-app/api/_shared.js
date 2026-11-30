@@ -348,7 +348,7 @@ export function estimateTokens(reqSpec) {
   return Math.max(120, textTokens + imgTokens);
 }
 
-export function buildExecutionPlan(pool, estTokens) {
+export function buildExecutionPlan(pool, estTokens, preferGlm = false) {
   const now = Date.now();
   const disabled = pool.disabledKeys || [];
   const gKeys = (pool.googleKeys || []).filter((k) => k && !disabled.includes(k));
@@ -356,6 +356,7 @@ export function buildExecutionPlan(pool, estTokens) {
 
   const healthy = [];
   const overflow = [];
+  const cooledGemma = [];
   const rr = gKeys.length > 0 ? (routerState.rrCursor++ % gKeys.length) : 0;
   const strat = pool.routingStrategy || "26b_then_31b";
 
@@ -364,7 +365,6 @@ export function buildExecutionPlan(pool, estTokens) {
     for (const model of [GEMMA_26B, GEMMA_31B]) {
       const slotId = `g:${key.slice(-6)}:${model}`;
       const st = getSlot(slotId);
-      if (st.cooldownUntilMs > now) continue;
       const tpmRatio = st.tokens / GEMMA_TPM_LIMIT;
       let bias = 0;
       if (strat === "31b_then_26b") bias = model === GEMMA_26B ? 0.35 : 0;
@@ -372,7 +372,8 @@ export function buildExecutionPlan(pool, estTokens) {
       else bias = model === GEMMA_31B ? 0.35 : 0;
 
       const cand = { slotId, provider: "google", model, key, score: tpmRatio + bias + i * 0.001, st };
-      if (st.reqs < GEMMA_RPM_LIMIT && st.tokens + estTokens <= GEMMA_TPM_LIMIT) healthy.push(cand);
+      if (st.cooldownUntilMs > now) cooledGemma.push(cand);
+      else if (st.reqs < GEMMA_RPM_LIMIT && st.tokens + estTokens <= GEMMA_TPM_LIMIT) healthy.push(cand);
       else overflow.push(cand);
     }
   }
@@ -380,22 +381,25 @@ export function buildExecutionPlan(pool, estTokens) {
   healthy.sort((a, b) => a.score - b.score);
   overflow.sort((a, b) => a.score - b.score);
 
-  const zaiCands = [];
+  const zaiHealthy = [];
+  const zaiCooled = [];
   for (let j = 0; j < zKeys.length; j++) {
     const key = zKeys[(j + rr) % zKeys.length];
     const slotId = `z:${key.slice(-6)}:${ZAI_GLM_MODEL}`;
     const st = getSlot(slotId);
-    if (st.cooldownUntilMs <= now) {
-      zaiCands.push({ slotId, provider: "zai", model: ZAI_GLM_MODEL, key, score: 10 + j, st });
-    }
-  }
-  if (zaiCands.length === 0 && zKeys.length > 0) {
-    const key = zKeys[0];
-    const slotId = `z:${key.slice(-6)}:${ZAI_GLM_MODEL}`;
-    zaiCands.push({ slotId, provider: "zai", model: ZAI_GLM_MODEL, key, score: 99, st: getSlot(slotId) });
+    const cand = { slotId, provider: "zai", model: ZAI_GLM_MODEL, key, score: 10 + j, st };
+    if (st.cooldownUntilMs <= now) zaiHealthy.push(cand);
+    else zaiCooled.push(cand);
   }
 
-  return [...healthy, ...overflow, ...zaiCands];
+  // MP3 Audiobook Export mode (`preferGlm === true`): GLM-4.6V-Flash priority -> Gemma 4 (26B -> 31B) fallback!
+  if (preferGlm) {
+    const plan = [...zaiHealthy, ...healthy, ...overflow, ...zaiCooled, ...cooledGemma];
+    return plan;
+  }
+
+  // Interactive Reading & Live Talk mode: Gemma 4 (26B -> 31B) priority -> GLM-4.6V-Flash fallback!
+  return [...healthy, ...overflow, ...zaiHealthy, ...zaiCooled, ...cooledGemma];
 }
 
 export function buildGooglePayload(reqSpec) {

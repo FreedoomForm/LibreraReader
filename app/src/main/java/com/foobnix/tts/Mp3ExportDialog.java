@@ -260,8 +260,8 @@ public final class Mp3ExportDialog {
         configContainer.addView(makeToggleRow(
                 activity,
                 ru ? "Умный пересказ формул и схем с ИИ" : "AI Adaptation (math, tables & figures)",
-                ru ? "Если выключено — быстрый прямой синтез текста без ИИ"
-                        : "When off — fast direct text synthesis without AI",
+                ru ? "Приоритет GLM → резерв Gemma. Если выкл. — быстрый прямой синтез без ИИ"
+                        : "GLM priority → Gemma fallback. When off — fast direct synthesis without AI",
                 gemmaSwitch));
 
         final VoiceFilterEngine.Params savedVf =
@@ -316,8 +316,8 @@ public final class Mp3ExportDialog {
 
         TextView batchBadge = new TextView(activity);
         batchBadge.setText(ru
-                ? "⚡ Параллельная пакетная генерация (6 потоков синтеза одновременно)"
-                : "⚡ Parallel batch synthesis (6 concurrent audio workers)");
+                ? "⚡ Фоновая пакетная генерация (6 потоков · продолжит работу при выходе из приложения)"
+                : "⚡ Background batch synthesis (6 workers · keeps running if you exit the app)");
         batchBadge.setTextColor(COLOR_ACCENT_DARK);
         batchBadge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
         LinearLayout.LayoutParams badgeLp = new LinearLayout.LayoutParams(
@@ -375,6 +375,17 @@ public final class Mp3ExportDialog {
         pbLp.bottomMargin = Dips.dpToPx(16);
         progressContainer.addView(progressBar, pbLp);
 
+        final TextView bgRunHintTv = new TextView(activity);
+        bgRunHintTv.setText(ru
+                ? "🔄 Фоновый сервис активен — можно свернуть окно или выйти из приложения"
+                : "🔄 Background service active — safe to minimize or exit the app");
+        bgRunHintTv.setTextColor(COLOR_ACCENT_DARK);
+        bgRunHintTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        LinearLayout.LayoutParams bgHintLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        bgHintLp.bottomMargin = Dips.dpToPx(12);
+        progressContainer.addView(bgRunHintTv, bgHintLp);
+
         final LinearLayout progressBtnRow = new LinearLayout(activity);
         progressBtnRow.setOrientation(LinearLayout.HORIZONTAL);
         progressBtnRow.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
@@ -384,22 +395,98 @@ public final class Mp3ExportDialog {
         final TextView shareResultBtn = makeActionButton(
                 activity, ru ? "Поделиться MP3" : "Share MP3", false);
         shareResultBtn.setVisibility(View.GONE);
+        final TextView minimizeBgBtn = makeActionButton(
+                activity, ru ? "Свернуть в фон" : "Run in background", false);
         final TextView stopOrCloseBtn = makeActionButton(
                 activity, ru ? "Остановить" : "Stop", true);
+        LinearLayout.LayoutParams minLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, Dips.dpToPx(42));
+        minLp.leftMargin = Dips.dpToPx(8);
         LinearLayout.LayoutParams closeLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, Dips.dpToPx(42));
-        closeLp.leftMargin = Dips.dpToPx(10);
+        closeLp.leftMargin = Dips.dpToPx(8);
         progressBtnRow.addView(shareResultBtn, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, Dips.dpToPx(42)));
+        progressBtnRow.addView(minimizeBgBtn, minLp);
         progressBtnRow.addView(stopOrCloseBtn, closeLp);
 
         final AlertDialog dialog = new AlertDialog.Builder(activity)
                 .setView(scroll)
                 .create();
-        dialog.setCanceledOnTouchOutside(false);
+        dialog.setCanceledOnTouchOutside(true);
 
-        final Mp3BookExporter.ExportHandle[] activeHandle = new Mp3BookExporter.ExportHandle[]{null};
         final File[] finishedFile = new File[]{null};
+        final boolean[] observingJob = new boolean[]{false};
+
+        final Mp3ExportService.UiObserver uiObserver = new Mp3ExportService.UiObserver() {
+            @Override
+            public void onSnapshotChanged(Mp3ExportService.ExportSnapshot snap) {
+                if (snap == null || activity.isFinishing()) {
+                    return;
+                }
+                if (snap.running) {
+                    configContainer.setVisibility(View.GONE);
+                    progressContainer.setVisibility(View.VISIBLE);
+                    bgRunHintTv.setVisibility(View.VISIBLE);
+                    minimizeBgBtn.setVisibility(View.VISIBLE);
+                    shareResultBtn.setVisibility(View.GONE);
+                    stopOrCloseBtn.setText(ru ? "Остановить" : "Stop");
+                    pageProgressTitle.setText(ru
+                            ? ("Обрабатывается страница " + snap.currentPage1
+                                    + " (диапазон " + snap.startPage1 + "–" + snap.endPage1 + ")")
+                            : ("Processing page " + snap.currentPage1
+                                    + " (range " + snap.startPage1 + "–" + snap.endPage1 + ")"));
+                    String telemetry = "";
+                    if (snap.completedPages > 0 && snap.completedPages < snap.totalPagesToProcess) {
+                        long elapsedMs = Math.max(250L, snap.elapsedMs);
+                        double msPerPage = elapsedMs / (double) snap.completedPages;
+                        long remMs = Math.round(msPerPage * (snap.totalPagesToProcess - snap.completedPages));
+                        telemetry = ru
+                                ? ("\nОсталось ~" + Mp3BookExporter.formatDurationSec(remMs)
+                                        + " · готово " + snap.completedPages + "/" + snap.totalPagesToProcess)
+                                : ("\nETA ~" + Mp3BookExporter.formatDurationSec(remMs)
+                                        + " · done " + snap.completedPages + "/" + snap.totalPagesToProcess);
+                    }
+                    stageSubTv.setText(snap.stageMessage + telemetry);
+                    int pct = Math.min(99, Math.max(4,
+                            (int) Math.round((snap.completedPages * 100.0) / Math.max(1, snap.totalPagesToProcess))));
+                    progressBar.setProgress(pct);
+                } else if (snap.completed && snap.outputFile != null) {
+                    finishedFile[0] = snap.outputFile;
+                    configContainer.setVisibility(View.GONE);
+                    progressContainer.setVisibility(View.VISIBLE);
+                    bgRunHintTv.setVisibility(View.GONE);
+                    minimizeBgBtn.setVisibility(View.GONE);
+                    progressBar.setProgress(100);
+                    long kb = Math.max(1L, snap.outputFile.length() / 1024L);
+                    String sizeLabel = kb >= 1024L
+                            ? String.format(Locale.US, "%.1f MB", kb / 1024.0)
+                            : (kb + " KB");
+                    pageProgressTitle.setText(ru
+                            ? ("✓ Готово! Сохранено страниц: " + snap.exportedPages)
+                            : ("✓ Done! Exported pages: " + snap.exportedPages));
+                    stageSubTv.setText(snap.outputFile.getAbsolutePath()
+                            + "\n" + sizeLabel + " · " + Mp3BookExporter.formatDurationSec(snap.elapsedMs));
+                    stopOrCloseBtn.setText(ru ? "Готово" : "Done");
+                    shareResultBtn.setVisibility(View.VISIBLE);
+                } else if (snap.cancelled) {
+                    Toast.makeText(activity,
+                            ru ? "Экспорт MP3 отменён" : "MP3 export cancelled",
+                            Toast.LENGTH_SHORT).show();
+                    if (dialog.isShowing()) {
+                        dialog.dismiss();
+                    }
+                } else if (!snap.errorMessage.isEmpty()) {
+                    configContainer.setVisibility(View.GONE);
+                    progressContainer.setVisibility(View.VISIBLE);
+                    bgRunHintTv.setVisibility(View.GONE);
+                    minimizeBgBtn.setVisibility(View.GONE);
+                    pageProgressTitle.setText(ru ? "Не удалось завершить экспорт" : "Export failed");
+                    stageSubTv.setText(snap.errorMessage);
+                    stopOrCloseBtn.setText(ru ? "Закрыть" : "Close");
+                }
+            }
+        };
 
         // Resolve page count asynchronously when opened from Library
         if (!pageCountKnown) {
@@ -436,6 +523,12 @@ public final class Mp3ExportDialog {
             }, "Mp3PageCountProbe").start();
         }
 
+        // If a background export is ALREADY running, re-attach immediately so user sees live progress!
+        if (Mp3ExportService.isExportRunning()) {
+            observingJob[0] = true;
+            Mp3ExportService.attachUiObserver(uiObserver);
+        }
+
         cancelConfigBtn.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -460,13 +553,16 @@ public final class Mp3ExportDialog {
                 File outFile = Mp3BookExporter.buildDefaultOutputFile(
                         activity, bookPath, bookTitle, start1, end1, total);
 
+                String effectivePrompt = GemmaVoicePersona.resolveEffectivePromptForCache(
+                        AppState.get().ttsGemmaPrompt);
+
                 Mp3BookExporter.ExportOptions opts = new Mp3BookExporter.ExportOptions(
                         bookPath,
                         bookTitle,
                         start1,
                         end1,
                         gemmaSwitch.isChecked(),      // Strictly respects user toggle!
-                        AppState.get().ttsGemmaPrompt,
+                        effectivePrompt,
                         AppState.get().ttsCleanText,
                         AppState.get().ttsEdgeVoice,
                         AppState.get().ttsSpeed,
@@ -480,115 +576,41 @@ public final class Mp3ExportDialog {
 
                 configContainer.setVisibility(View.GONE);
                 progressContainer.setVisibility(View.VISIBLE);
+                bgRunHintTv.setVisibility(View.VISIBLE);
+                minimizeBgBtn.setVisibility(View.VISIBLE);
                 pageProgressTitle.setText(ru
                         ? ("Обрабатывается страница " + start1 + " из " + end1)
                         : ("Processing page " + start1 + " of " + end1));
                 stageSubTv.setText(ru
-                        ? "Запуск параллельной пакетной генерации…"
-                        : "Starting parallel batch synthesis…");
+                        ? "Запуск фонового сервиса генерации MP3…"
+                        : "Starting background MP3 export service…");
                 progressBar.setProgress(2);
 
-                final long exportStartedAtMs = System.currentTimeMillis();
-                activeHandle[0] = Mp3BookExporter.startExportAsync(
+                observingJob[0] = true;
+                Mp3ExportService.attachUiObserver(uiObserver);
+                Mp3ExportService.startBackgroundExport(
                         LibreraApp.context != null ? LibreraApp.context : activity.getApplicationContext(),
-                        sharedDoc,
-                        opts,
-                        new Mp3BookExporter.ProgressListener() {
-                            @Override
-                            public void onProgress(
-                                    final int currentPage1,
-                                    final int sp1,
-                                    final int ep1,
-                                    final int completedPages,
-                                    final int totalPagesToProcess,
-                                    final String stageMessage) {
-                                ui.post(new Runnable() {
-                                    @Override
-                                    public void run() {
-                                        pageProgressTitle.setText(ru
-                                                ? ("Обрабатывается страница " + currentPage1
-                                                        + " (диапазон " + sp1 + "–" + ep1 + ")")
-                                                : ("Processing page " + currentPage1
-                                                        + " (range " + sp1 + "–" + ep1 + ")"));
-                                        String telemetry = "";
-                                        if (completedPages > 0 && completedPages < totalPagesToProcess) {
-                                            long elapsedMs = Math.max(250L, System.currentTimeMillis() - exportStartedAtMs);
-                                            double msPerPage = elapsedMs / (double) completedPages;
-                                            long remMs = Math.round(msPerPage * (totalPagesToProcess - completedPages));
-                                            telemetry = ru
-                                                    ? ("\nОсталось ~" + Mp3BookExporter.formatDurationSec(remMs)
-                                                            + " · готово " + completedPages + "/" + totalPagesToProcess)
-                                                    : ("\nETA ~" + Mp3BookExporter.formatDurationSec(remMs)
-                                                            + " · done " + completedPages + "/" + totalPagesToProcess);
-                                        }
-                                        stageSubTv.setText(stageMessage + telemetry);
-                                        int pct = Math.min(99, Math.max(4,
-                                                (int) Math.round((completedPages * 100.0) / Math.max(1, totalPagesToProcess))));
-                                        progressBar.setProgress(pct);
-                                    }
-                                });
-                            }
+                        opts);
+            }
+        });
 
-                            @Override
-                            public void onCompleted(final File outputFile, final int exportedPages, final long elapsedMs) {
-                                ui.post(new Runnable() {
-                                    @Override
-                                    public void run() {
-                                        activeHandle[0] = null;
-                                        finishedFile[0] = outputFile;
-                                        progressBar.setProgress(100);
-                                        long kb = Math.max(1L, outputFile.length() / 1024L);
-                                        String sizeLabel = kb >= 1024L
-                                                ? String.format(Locale.US, "%.1f MB", kb / 1024.0)
-                                                : (kb + " KB");
-                                        pageProgressTitle.setText(ru
-                                                ? ("✓ Готово! Сохранено страниц: " + exportedPages)
-                                                : ("✓ Done! Exported pages: " + exportedPages));
-                                        stageSubTv.setText(outputFile.getAbsolutePath()
-                                                + "\n" + sizeLabel + " · " + Mp3BookExporter.formatDurationSec(elapsedMs));
-                                        stopOrCloseBtn.setText(ru ? "Готово" : "Done");
-                                        shareResultBtn.setVisibility(View.VISIBLE);
-                                    }
-                                });
-                            }
-
-                            @Override
-                            public void onCancelled() {
-                                ui.post(new Runnable() {
-                                    @Override
-                                    public void run() {
-                                        activeHandle[0] = null;
-                                        Toast.makeText(activity,
-                                                ru ? "Экспорт MP3 отменён" : "MP3 export cancelled",
-                                                Toast.LENGTH_SHORT).show();
-                                        if (dialog.isShowing()) {
-                                            dialog.dismiss();
-                                        }
-                                    }
-                                });
-                            }
-
-                            @Override
-                            public void onError(final String message) {
-                                ui.post(new Runnable() {
-                                    @Override
-                                    public void run() {
-                                        activeHandle[0] = null;
-                                        pageProgressTitle.setText(ru ? "Не удалось завершить экспорт" : "Export failed");
-                                        stageSubTv.setText(message);
-                                        stopOrCloseBtn.setText(ru ? "Закрыть" : "Close");
-                                    }
-                                });
-                            }
-                        });
+        minimizeBgBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                Toast.makeText(
+                        activity,
+                        ru ? "Скачивание MP3 продолжается в фоне (см. уведомление)"
+                                : "MP3 export continues in background (see notification)",
+                        Toast.LENGTH_SHORT).show();
+                dialog.dismiss();
             }
         });
 
         stopOrCloseBtn.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                if (activeHandle[0] != null) {
-                    activeHandle[0].cancel();
+                if (Mp3ExportService.isExportRunning()) {
+                    Mp3ExportService.cancelActiveExport(activity);
                 } else {
                     dialog.dismiss();
                 }
@@ -610,11 +632,13 @@ public final class Mp3ExportDialog {
             }
         });
 
+        // Detach UI observer ONLY on dismiss — NEVER cancel the background export when closing dialog or exiting app!
         dialog.setOnDismissListener(new DialogInterface.OnDismissListener() {
             @Override
             public void onDismiss(DialogInterface d) {
-                if (activeHandle[0] != null) {
-                    activeHandle[0].cancel();
+                if (observingJob[0]) {
+                    Mp3ExportService.detachUiObserver(uiObserver);
+                    observingJob[0] = false;
                 }
             }
         });

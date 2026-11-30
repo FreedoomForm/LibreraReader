@@ -509,10 +509,10 @@ def _run_trials(report: dict):
         f"Smart Router cascade guarantee failed — zero live models answered: {report}"
     )
 
-    # 3. Verify LIVE Deployed Vercel + Cloudflare Bridge Smart Router Website (`https://librera-ai-router.vercel.app`)!
+    # 3. Verify LIVE Deployed Stateless Rate-Limit Router Website (`https://librera-ai-router.vercel.app`)!
     vercel_base = "https://librera-ai-router.vercel.app"
     ui_html = urllib.request.urlopen(urllib.request.Request(vercel_base + "/", headers={"User-Agent": "librera-ci"}), timeout=20).read().decode("utf-8", "replace")
-    assert "Librera Smart AI" in ui_html, f"Expected Librera Smart AI dashboard HTML on {vercel_base}/"
+    assert "Librera" in ui_html and "Router" in ui_html, f"Expected Librera AI Router dashboard HTML on {vercel_base}/"
 
     health_json = json.loads(urllib.request.urlopen(urllib.request.Request(vercel_base + "/health", headers={"User-Agent": "librera-ci"}), timeout=20).read().decode("utf-8"))
     assert health_json.get("ok") is True and health_json.get("service") == "librera-smart-ai-router", f"Unexpected /health: {health_json}"
@@ -549,11 +549,43 @@ def _run_trials(report: dict):
                 continue
             raise
     assert "data:" in sse_body, f"Expected SSE stream from {vercel_base}/v1/route, got: {sse_body[:200]}"
+
+    # Also verify MP3 export priority mode (`preferGlm: true`) on live /v1/route!
+    mp3_routed_model = ""
+    mp3_sse_body = ""
+    for m_attempt in range(5):
+        mp3_req = urllib.request.Request(
+            vercel_base + "/v1/route",
+            data=json.dumps({
+                "mode": "mp3_export",
+                "preferGlm": True,
+                "gemmaPrompt": 'Return RAW JSON ONLY: {"languageCode":"ru","recommendedVoice":"ru-RU-DmitryNeural","segments":[{"id":"P1","kind":"text","text":"Экспорт MP3 в фоне."}]}',
+                "zaiSystemPrompt": "Return RAW JSON ONLY.",
+                "zaiUserPrompt": '{"languageCode":"ru","recommendedVoice":"ru-RU-DmitryNeural","segments":[{"id":"P1","kind":"text","text":"Экспорт MP3 в фоне."}]}',
+                "zaiEnableThinking": False,
+            }).encode("utf-8"),
+            headers={"Content-Type": "application/json", "Accept": "text/event-stream", "User-Agent": "librera-ci"},
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(mp3_req, timeout=50) as r_mp3:
+                mp3_routed_model = r_mp3.headers.get("X-Routed-Model", "")
+                mp3_sse_body = r_mp3.read().decode("utf-8", "replace")
+            if "data:" in mp3_sse_body:
+                break
+        except urllib.error.HTTPError as he:
+            if he.code in (429, 502, 503, 504) and m_attempt < 4:
+                time.sleep(6 * (m_attempt + 1))
+                continue
+            raise
+    assert "data:" in mp3_sse_body, f"Expected SSE stream from MP3 preferGlm /v1/route, got: {mp3_sse_body[:200]}"
+
     report["vercelRouterLive"] = {
         "url": vercel_base,
         "healthOk": True,
         "otaEncryptedOk": True,
-        "routedModel": routed_model,
+        "readingRoutedModel": routed_model,
+        "mp3PreferGlmRoutedModel": mp3_routed_model,
         "sseBytes": len(sse_body),
     }
     print("Vercel Smart Router Live Trial:", json.dumps(report["vercelRouterLive"], ensure_ascii=False))

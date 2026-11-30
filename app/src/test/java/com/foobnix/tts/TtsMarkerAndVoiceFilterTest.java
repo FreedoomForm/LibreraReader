@@ -1948,4 +1948,94 @@ public class TtsMarkerAndVoiceFilterTest {
             GemmaPageReader.clearCache();
         }
     }
+
+    @Test(timeout = 20_000L)
+    public void mp3ExportGlmPriorityGemmaFallbackAndLocalPersonaCacheCheck() throws Exception {
+        GemmaPageReader.testRetryDelayOverrideMs = 0L;
+        GemmaPageReader.clearCache();
+        try {
+            GemmaPageReader.setActiveProvider(com.foobnix.model.AppState.AI_PROVIDER_AUTO);
+            com.foobnix.model.AppState.get().cfRouterUrl = "";
+
+            // 1. Reader Persona Prompt change check in local cache:
+            String kTesla = TtsPageDiskCache.buildGemmaKey(
+                    "/books/persona_check.pdf", 3, "Глава первая.", "Читай в образе Николы Теслы");
+            String kGrandma = TtsPageDiskCache.buildGemmaKey(
+                    "/books/persona_check.pdf", 3, "Глава первая.", "Читай ласковым голосом бабушки");
+            assertFalse("Changing reader persona prompt MUST produce a distinct local cache key",
+                    kTesla.equals(kGrandma));
+
+            // Editing an active custom persona via saveCustomPersona must immediately update ttsGemmaPrompt!
+            GemmaVoicePersona created = GemmaVoicePersona.saveCustomPersona(
+                    null, "custom_test_persona", "Тесла", "Образ Теслы v1");
+            com.foobnix.model.AppState.get().ttsActivePersonaId = created.id;
+            com.foobnix.model.AppState.get().ttsGemmaPrompt = "Образ Теслы v1";
+            String beforeEditKey = TtsPageDiskCache.buildGemmaKey(
+                    "/books/persona_check.pdf", 3, "Глава первая.", com.foobnix.model.AppState.get().ttsGemmaPrompt);
+            GemmaVoicePersona.saveCustomPersona(
+                    null, created.id, "Тесла", "Образ Теслы v2 — более спокойно");
+            assertEquals("Образ Теслы v2 — более спокойно", com.foobnix.model.AppState.get().ttsGemmaPrompt);
+            String afterEditKey = TtsPageDiskCache.buildGemmaKey(
+                    "/books/persona_check.pdf", 3, "Глава первая.", com.foobnix.model.AppState.get().ttsGemmaPrompt);
+            assertFalse("Editing active persona prompt MUST immediately invalidate previous cache key",
+                    beforeEditKey.equals(afterEditKey));
+
+            // 2. Router payload for MP3 export sets preferGlm=true & mode=mp3_export with zero server cacheKey:
+            String cfExportJson = GemmaPageReader.buildCloudflarePageRouteJson(
+                    "unused", 420, null, "Hello world.", null, "", "", "", true);
+            org.json.JSONObject cfObj = new org.json.JSONObject(cfExportJson);
+            assertEquals("mp3_export", cfObj.getString("mode"));
+            assertTrue("MP3 export route payload must set preferGlm=true", cfObj.getBoolean("preferGlm"));
+            assertFalse("Stateless router payload must not send server cacheKey", cfObj.has("cacheKey"));
+
+            String cfReadingJson = GemmaPageReader.buildCloudflarePageRouteJson(
+                    "unused", 420, null, "Hello world.", null, "", "", "", false);
+            org.json.JSONObject cfReadObj = new org.json.JSONObject(cfReadingJson);
+            assertEquals("page", cfReadObj.getString("mode"));
+            assertFalse(cfReadObj.optBoolean("preferGlm", false));
+
+            // 3. Verify MP3 export route order: GLM-4.6V-Flash FIRST -> Gemma 4 (26B -> 31B) FALLBACK on 429!
+            final List<String> seenUrls = Collections.synchronizedList(new ArrayList<String>());
+            GemmaPageReader.testTransportOverride = new GemmaPageReader.TestHttpTransport() {
+                @Override
+                public GemmaPageReader.MockHttpResponse execute(String url, String authHeader, String requestJson, boolean stream) {
+                    seenUrls.add(url);
+                    if (url.contains("api.z.ai")) {
+                        return new GemmaPageReader.MockHttpResponse(429, "{\"error\":\"busy\"}", "15");
+                    }
+                    String googleSse = "data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"{\\\"languageCode\\\":\\\"ru\\\",\\\"recommendedVoice\\\":\\\"ru-RU-DmitryNeural\\\",\\\"segments\\\":[{\\\"id\\\":\\\"P1\\\",\\\"kind\\\":\\\"text\\\",\\\"text\\\":\\\"Тестовая страница для MP3.\\\"}]}\"}]}}]}\n";
+                    return new GemmaPageReader.MockHttpResponse(200, googleSse, null);
+                }
+            };
+
+            GemmaPageReader.PageResult exportRes = GemmaPageReader.analyzePageStreamingForMp3Export(
+                    "",
+                    "/books/mp3_priority_test.pdf",
+                    0,
+                    null,
+                    "Тестовая страница для MP3.",
+                    null,
+                    "",
+                    "",
+                    "",
+                    null,
+                    null);
+
+            assertTrue("Must attempt GLM first then fallback to Gemma 4", seenUrls.size() >= 2);
+            assertTrue("First candidate for MP3 export MUST be Z.ai GLM-4.6V-Flash",
+                    seenUrls.get(0).contains("api.z.ai"));
+            assertTrue("Fallback candidate for MP3 export MUST be Google Gemma 4",
+                    seenUrls.get(1).contains("generativelanguage.googleapis.com/v1beta/models/gemma-4-"));
+            assertEquals(1, exportRes.segments.size());
+            assertEquals("Тестовая страница для MP3.", exportRes.segments.get(0).text);
+        } finally {
+            GemmaVoicePersona.deleteCustomPersona(null, "custom_test_persona");
+            com.foobnix.model.AppState.get().ttsGemmaPrompt = "";
+            com.foobnix.model.AppState.get().cfRouterUrl = "";
+            GemmaPageReader.setActiveProvider(com.foobnix.model.AppState.AI_PROVIDER_AUTO);
+            GemmaPageReader.testTransportOverride = null;
+            GemmaPageReader.testRetryDelayOverrideMs = -1L;
+            GemmaPageReader.clearCache();
+        }
+    }
 }

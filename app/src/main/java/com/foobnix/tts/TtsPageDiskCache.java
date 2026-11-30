@@ -71,22 +71,42 @@ public final class TtsPageDiskCache {
         }
     }
 
-    // ==================== GEMMA PAGE CACHE ====================
+    // ==================== LOCAL AI PAGE CACHE (WITH READER PERSONA PROMPT VERIFICATION) ====================
 
     public static String buildGemmaKey(String bookPath, int pageNumber, String rawText, String customPrompt) {
-        String safeText = rawText == null ? "" : rawText.trim();
-        if (safeText.length() > 9000) {
-            safeText = safeText.substring(0, 9000);
+        String configuredVoice = "";
+        try {
+            if (com.foobnix.model.AppState.get() != null && com.foobnix.model.AppState.get().ttsEdgeVoice != null) {
+                configuredVoice = com.foobnix.model.AppState.get().ttsEdgeVoice.trim();
+            }
+        } catch (Throwable ignored) {
         }
-        String safePrompt = customPrompt == null ? "" : customPrompt.trim();
-        String raw = "v8|" + GemmaPageReader.getActiveCacheModelTag() + "|" + (bookPath == null ? "" : bookPath)
+        return buildGemmaKey(bookPath, pageNumber, rawText, customPrompt, configuredVoice);
+    }
+
+    public static String buildGemmaKey(
+            String bookPath,
+            int pageNumber,
+            String rawText,
+            String customPrompt,
+            String configuredVoice) {
+        String safeText = rawText == null ? "" : rawText.trim();
+        String safePrompt = GemmaVoicePersona.resolveEffectivePromptForCache(customPrompt);
+        String safeVoice = configuredVoice == null ? "" : configuredVoice.trim();
+        String raw = "v9|" + GemmaPageReader.getActiveCacheModelTag()
+                + "|b=" + (bookPath == null ? "" : bookPath)
                 + "|p=" + pageNumber
-                + "|t=" + safeText.hashCode() + ":" + safeText.length()
-                + "|pr=" + safePrompt;
+                + "|t=" + sha256Hex(safeText) + ":" + safeText.length()
+                + "|v=" + safeVoice
+                + "|pr=" + sha256Hex(safePrompt) + ":" + safePrompt;
         return sha256Hex(raw);
     }
 
     public static boolean hasGemmaPage(String key) {
+        return hasGemmaPage(key, null);
+    }
+
+    public static boolean hasGemmaPage(String key, String expectedCustomPrompt) {
         if (key == null || key.isEmpty()) {
             return false;
         }
@@ -95,10 +115,31 @@ public final class TtsPageDiskCache {
             return false;
         }
         File f = new File(dir, key + ".json");
-        return f.isFile() && f.length() > 2;
+        if (!f.isFile() || f.length() <= 2) {
+            return false;
+        }
+        if (expectedCustomPrompt != null) {
+            try {
+                JSONObject obj = new JSONObject(readUtf8(f));
+                String savedHash = obj.optString("promptHash", "");
+                if (!savedHash.isEmpty()) {
+                    String wantHash = sha256Hex(GemmaVoicePersona.resolveEffectivePromptForCache(expectedCustomPrompt));
+                    if (!savedHash.equals(wantHash)) {
+                        return false;
+                    }
+                }
+            } catch (Throwable t) {
+                return false;
+            }
+        }
+        return true;
     }
 
     public static GemmaPageReader.PageResult getGemmaPage(String key) {
+        return getGemmaPage(key, null);
+    }
+
+    public static GemmaPageReader.PageResult getGemmaPage(String key, String expectedCustomPrompt) {
         if (key == null || key.isEmpty()) {
             return null;
         }
@@ -113,6 +154,15 @@ public final class TtsPageDiskCache {
         try {
             String jsonStr = readUtf8(f);
             JSONObject obj = new JSONObject(jsonStr);
+            if (expectedCustomPrompt != null) {
+                String savedHash = obj.optString("promptHash", "");
+                if (!savedHash.isEmpty()) {
+                    String wantHash = sha256Hex(GemmaVoicePersona.resolveEffectivePromptForCache(expectedCustomPrompt));
+                    if (!savedHash.equals(wantHash)) {
+                        return null;
+                    }
+                }
+            }
             String lang = obj.optString("languageCode", "");
             String voice = obj.optString("recommendedVoice", "");
             String bgMusic = obj.optString("bgMusic", "");
@@ -159,6 +209,10 @@ public final class TtsPageDiskCache {
     }
 
     public static void putGemmaPage(String key, GemmaPageReader.PageResult result) {
+        putGemmaPage(key, result, null);
+    }
+
+    public static void putGemmaPage(String key, GemmaPageReader.PageResult result, String customPrompt) {
         if (key == null || key.isEmpty() || result == null || result.segments == null || result.segments.isEmpty()) {
             return;
         }
@@ -168,6 +222,9 @@ public final class TtsPageDiskCache {
         }
         try {
             JSONObject obj = new JSONObject();
+            if (customPrompt != null) {
+                obj.put("promptHash", sha256Hex(GemmaVoicePersona.resolveEffectivePromptForCache(customPrompt)));
+            }
             obj.put("languageCode", result.languageCode == null ? "" : result.languageCode);
             obj.put("recommendedVoice", result.recommendedVoice == null ? "" : result.recommendedVoice);
             obj.put("bgMusic", result.bgMusic == null ? "" : result.bgMusic);

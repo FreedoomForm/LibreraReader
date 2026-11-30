@@ -58,9 +58,12 @@ export default async function handler(request) {
     } catch {}
   }
 
-  // Pure Rate-Limit Router: Gemma 4 26B (15K TPM) -> Gemma 4 31B (+15K TPM) -> Z.ai GLM-4.6V-Flash
+  // Pure Rate-Limit Router:
+  // - Interactive Reading (`preferGlm === false`): Gemma 4 26B -> Gemma 4 31B -> GLM-4.6V-Flash
+  // - MP3 Export (`preferGlm === true`): GLM-4.6V-Flash -> Gemma 4 26B -> Gemma 4 31B
   const estTokens = estimateTokens(reqSpec);
-  const plan = buildExecutionPlan(pool, estTokens);
+  const preferGlm = Boolean(reqSpec && (reqSpec.preferGlm || reqSpec.mode === "mp3_export"));
+  const plan = buildExecutionPlan(pool, estTokens, preferGlm);
   if (plan.length === 0) {
     return jsonResponse({ error: "No active API keys in router pool" }, 503);
   }

@@ -205,13 +205,14 @@ function estimateInputTokens(bodyObj) {
  *   Tier 2: Any remaining enabled Gemma slots whose soft TPM estimate exceeded but aren't 429-locked
  *   Tier 3: All enabled Z.ai (`glm-4.6v-flash`) fallback keys
  */
-function buildCandidateExecutionPlan(cfg, estTokens) {
+function buildCandidateExecutionPlan(cfg, estTokens, preferGlm = false) {
   const now = Date.now();
   const googleKeys = cfg.keys.filter((k) => k && k.enabled && k.provider === "google" && k.key);
   const zaiKeys = cfg.keys.filter((k) => k && k.enabled && k.provider === "zai" && k.key);
 
   const healthyGemma = [];
   const overflowGemma = [];
+  const cooledGemma = [];
 
   const rrOffset = googleKeys.length > 0 ? (isolateMetrics.rrCursor++ % googleKeys.length) : 0;
   for (let idx = 0; idx < googleKeys.length; idx++) {
@@ -220,9 +221,6 @@ function buildCandidateExecutionPlan(cfg, estTokens) {
     for (const model of models) {
       const slotId = `${k.id}:${model}`;
       const st = getSlotState(slotId);
-      if (st.cooldownUntilMs > now) {
-        continue;
-      }
       const withinRpm = st.reqs < cfg.rpmSoftLimit;
       const withinTpm = st.tokens + estTokens <= cfg.tpmSoftLimit;
       const withinRpd = st.dayReqs < cfg.rpdSoftLimit;
@@ -230,7 +228,9 @@ function buildCandidateExecutionPlan(cfg, estTokens) {
       const modelBias = cfg.routingStrategy === "26b_then_31b" && model === GEMMA_31B ? 0.35 : 0.0;
       const score = tpmRatio + modelBias + idx * 0.001;
       const entry = { slotId, keyObj: k, provider: "google", model, score, st };
-      if (withinRpm && withinTpm && withinRpd) {
+      if (st.cooldownUntilMs > now) {
+        cooledGemma.push(entry);
+      } else if (withinRpm && withinTpm && withinRpd) {
         healthyGemma.push(entry);
       } else if (withinRpd) {
         overflowGemma.push(entry);
@@ -241,23 +241,25 @@ function buildCandidateExecutionPlan(cfg, estTokens) {
   healthyGemma.sort((a, b) => a.score - b.score);
   overflowGemma.sort((a, b) => a.score - b.score);
 
-  const zaiCandidates = [];
+  const zaiHealthy = [];
+  const zaiCooled = [];
   for (let j = 0; j < zaiKeys.length; j++) {
     const k = zaiKeys[(j + rrOffset) % zaiKeys.length];
     const slotId = `${k.id}:${ZAI_GLM_MODEL}`;
     const st = getSlotState(slotId);
+    const entry = { slotId, keyObj: k, provider: "zai", model: ZAI_GLM_MODEL, score: st.reqs, st };
     if (st.cooldownUntilMs <= now) {
-      zaiCandidates.push({ slotId, keyObj: k, provider: "zai", model: ZAI_GLM_MODEL, score: st.reqs, st });
+      zaiHealthy.push(entry);
+    } else {
+      zaiCooled.push(entry);
     }
   }
-  // Even if all Z.ai keys had brief cooldowns, keep at least one fallback candidate at the very tail
-  if (zaiCandidates.length === 0 && zaiKeys.length > 0) {
-    const k = zaiKeys[rrOffset % zaiKeys.length];
-    const slotId = `${k.id}:${ZAI_GLM_MODEL}`;
-    zaiCandidates.push({ slotId, keyObj: k, provider: "zai", model: ZAI_GLM_MODEL, score: 999, st: getSlotState(slotId) });
+
+  if (preferGlm) {
+    return [...zaiHealthy, ...healthyGemma, ...overflowGemma, ...zaiCooled, ...cooledGemma];
   }
 
-  return [...healthyGemma, ...overflowGemma, ...zaiCandidates];
+  return [...healthyGemma, ...overflowGemma, ...zaiHealthy, ...zaiCooled, ...cooledGemma];
 }
 
 function buildGoogleRequestJson(reqSpec) {
@@ -390,7 +392,8 @@ async function handleRouteStream(request, env, ctx) {
   }
 
   const estTokens = estimateInputTokens(reqSpec);
-  const plan = buildCandidateExecutionPlan(cfg, estTokens);
+  const preferGlm = Boolean(reqSpec && (reqSpec.preferGlm || reqSpec.mode === "mp3_export"));
+  const plan = buildCandidateExecutionPlan(cfg, estTokens, preferGlm);
   if (plan.length === 0) {
     return jsonResp({
       error: "No enabled Google AI Studio or Z.ai API keys configured in Cloudflare Admin (/admin).",

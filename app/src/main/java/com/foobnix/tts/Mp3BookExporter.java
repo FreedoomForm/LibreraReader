@@ -390,7 +390,8 @@ public final class Mp3BookExporter {
                 };
 
                 try {
-                    CodecDocument doc = sharedOpenDoc;
+                    CodecDocument doc = (sharedOpenDoc != null && !sharedOpenDoc.isRecycled())
+                            ? sharedOpenDoc : null;
                     if (doc == null) {
                         privateDoc = ImageExtractor.singleCodecContext(options.bookPath, "");
                         if (privateDoc == null) {
@@ -425,7 +426,8 @@ public final class Mp3BookExporter {
                     }
 
                     final String apiKey = options.useGemma ? GemmaPageReader.getEffectiveApiKey() : "";
-                    final boolean effectiveUseGemma = options.useGemma && TxtUtils.isNotEmpty(apiKey);
+                    final boolean effectiveUseGemma = options.useGemma
+                            && (TxtUtils.isNotEmpty(apiKey) || !GemmaPageReader.getEffectiveCloudflareRouterUrl().isEmpty());
 
                     gemmaPool = effectiveUseGemma
                             ? Executors.newFixedThreadPool(GEMMA_PARALLELISM)
@@ -771,7 +773,8 @@ public final class Mp3BookExporter {
             final VoiceFilterEngine.Params[] livePageVf = new VoiceFilterEngine.Params[]{baseFilter};
 
             try {
-                GemmaPageReader.PageResult res = GemmaPageReader.analyzePageStreaming(
+                // MP3 Export uses GLM-4.6V-Flash as primary model and Gemma 4 (26B -> 31B) as fallback!
+                GemmaPageReader.PageResult res = GemmaPageReader.analyzePageStreamingForMp3Export(
                         apiKey,
                         options.bookPath,
                         page0,

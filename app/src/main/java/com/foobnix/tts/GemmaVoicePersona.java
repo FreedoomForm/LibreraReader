@@ -742,10 +742,43 @@ public final class GemmaVoicePersona {
             updated.add(0, saved);
         }
         AppState.get().ttsCustomPersonasJson = serializeCustomPersonasJson(updated);
+        // If the edited persona is currently active, synchronize ttsGemmaPrompt and invalidate caches immediately!
+        if (id.equals(AppState.get().ttsActivePersonaId)) {
+            AppState.get().ttsGemmaPrompt = cleanPrompt;
+            GemmaPageReader.clearCache();
+            TTSService.clearEdgeResumeStateStatic();
+        }
         if (context != null) {
             AppState.get().save(context);
         }
         return saved;
+    }
+
+    /**
+     * Resolves the authoritative reader persona prompt, ensuring that if an active custom persona's
+     * prompt was edited, the updated prompt text is always returned and reflected in cache keys.
+     */
+    public static String resolveEffectivePromptForCache(String explicitPrompt) {
+        String p = explicitPrompt == null ? "" : explicitPrompt.trim();
+        try {
+            AppState st = AppState.get();
+            if (st != null) {
+                String activeId = st.ttsActivePersonaId != null ? st.ttsActivePersonaId.trim() : "";
+                if (!activeId.isEmpty() && activeId.startsWith("custom_")) {
+                    for (GemmaVoicePersona cp : getCustomPersonas()) {
+                        if (activeId.equals(cp.id)) {
+                            // If caller passed AppState's prompt (or empty), ensure it matches the latest saved custom persona prompt
+                            if (p.isEmpty() || p.equals(st.ttsGemmaPrompt != null ? st.ttsGemmaPrompt.trim() : "")) {
+                                return cp.promptRu != null ? cp.promptRu.trim() : p;
+                            }
+                            break;
+                        }
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return p;
     }
 
     public static boolean deleteCustomPersona(Context context, String personaId) {

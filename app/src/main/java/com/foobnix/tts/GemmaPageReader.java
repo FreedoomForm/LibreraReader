@@ -84,6 +84,7 @@ public final class GemmaPageReader {
     public static final int PRIORITY_LIVE_TALK = 0;
     public static final int PRIORITY_FOREGROUND = 1;
     public static final int PRIORITY_PREFETCH = 2;
+    public static final int PRIORITY_EXPORT = 3;
 
     /**
      * Structured paragraph or visual figure block extracted directly from Librera's page layout
@@ -840,6 +841,13 @@ public final class GemmaPageReader {
      *      4. Z.ai `glm-4.6v-flash` fallback keys
      */
     static List<UpstreamCandidate> buildRoutePlan(String explicitKeyHint, int estimatedInputTokens) {
+        return buildRoutePlan(explicitKeyHint, estimatedInputTokens, false);
+    }
+
+    static List<UpstreamCandidate> buildRoutePlan(
+            String explicitKeyHint,
+            int estimatedInputTokens,
+            boolean preferGlmFirst) {
         syncRemoteAiPoolAsync();
         final long now = System.currentTimeMillis();
         final String mode = getActiveProvider();
@@ -921,18 +929,17 @@ public final class GemmaPageReader {
         Collections.sort(healthyGemma, byScore);
         Collections.sort(busyGemma, byScore);
 
-        plan.addAll(healthyGemma);
-        plan.addAll(busyGemma);
-
         if (PROVIDER_GEMMA.equals(mode)) {
+            plan.addAll(healthyGemma);
+            plan.addAll(busyGemma);
             if (plan.isEmpty()) {
                 plan.addAll(cooledGemma);
             }
             return plan;
         }
 
-        // Fallback Pool in AUTO mode: Z.ai GLM-4.6V-Flash when all Gemma 26B + 31B slots are rate-limited!
         List<String> zKeys = getAllUsableZaiApiKeys(explicitKeyHint);
+        List<UpstreamCandidate> healthyZai = new ArrayList<UpstreamCandidate>();
         List<UpstreamCandidate> cooledZai = new ArrayList<UpstreamCandidate>();
         for (int j = 0; j < zKeys.size(); j++) {
             String k = zKeys.get((j + rr) % zKeys.size());
@@ -941,13 +948,27 @@ public final class GemmaPageReader {
             UpstreamCandidate cand = new UpstreamCandidate(
                     sid, PROVIDER_ZAI, ZAI_MODEL_ID, k, ZAI_ENDPOINT, ZAI_ENDPOINT, 10.0 + j, st);
             if (st.cooldownUntilMs <= now) {
-                plan.add(cand);
+                healthyZai.add(cand);
             } else {
                 cooledZai.add(cand);
             }
         }
 
-        if (plan.isEmpty()) {
+        if (preferGlmFirst) {
+            // MP3 Audiobook Export priority: Z.ai GLM-4.6V-Flash FIRST -> Google Gemma 4 (26B -> 31B) FALLBACK!
+            plan.addAll(healthyZai);
+            plan.addAll(healthyGemma);
+            plan.addAll(busyGemma);
+            plan.addAll(cooledZai);
+            plan.addAll(cooledGemma);
+            return plan;
+        }
+
+        // Interactive Reading priority: Google Gemma 4 (26B -> 31B) FIRST -> Z.ai GLM-4.6V-Flash FALLBACK!
+        plan.addAll(healthyGemma);
+        plan.addAll(busyGemma);
+        plan.addAll(healthyZai);
+        if (plan.isEmpty() || (healthyGemma.isEmpty() && busyGemma.isEmpty() && healthyZai.isEmpty())) {
             plan.addAll(cooledGemma);
             plan.addAll(cooledZai);
         }
@@ -1220,11 +1241,12 @@ public final class GemmaPageReader {
             final int pageNumber,
             final String rawText,
             final String customPrompt) {
-        String diskKey = TtsPageDiskCache.buildGemmaKey(bookPath, pageNumber, rawText, customPrompt);
+        String effectivePrompt = GemmaVoicePersona.resolveEffectivePromptForCache(customPrompt);
+        String diskKey = TtsPageDiskCache.buildGemmaKey(bookPath, pageNumber, rawText, effectivePrompt);
         if (memCache.containsKey(diskKey)) {
             return true;
         }
-        return TtsPageDiskCache.hasGemmaPage(diskKey);
+        return TtsPageDiskCache.hasGemmaPage(diskKey, effectivePrompt);
     }
 
     private static void emitCachedResultToStreamListener(PageResult res, StreamListener listener) {
@@ -2146,28 +2168,69 @@ public final class GemmaPageReader {
             final String previousPageSpokenSummary,
             final StreamListener listener,
             final EdgeTtsClient.CancelCheck cancel) throws IOException {
+        return analyzePageStreamingInternal(
+                apiKey, bookPath, pageNumber, pageJpegBytes, rawText, anchorBlocks,
+                configuredVoice, customPrompt, previousPageSpokenSummary, listener, cancel, false);
+    }
+
+    /**
+     * Batch MP3 Audiobook Export entrypoint:
+     * Uses local app disk cache first (verifying reader persona prompt hash), and on cache miss
+     * prioritizes Z.ai `glm-4.6v-flash` FIRST with automatic fallback to `gemma-4-26b-a4b-it` -> `gemma-4-31b-it`!
+     */
+    public static PageResult analyzePageStreamingForMp3Export(
+            final String apiKey,
+            final String bookPath,
+            final int pageNumber,
+            final byte[] pageJpegBytes,
+            final String rawText,
+            final List<AnchorBlock> anchorBlocks,
+            final String configuredVoice,
+            final String customPrompt,
+            final String previousPageSpokenSummary,
+            final StreamListener listener,
+            final EdgeTtsClient.CancelCheck cancel) throws IOException {
+        return analyzePageStreamingInternal(
+                apiKey, bookPath, pageNumber, pageJpegBytes, rawText, anchorBlocks,
+                configuredVoice, customPrompt, previousPageSpokenSummary, listener, cancel, true);
+    }
+
+    private static PageResult analyzePageStreamingInternal(
+            final String apiKey,
+            final String bookPath,
+            final int pageNumber,
+            final byte[] pageJpegBytes,
+            final String rawText,
+            final List<AnchorBlock> anchorBlocks,
+            final String configuredVoice,
+            final String customPrompt,
+            final String previousPageSpokenSummary,
+            final StreamListener listener,
+            final EdgeTtsClient.CancelCheck cancel,
+            final boolean preferGlmFirst) throws IOException {
 
         final String safeText = rawText == null ? "" : rawText.trim();
-        final String safePrompt = customPrompt == null ? "" : customPrompt.trim();
+        final String safePrompt = GemmaVoicePersona.resolveEffectivePromptForCache(customPrompt);
         final boolean hasPageImage = pageJpegBytes != null && pageJpegBytes.length > 0;
         if (!hasPageImage && safeText.isEmpty()) {
             return new PageResult("", "", Collections.<Segment>emptyList());
         }
 
-        final String diskKey = TtsPageDiskCache.buildGemmaKey(bookPath, pageNumber, safeText, safePrompt);
+        final String diskKey = TtsPageDiskCache.buildGemmaKey(
+                bookPath, pageNumber, safeText, safePrompt, configuredVoice);
         PageResult cached = memCache.get(diskKey);
         if (cached != null) {
             emitCachedResultToStreamListener(cached, listener);
             return cached;
         }
-        PageResult diskCached = TtsPageDiskCache.getGemmaPage(diskKey);
+        PageResult diskCached = TtsPageDiskCache.getGemmaPage(diskKey, safePrompt);
         if (diskCached != null && !diskCached.segments.isEmpty()) {
             memCache.put(diskKey, diskCached);
             emitCachedResultToStreamListener(diskCached, listener);
             return diskCached;
         }
 
-        List<UpstreamCandidate> initialCheck = buildRoutePlan(apiKey, 500);
+        List<UpstreamCandidate> initialCheck = buildRoutePlan(apiKey, 500, preferGlmFirst);
         if (initialCheck.isEmpty()) {
             throw new AuthException("No AI keys or Cloudflare Router available");
         }
@@ -2215,7 +2278,9 @@ public final class GemmaPageReader {
             }
         }
 
-        final int priority = (listener != null) ? PRIORITY_FOREGROUND : PRIORITY_PREFETCH;
+        final int priority = preferGlmFirst
+                ? PRIORITY_EXPORT
+                : ((listener != null) ? PRIORITY_FOREGROUND : PRIORITY_PREFETCH);
         final Map<String, RectF> anchorMap = buildAnchorLookupMap(anchorBlocks);
         final int estTokens = estimatePageTokens(pageJpegBytes, safeText, safePrompt);
 
@@ -2232,7 +2297,7 @@ public final class GemmaPageReader {
                 wave++;
                 String lastRetryAfter = null;
 
-                List<UpstreamCandidate> candidates = buildRoutePlan(apiKey, estTokens);
+                List<UpstreamCandidate> candidates = buildRoutePlan(apiKey, estTokens, preferGlmFirst);
                 for (int cIdx = 0; cIdx < candidates.size(); cIdx++) {
                     if (cancel != null && cancel.isCancelled()) {
                         throw new CancelledException();
@@ -2249,7 +2314,7 @@ public final class GemmaPageReader {
                     if (isCf) {
                         requestJson = buildCloudflarePageRouteJson(
                                 diskKey, estTokens, pageJpegBytes, safeText, anchorBlocks,
-                                configuredVoice, safePrompt, previousPageSpokenSummary);
+                                configuredVoice, safePrompt, previousPageSpokenSummary, preferGlmFirst);
                     } else if (isZai) {
                         requestJson = buildZaiRequestJson(
                                 ZAI_MODEL_ID, pageJpegBytes, safeText, anchorBlocks,
@@ -2389,7 +2454,7 @@ public final class GemmaPageReader {
                                             + " segments=" + parsed.segments.size() + " attempt=" + wave);
                                 }
                                 memCache.put(diskKey, parsed);
-                                TtsPageDiskCache.putGemmaPage(diskKey, parsed);
+                                TtsPageDiskCache.putGemmaPage(diskKey, parsed, safePrompt);
                                 myCall.result = parsed;
                                 return parsed;
                             }
@@ -2466,18 +2531,19 @@ public final class GemmaPageReader {
             final EdgeTtsClient.CancelCheck cancel) throws IOException {
 
         final String safeText = rawText == null ? "" : rawText.trim();
-        final String safePrompt = customPrompt == null ? "" : customPrompt.trim();
+        final String safePrompt = GemmaVoicePersona.resolveEffectivePromptForCache(customPrompt);
         final boolean hasPageImage = pageJpegBytes != null && pageJpegBytes.length > 0;
         if (!hasPageImage && safeText.isEmpty()) {
             return new PageResult("", "", Collections.<Segment>emptyList());
         }
 
-        final String diskKey = TtsPageDiskCache.buildGemmaKey(bookPath, pageNumber, safeText, safePrompt);
+        final String diskKey = TtsPageDiskCache.buildGemmaKey(
+                bookPath, pageNumber, safeText, safePrompt, configuredVoice);
         PageResult cached = memCache.get(diskKey);
         if (cached != null) {
             return cached;
         }
-        PageResult diskCached = TtsPageDiskCache.getGemmaPage(diskKey);
+        PageResult diskCached = TtsPageDiskCache.getGemmaPage(diskKey, safePrompt);
         if (diskCached != null && !diskCached.segments.isEmpty()) {
             memCache.put(diskKey, diskCached);
             return diskCached;
@@ -2561,7 +2627,7 @@ public final class GemmaPageReader {
                                 respBody, safePrompt, safeText, anchorMap, anchorBlocks, hasPageImage, isZai);
                         if (parsed != null && !parsed.segments.isEmpty()) {
                             memCache.put(diskKey, parsed);
-                            TtsPageDiskCache.putGemmaPage(diskKey, parsed);
+                            TtsPageDiskCache.putGemmaPage(diskKey, parsed, safePrompt);
                             return parsed;
                         }
                     } else {
@@ -2657,6 +2723,21 @@ public final class GemmaPageReader {
             String configuredVoice,
             String customPrompt,
             String previousPageSpokenSummary) {
+        return buildCloudflarePageRouteJson(
+                cacheKey, estimatedTokens, pageJpegBytes, rawText, anchorBlocks,
+                configuredVoice, customPrompt, previousPageSpokenSummary, false);
+    }
+
+    static String buildCloudflarePageRouteJson(
+            String cacheKey,
+            int estimatedTokens,
+            byte[] pageJpegBytes,
+            String rawText,
+            List<AnchorBlock> anchorBlocks,
+            String configuredVoice,
+            String customPrompt,
+            String previousPageSpokenSummary,
+            boolean preferGlmFirst) {
         try {
             boolean hasCustomPrompt = customPrompt != null && !customPrompt.trim().isEmpty();
             boolean hasImage = pageJpegBytes != null && pageJpegBytes.length > 0;
@@ -2668,9 +2749,9 @@ public final class GemmaPageReader {
                     hasImage, rawText, anchorBlocks, configuredVoice, customPrompt, previousPageSpokenSummary);
 
             JSONObject root = new JSONObject();
-            root.put("mode", "page");
-            if (!hasCustomPrompt && cacheKey != null && !cacheKey.isEmpty()) {
-                root.put("cacheKey", TtsPageDiskCache.sha256Hex(cacheKey));
+            root.put("mode", preferGlmFirst ? "mp3_export" : "page");
+            if (preferGlmFirst) {
+                root.put("preferGlm", true);
             }
             root.put("estimatedTokens", estimatedTokens);
             if (!b64.isEmpty()) {
