@@ -82,8 +82,28 @@ jobs:
               print(f"Successfully created {tag} release!")
           PY
 
+  check-pages:
+    name: Check GitHub Pages Status
+    runs-on: ubuntu-latest
+    outputs:
+      enabled: ${{ steps.probe.outputs.enabled }}
+    steps:
+      - id: probe
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if gh api "repos/${GITHUB_REPOSITORY}/pages" >/dev/null 2>&1; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+            echo "GitHub Pages is enabled — proceeding to deploy!"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "::notice title=Enable GitHub Pages once::Open https://github.com/${GITHUB_REPOSITORY}/settings/pages and select Source: 'GitHub Actions' to activate https://freedoomform.github.io/LibreraReader/"
+          fi
+
   deploy-pages:
     name: Deploy Admin Website to GitHub Pages
+    needs: check-pages
+    if: ${{ needs.check-pages.outputs.enabled == 'true' }}
     runs-on: ubuntu-latest
     environment:
       name: github-pages
@@ -92,10 +112,8 @@ jobs:
       - name: Checkout web-admin
         uses: actions/checkout@v4
 
-      - name: Setup GitHub Pages (auto-enable)
+      - name: Setup GitHub Pages
         uses: actions/configure-pages@v5
-        with:
-          enablement: true
 
       - name: Upload GitHub Pages artifact
         uses: actions/upload-pages-artifact@v3
