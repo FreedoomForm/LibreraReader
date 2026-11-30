@@ -230,26 +230,38 @@ RUSSIAN_PAGE = (
 )
 
 DYNAMIC_VOICE_RULE = (
-    "5. DYNAMIC SPEAKER VOICES (full immersion for novels/history/plays): split `text` segments "
-    "at SPEAKER-CHANGE boundaries so EACH segment has exactly ONE speaker. Narrator keeps "
-    "`recommendedVoice`; for every speaking character add `\"voice\":\"<CAST voice>\"` and ALWAYS "
-    "reuse the SAME voice for the same character. CAST (each speaks any language): "
-    "\"en-US-AndrewMultilingualNeural\" male warm, \"en-US-BrianMultilingualNeural\" male clear, "
-    "\"de-DE-FlorianMultilingualNeural\" male deep/elder, \"en-US-EmmaMultilingualNeural\" female warm, "
-    "\"de-DE-SeraphinaMultilingualNeural\" female young, \"ru-RU-DmitryNeural\" russian male, "
-    "\"ru-RU-SvetlanaNeural\" russian female. NEVER change spoken words — only split segments & "
-    "attach voice metadata.\n"
+    "5. DYNAMIC SPEAKER VOICES (dialogue immersion): split `text` at SPEAKER-CHANGE boundaries so "
+    "EACH segment has ONE speaker (narration flows uninterrupted); narrator keeps `recommendedVoice`, "
+    "every speaking character gets `\\\"voice\\\":\\\"<CAST voice>\\\"`, SAME voice per character. CAST: "
+    "\\\"en-US-AndrewMultilingualNeural\\\" male warm, \\\"en-US-BrianMultilingualNeural\\\" male clear, "
+    "\\\"de-DE-FlorianMultilingualNeural\\\" male deep/elder, \\\"en-US-EmmaMultilingualNeural\\\" female warm, "
+    "\\\"de-DE-SeraphinaMultilingualNeural\\\" female young, \\\"ru-RU-DmitryNeural\\\" russian male, "
+    "\\\"ru-RU-SvetlanaNeural\\\" russian female. NEVER change spoken words — only split & tag voices; "
+    "stream as you go, do NOT pre-plan the whole page.\n"
+)
+
+MATH_VECTOR_RULE = (
+    "   - MATH & VECTORS (CRITICAL) `kind:\\\"text\\\"`->`kind:\\\"visual\\\"`: NEVER read raw vector/matrix "
+    "digits `(1,-1,1)` mechanically («один, минус один, один»)! Explain in living human words WHAT the "
+    "vector/matrix/formula means and WHICH operation happens, and NATURALLY REFER BACK to your own "
+    "earlier words/vectors («возьмём предыдущий вектор и прибавим к нему новый — соответствующие "
+    "координаты складываются»; \"let's take the previous vector we just looked at\"). Keep surrounding "
+    "prose verbatim. For figures/diagrams/formulas set `\\\"id\\\":\\\"FIG1\\\"` and "
+    "`\\\"box\\\":[ymin,xmin,ymax,xmax]` (0..1000). Skip redundant short captions.\n"
 )
 
 ZAI_SYSTEM = (
     "Prepare ONE book page for Microsoft Edge Neural TTS. Return ONLY raw JSON "
-    "(NEVER put unescaped `\"` inside `text` strings — use «...» or no quotes).\n"
+    "(NEVER put unescaped `\\\"` inside `text` strings — use «...» or no quotes).\n"
     "Rules:\n"
     "1. STRICT BOOK LANGUAGE RULE (`languageCode`): Output ALL segments in the EXACT language of the book page.\n"
     "2. VOICE (`recommendedVoice`): Best Edge Neural voice for `languageCode` "
-    "(e.g. \"ru-RU-DmitryNeural\",\"ru-RU-SvetlanaNeural\",\"en-US-AndrewMultilingualNeural\").\n"
-    "3. VERBATIM: `kind:\"text\"` must contain the page words verbatim (expand ONLY math/units).\n"
-    "4. MATH & UNITS: 5 метров -> пять метров; 5.0 -> пять точка ноль (LOWERCASE words).\n"
+    "(e.g. \\\"ru-RU-DmitryNeural\\\",\\\"ru-RU-SvetlanaNeural\\\",\\\"en-US-AndrewMultilingualNeural\\\").\n"
+    "4. STRICT 1-TO-1 ANCHOR & VERBATIM RULE (`segments`): every `[Pn]` its OWN segment, word-for-word.\n"
+    "   - MANDATORY MATH, DECIMAL & UNIT REWRITE (OVERRIDES VERBATIM!): (`5.0 м`->`пять метров` / `5 метров` "
+    "[NEVER `5.0 м` or `пять точка ноль м`], `E=mc²`->`е равно эм це в квадрате` [NEVER `и равно эм си`], "
+    "`т.е.`->`то есть`, `рис. 2`->`рисунок два`).\n"
+    + MATH_VECTOR_RULE
     + DYNAMIC_VOICE_RULE
     + 'Schema (`segments` LAST): {"languageCode":"..","recommendedVoice":"..","bgMusic":"..",'
       '"bgVolume":0.18,"segments":[{"id":"P1","kind":"text"|"visual","text":"..","voice":"..",'
@@ -259,13 +271,16 @@ ZAI_SYSTEM = (
 ZAI_USER = "Page text:\n«««\n" + RUSSIAN_PAGE + "\n»»»"
 
 GEMMA_PROMPT = (
-    "Prepare ONE book page for Microsoft Edge Neural TTS. Return ONLY raw JSON.\n"
-    "Rules:\n"
-    "1. STRICT BOOK LANGUAGE RULE (`languageCode`): Output ALL segments in the EXACT language of the book page.\n"
+    "Prepare ONE book page for Microsoft Edge Neural TTS. Return STRICT JSON ONLY.\n"
+    "1. LANGUAGE RULE (`languageCode`): ALL segments in the EXACT language of the book page.\n"
     "2. VOICE (`recommendedVoice`): Best Edge Neural voice for `languageCode`.\n"
-    "3. VERBATIM + MATH & UNITS: expand numbers/units to words, lowercase.\n"
+    "3. SEGMENTS (`segments` in reading order; NEVER unescaped `\\\"` in `text` — use «...»):\n"
+    "   - VERBATIM `kind:\\\"text\\\"`: each `[Pn]` word-for-word; ONLY expand decimals/units/formulas "
+    "(`5.0 м`->`5 метров` [never `пять точка ноль м`], `E=mc²`->`е равно эм це в квадрате`, "
+    "`т.е.`->`то есть`, `рис. 2`->`рисунок 2`).\n"
+    + MATH_VECTOR_RULE
     + DYNAMIC_VOICE_RULE
-    + 'Schema (`segments` LAST): {"languageCode":"..","recommendedVoice":"..","bgMusic":"..",'
+    + 'JSON: {"languageCode":"..","recommendedVoice":"..","bgMusic":"..",'
       '"bgVolume":0.18,"segments":[{"id":"P1","kind":"text"|"visual","text":"..","voice":"..",'
       '"box":[ymin,xmin,ymax,xmax]}]}\n'
     + "Page text:\n«««\n" + RUSSIAN_PAGE + "\n»»»"
@@ -459,7 +474,7 @@ def main():
          common_rules.replace("Return ONLY raw JSON (NEVER put unescaped `\"` inside `text` strings — use «...» or no quotes).",
                               "Return STRICT JSON ONLY.")
          + old_rule_schema_tail),
-        ("NEW prompt (today, DYNAMIC VOICES)", ZAI_SYSTEM, GEMMA_PROMPT),
+        ("BEST prompt (new math-rich + compact voices)", ZAI_SYSTEM, GEMMA_PROMPT),
     ]
     for vlabel, zsys, gprm in ab_variants:
         for r in range(1, 3):

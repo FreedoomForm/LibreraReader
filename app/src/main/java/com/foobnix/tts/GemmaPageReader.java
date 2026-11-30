@@ -2845,7 +2845,7 @@ public final class GemmaPageReader {
         final boolean hasAnchors = anchorBlocks != null && !anchorBlocks.isEmpty();
 
         StringBuilder sys = new StringBuilder(1400);
-        sys.append("Prepare ONE book page for Microsoft Edge Neural TTS. Return ONLY raw JSON (NEVER put unescaped `\"` inside `text` strings — use `«...»` or no quotes).\n")
+        sys.append("Prepare ONE book page for Microsoft Edge Neural TTS. Return ONLY raw JSON (NEVER put unescaped `\"` inside `text` strings — use «...» or no quotes).\n")
                 .append("Rules:\n")
                 .append("1. STRICT BOOK LANGUAGE RULE (`languageCode`): Output ALL segments in the EXACT language of the book page itself (even if persona prompt is in another language), switching ONLY if persona explicitly asks to translate.\n")
                 .append("2. VOICE (`recommendedVoice`): Best Edge Neural voice for `languageCode` (e.g. \"ru-RU-DmitryNeural\",\"ru-RU-SvetlanaNeural\",\"en-US-AndrewMultilingualNeural\",\"de-DE-FlorianMultilingualNeural\")");
@@ -2861,21 +2861,17 @@ public final class GemmaPageReader {
         sys.append("4. STRICT 1-TO-1 ANCHOR & VERBATIM RULE (`segments`):\n")
                 .append("   - Every input `[P1]`, `[P2]`, ... MUST become its OWN separate `{\"id\":\"P1\",\"kind\":\"text\",\"text\":\"...\"}` segment in exact order! NEVER merge `[P1]` and `[P2]`, NEVER paraphrase, reorder, or rewrite author words!\n")
                 .append("   - MANDATORY MATH, DECIMAL & UNIT REWRITE (OVERRIDES VERBATIM!): NEVER leave raw symbols (`^`, `=`, `²`, `³`) or `.0` decimals in `\"text\"`! Always rewrite numbers/decimals/units, formulas & abbreviations into natural grammatically declined spoken words (`5.0 м`->`пять метров` / `5 метров` [NEVER `5.0 м` or `пять точка ноль м`], `9.8 m/s²`->`nine point eight meters per second squared`, `20 °C`->`двадцать градусов Цельсия`, `E = mc^2` or `E=mc²` in Russian->`е равно эм це в квадрате` [NEVER `E = mc^2` or `и равно эм си`], `т.е.`->`то есть`, `рис. 2`->`рисунок два`).\n")
-                .append("   - VECTORS, MATRICES & MATHEMATICAL CONTINUITY RULE: Never read `(1, -1, 1)` mechanically as raw digits — explain vectors, matrices, equations, diagrams, or persona thoughts in living human words (referencing preceding context like `предыдущий вектор` naturally) ONLY as separate `kind:\"visual\"` segments!\n");
+                .append("   - VECTORS, MATRICES & MATHEMATICAL CONTINUITY RULE (CRITICAL): NEVER read `(1, -1, 1)` mechanically as raw digits («один, минус один, один»)! Explain in living human words WHAT the vector/matrix/equation means and WHICH operation happens, and NATURALLY REFER BACK to your own earlier words/vectors («возьмём предыдущий вектор и прибавим к нему новый — соответствующие координаты складываются»; \"let's take the previous vector we just looked at\"), ONLY as separate `kind:\"visual\"` segments while surrounding prose stays `kind:\"text\"` verbatim!\n");
 
         if (hasCustomPrompt) {
-            sys.append("   - PERSONA: \"\"\"").append(customPrompt.trim()).append("\"\"\" (keep `kind:\"text\"` verbatim; put persona commentary in `kind:\"visual\"`).\n");
+            sys.append("   - PERSONA: \"\"\"").append(customPrompt.trim()).append("\"\"\" (keep `kind:\"text\"` verbatim; put persona commentary in `kind:\"visual\"`; per-speaker `\"voiceFilter\":{\"pitch\":1.0,\"rate\":1.0}` tweaks for characters).\n");
         }
         if (hasVisionImage) {
             sys.append("   - VISUAL BOX COORDINATE ORDER: ALWAYS `[ymin, xmin, ymax, xmax]` (TOP, LEFT, BOTTOM, RIGHT in 0..1000 — Y first, X second!) and set `\"id\":\"FIG1\"` when matching a `[FIG...]` block. Skip redundant short captions.\n");
         } else if (hasAnchors) {
             sys.append("   - Set exact `\"id\"` (`\"P1\"`, `\"FIG1\"`) on every segment; do NOT invent `box` numbers.\n");
         }
-        sys.append("5. DYNAMIC SPEAKER VOICES (full immersion for novels/history/plays): split `text` segments at SPEAKER-CHANGE boundaries so EACH segment has exactly ONE speaker. Narrator keeps `recommendedVoice`; for every speaking character add `\"voice\":\"<CAST voice>\"`");
-        if (hasCustomPrompt) {
-            sys.append(" + per-speaker `\"voiceFilter\"` (`pitch` 0.86..0.92 elder, 1.10..1.18 youth; `rate` 0.90..0.96 solemn)");
-        }
-        sys.append(" and ALWAYS reuse the SAME voice for the same character. CAST (each speaks any language): \"en-US-AndrewMultilingualNeural\" male warm, \"en-US-BrianMultilingualNeural\" male clear, \"de-DE-FlorianMultilingualNeural\" male deep/elder, \"en-US-EmmaMultilingualNeural\" female warm, \"de-DE-SeraphinaMultilingualNeural\" female young, \"ru-RU-DmitryNeural\" russian male, \"ru-RU-SvetlanaNeural\" russian female. NEVER change spoken words — only split segments & attach voice metadata.\n");
+        sys.append("5. DYNAMIC SPEAKER VOICES (dialogue immersion): split `text` at SPEAKER-CHANGE boundaries so EACH segment has ONE speaker (narration flows uninterrupted); narrator keeps `recommendedVoice`, every speaking character gets `\"voice\":\"<CAST voice>\"`, SAME voice per character. CAST: \"en-US-AndrewMultilingualNeural\" male warm, \"en-US-BrianMultilingualNeural\" male clear, \"de-DE-FlorianMultilingualNeural\" male deep/elder, \"en-US-EmmaMultilingualNeural\" female warm, \"de-DE-SeraphinaMultilingualNeural\" female young, \"ru-RU-DmitryNeural\" russian male, \"ru-RU-SvetlanaNeural\" russian female. NEVER change spoken words — only split & tag voices; stream as you go, do NOT pre-plan the whole page.\n");
         sys.append(NarratorMusicCatalog.buildGemmaPromptSection());
         sys.append("Schema (`segments` LAST): ");
         if (hasCustomPrompt) {
@@ -2957,7 +2953,7 @@ public final class GemmaPageReader {
             String previousPageSpokenSummary) {
         final boolean hasCustomPrompt = customPrompt != null && !customPrompt.trim().isEmpty();
         final boolean hasAnchors = anchorBlocks != null && !anchorBlocks.isEmpty();
-        StringBuilder p = new StringBuilder(1600);
+        StringBuilder p = new StringBuilder(1500);
         p.append("Prepare ONE book page for Edge Neural TTS. Return STRICT JSON ONLY.\n")
                 .append("1. LANGUAGE RULE (`languageCode`): Output ALL `text` & `visual` segments in the EXACT language of the book page itself (switch language ONLY if custom instruction explicitly commands translation).\n")
                 .append("2. VOICE (`recommendedVoice`): Best Edge Neural voice for `languageCode` (e.g. \"ru-RU-DmitryNeural\",\"en-US-AndrewMultilingualNeural\",\"de-DE-FlorianMultilingualNeural\")");
@@ -2970,20 +2966,16 @@ public final class GemmaPageReader {
             p.append("3. VOICE FILTER (`voiceFilter`): Tune `pitch`(0.82..1.20; ~0.90 elder baritone),`rate`(0.84..1.20),`formantScale`(0.88..1.12),`bassDb`,`midWarmthDb`,`presenceDb`,`trebleDb`(-6..+6),`warmthDrive`(0..0.35),`breathiness`(0..0.15),`vibratoDepth`(0..0.22),`vibratoHz`(4.5..5.5),`roomMix`(0..0.15),`presetLabel`.\n");
         }
 
-        p.append("4. SEGMENTS (`segments` in reading order; NEVER use unescaped `\"` inside `text` — use `«...»` or no quotes):\n")
-                .append("   - VERBATIM `kind:\"text\"`: Emit each `[P1]..[Pn]` with its `\"id\":\"P1\"` word-for-word faithful to printed words! Do NOT paraphrase or skip prose; ONLY expand `.0`/decimals/units/formulas/abbreviations into natural spoken words (`5.0 м`->`5 метров` [never `пять точка ноль м`], `9.8 m/s²`->`9.8 meters per second squared`, `20 °C`->`20 градусов Цельсия`, `E=mc²` in Russian->`е равно эм це в квадрате` [never `и равно эм си`], `т.е.`->`то есть`, `рис. 2`->`рисунок 2`).\n")
-                .append("   - MATH/VECTORS & FIGURES (`kind:\"visual\"`): Never read raw vector/matrix digits `(1,-1,1)` mechanically — explain their meaning & operations in living words (referencing preceding context naturally) as `kind:\"visual\"`! For figures/diagrams/formulas, set `\"id\":\"FIG1\"`")
+        p.append("4. SEGMENTS (`segments` in reading order; NEVER use unescaped `\"` inside `text` — use «...» or no quotes):\n")
+                .append("   - VERBATIM `kind:\"text\"`: Emit each `[P1]`..`[Pn]` with its `\"id\":\"P1\"` word-for-word faithful to printed words! Do NOT paraphrase or skip prose; ONLY expand `.0`/decimals/units/formulas/abbreviations into natural spoken words (`5.0 м`->`5 метров` [never `пять точка ноль м`], `9.8 m/s²`->`9.8 meters per second squared`, `20 °C`->`20 градусов Цельсия`, `E=mc²` in Russian->`е равно эм це в квадрате` [never `и равно эм си`], `т.е.`->`то есть`, `рис. 2`->`рисунок 2`).\n")
+                .append("   - MATH & VECTORS (CRITICAL) `kind:\"visual\"`: NEVER read raw vector/matrix digits `(1,-1,1)` mechanically («один, минус один, один»)! Explain in living human words WHAT the vector/matrix/formula means and WHICH operation happens, and NATURALLY REFER BACK to your own earlier words/vectors («возьмём предыдущий вектор и прибавим к нему новый — соответствующие координаты складываются»; \"let's take the previous vector we just looked at\"). Keep surrounding prose `kind:\"text\"` verbatim. For figures/diagrams/formulas set `\"id\":\"FIG1\"`")
                 .append(hasVisionImage || !hasAnchors ? " and `\"box\":[ymin,xmin,ymax,xmax]` (0..1000)" : "")
-                .append(". Skip redundant short captions.\n");
+                .append(". Skip redundant short captions.\n")
+                .append("   - DYNAMIC SPEAKER VOICES (dialogue immersion): split `text` at SPEAKER-CHANGE boundaries so EACH segment has ONE speaker (narration flows uninterrupted); narrator = `recommendedVoice`, every speaking character gets `\"voice\":\"<CAST voice>\"`, SAME voice per character. CAST: \"en-US-AndrewMultilingualNeural\" male warm, \"en-US-BrianMultilingualNeural\" male clear, \"de-DE-FlorianMultilingualNeural\" male deep/elder, \"en-US-EmmaMultilingualNeural\" female warm, \"de-DE-SeraphinaMultilingualNeural\" female young, \"ru-RU-DmitryNeural\" russian male, \"ru-RU-SvetlanaNeural\" russian female. NEVER change spoken words — only split & tag voices; stream as you go, do NOT pre-plan the whole page.\n");
 
         if (hasCustomPrompt) {
-            p.append("   - PERSONA (highest priority): \"\"\"").append(customPrompt.trim()).append("\"\"\" (keep `kind:\"text\"` verbatim; emit analogies/explanations as `kind:\"visual\"`).\n");
+            p.append("   - PERSONA (highest priority): \"\"\"").append(customPrompt.trim()).append("\"\"\" (keep `kind:\"text\"` verbatim; emit analogies/explanations as `kind:\"visual\"` with per-speaker `\"voiceFilter\":{\"pitch\":1.0,\"rate\":1.0}` tweaks — `pitch` 0.86..0.92 elder, 1.10..1.18 youth; `rate` 0.90..0.96 solemn).\n");
         }
-        p.append("   - DYNAMIC SPEAKER VOICES (novels/history/plays immersion): split `text` segments at SPEAKER-CHANGE boundaries so EACH segment has ONE speaker. Narrator = `recommendedVoice`; per speaking character set `\"voice\":\"<CAST voice>\"`");
-        if (hasCustomPrompt) {
-            p.append(" + per-speaker `\"voiceFilter\"` (`pitch` 0.86..0.92 elder, 1.10..1.18 youth; `rate` 0.90..0.96 solemn)");
-        }
-        p.append(", SAME voice per character. CAST: \"en-US-AndrewMultilingualNeural\" male warm, \"en-US-BrianMultilingualNeural\" male clear, \"de-DE-FlorianMultilingualNeural\" male deep/elder, \"en-US-EmmaMultilingualNeural\" female warm, \"de-DE-SeraphinaMultilingualNeural\" female young, \"ru-RU-DmitryNeural\" russian male, \"ru-RU-SvetlanaNeural\" russian female. NEVER change spoken words — only split & tag voices.\n");
         p.append(NarratorMusicCatalog.buildGemmaPromptSection());
         if (hasCustomPrompt) {
             p.append("JSON: {\"languageCode\":\"..\",\"recommendedVoice\":\"..\",\"bgMusic\":\"..\",\"bgVolume\":0.18,\"voiceFilter\":{\"pitch\":1.0,\"rate\":1.0,\"formantScale\":1.0,\"bassDb\":0,\"midWarmthDb\":0,\"presenceDb\":0,\"trebleDb\":0,\"warmthDrive\":0,\"breathiness\":0,\"vibratoDepth\":0,\"vibratoHz\":5.0,\"roomMix\":0,\"presetLabel\":\"..\"},\"segments\":[{\"id\":\"P1\",\"kind\":\"text\"|\"visual\",\"text\":\"..\",\"voice\":\"..\",\"voiceFilter\":{\"pitch\":1.0,\"rate\":1.0}")
