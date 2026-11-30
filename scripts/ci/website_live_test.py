@@ -224,6 +224,44 @@ GEMMA_PROMPT = (
 )
 
 
+def publish_report(hard_fail, warn_only):
+    """Publish the report to a GitHub prerelease so results are readable via API."""
+    token = os.environ.get("GITHUB_TOKEN", "")
+    repo = os.environ.get("GITHUB_REPOSITORY", "")
+    if not token or not repo:
+        print("(no GITHUB_TOKEN/GITHUB_REPOSITORY — skipping report publish)")
+        return
+    body = "```text\nRESULT: " + ("FAIL" if hard_fail else "OK") + "\n\n" + "\n".join(
+        f"{'PASS' if ok else ('FAIL' if hard else 'WARN')} - {name} - {detail}" for name, ok, hard, detail in RESULTS
+    ) + "\n```"
+    headers = {
+        "Authorization": "token " + token,
+        "Content-Type": "application/json",
+        "User-Agent": "website-live-test",
+        "Accept": "application/vnd.github+json",
+    }
+
+    def api(method, path, payload=None):
+        data = json.dumps(payload).encode() if payload is not None else None
+        req = urllib.request.Request(
+            f"https://api.github.com/repos/{repo}{path}", data=data, headers=headers, method=method
+        )
+        return json.load(urllib.request.urlopen(req, timeout=30))
+
+    tag = "website-test-report"
+    try:
+        rel = api("GET", f"/releases/tags/{tag}")
+        api("PATCH", f"/releases/{rel['id']}", {"body": body})
+    except Exception:
+        try:
+            api("POST", "/releases", {
+                "tag_name": tag, "name": "Website Live Test Report",
+                "prerelease": True, "body": body,
+            })
+        except Exception as e:
+            print("report publish failed:", e)
+
+
 def main():
     print(f"== Librera AI Router live website test — {BASE} ==")
     step_summary = os.environ.get("GITHUB_STEP_SUMMARY")
@@ -294,12 +332,10 @@ def main():
             f"voice={(obj or {}).get('recommendedVoice')!r}",
         )
         if not ok_segs:
-            record(
-                "mode=page stream excerpt",
-                False,
-                ("assembled: " + content[:400].replace("\n", " ")) or
-                ("raw SSE: " + " | ".join(l for l in raw if l.startswith("data:"))[:400]),
-            )
+            excerpt = ("assembled: " + content[:300].replace("\n", " ")) if content else ""
+            if not excerpt:
+                excerpt = "raw: " + " | ".join(l for l in raw if l.strip())[:400]
+            record("mode=page stream excerpt", False, excerpt[:450])
         if ttfb > 25:
             record(
                 "mode=page latency",
@@ -362,6 +398,8 @@ def main():
                 fh.write("\n".join(SUMMARY_LINES) + "\n")
         except Exception:
             pass
+
+    publish_report(hard_fail, warn_only)
 
     if hard_fail:
         print("RESULT: FAIL")
