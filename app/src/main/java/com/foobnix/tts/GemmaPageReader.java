@@ -748,6 +748,11 @@ public final class GemmaPageReader {
             tokensInMinute += Math.max(80, estimatedTokens);
         }
 
+        synchronized void rollbackDispatch(int estimatedTokens) {
+            reqsInMinute = Math.max(0, reqsInMinute - 1);
+            tokensInMinute = Math.max(0, tokensInMinute - Math.max(80, estimatedTokens));
+        }
+
         synchronized int currentTokens(long nowMs) {
             prepareMinute(nowMs);
             return tokensInMinute;
@@ -829,6 +834,42 @@ public final class GemmaPageReader {
             cdMs = Math.max(50L, testRetryDelayOverrideMs * 20L);
         }
         cand.quota.cooldownUntilMs = System.currentTimeMillis() + cdMs;
+    }
+
+    /**
+     * Returns true ONLY when an HTTP status / error body indicates crossing rate limits,
+     * token/request/daily quotas, or a revoked/invalid API key that requires failing over
+     * to the next fallback model/key. Transient server/network errors (500, 502, 503, 504,
+     * 408, network timeouts, empty streams) return false so the caller retries the SAME
+     * priority model infinitely without prematurely switching models.
+     */
+    public static boolean isRateLimitOrQuotaError(int statusCode, String errorBody) {
+        if (statusCode == 429 || statusCode == 401 || statusCode == 403) {
+            return true;
+        }
+        if (errorBody == null || errorBody.isEmpty()) {
+            return false;
+        }
+        String low = errorBody.toLowerCase(Locale.US);
+        if (low.contains("\"ratelimited\":false") || low.contains("\"ratelimited\": false")) {
+            return false;
+        }
+        return low.contains("resource_exhausted")
+                || low.contains("rate_limit")
+                || low.contains("ratelimit")
+                || low.contains("rate limit")
+                || low.contains("too many requests")
+                || low.contains("quota")
+                || low.contains("insufficient_quota")
+                || low.contains("\"1302\"")
+                || low.contains(":1302")
+                || low.contains("\"1303\"")
+                || low.contains(":1303")
+                || low.contains("\"1305\"")
+                || low.contains(":1305")
+                || low.contains("\"1113\"")
+                || low.contains(":1113")
+                || low.contains("all upstream");
     }
 
     /**
@@ -2298,11 +2339,13 @@ public final class GemmaPageReader {
                 String lastRetryAfter = null;
 
                 List<UpstreamCandidate> candidates = buildRoutePlan(apiKey, estTokens, preferGlmFirst);
+                int sameModelRetryAttempt = 0;
                 for (int cIdx = 0; cIdx < candidates.size(); cIdx++) {
                     if (cancel != null && cancel.isCancelled()) {
                         throw new CancelledException();
                     }
                     UpstreamCandidate cand = candidates.get(cIdx);
+                    boolean retrySameCandidate = false;
                     final boolean isZai = PROVIDER_ZAI.equals(cand.provider);
                     final boolean isCf = PROVIDER_CF.equals(cand.provider);
                     final String targetUrl = cand.streamUrl;
@@ -2458,12 +2501,31 @@ public final class GemmaPageReader {
                                 myCall.result = parsed;
                                 return parsed;
                             }
-                            diagLog("tts ai failover: model=" + routedModel + " page=" + pageNumber + " reason=empty_stream_segments");
-                        } else {
+                            cand.quota.rollbackDispatch(estTokens);
+                            if (!isCf || cIdx + 1 >= candidates.size()) {
+                                retrySameCandidate = true;
+                                diagLog("tts ai retry-same-model: model=" + routedModel + " page=" + pageNumber
+                                        + " reason=empty_stream_segments");
+                            } else {
+                                diagLog("tts ai failover: model=" + routedModel + " page=" + pageNumber + " reason=empty_stream_segments");
+                            }
+                        } else if (isRateLimitOrQuotaError(statusCode, errorBody)) {
                             markSlotRateLimited(cand, statusCode, retryAfterHeader);
                             diagLog("tts ai failover: model=" + cand.modelId + " page=" + pageNumber
                                     + " status=" + statusCode + " nextCandidate=" + (cIdx + 1 < candidates.size()));
-                            safeLogD("GemmaPageReader SSE HTTP", statusCode, cand.modelId, extractApiError(errorBody));
+                            safeLogD("GemmaPageReader SSE rate-limit HTTP", statusCode, cand.modelId, extractApiError(errorBody));
+                        } else {
+                            cand.quota.rollbackDispatch(estTokens);
+                            if (!isCf || cIdx + 1 >= candidates.size()) {
+                                retrySameCandidate = true;
+                                diagLog("tts ai retry-same-model: model=" + cand.modelId + " page=" + pageNumber
+                                        + " status=" + statusCode);
+                            } else {
+                                markSlotRateLimited(cand, statusCode, retryAfterHeader);
+                                diagLog("tts ai proxy-bridge-step: model=" + cand.modelId + " page=" + pageNumber
+                                        + " status=" + statusCode + " nextCandidate=" + (cIdx + 1 < candidates.size()));
+                            }
+                            safeLogD("GemmaPageReader SSE transient HTTP", statusCode, cand.modelId, extractApiError(errorBody));
                         }
                     } catch (CancelledException ce) {
                         myCall.error = ce;
@@ -2474,11 +2536,24 @@ public final class GemmaPageReader {
                             myCall.error = ce;
                             throw ce;
                         }
-                        markSlotRateLimited(cand, 503, null);
+                        cand.quota.rollbackDispatch(estTokens);
+                        if (!isCf || cIdx + 1 >= candidates.size()) {
+                            retrySameCandidate = true;
+                        } else {
+                            markSlotRateLimited(cand, 503, null);
+                        }
                         safeLogD("GemmaPageReader SSE network error on", cand.modelId, ioe.getMessage());
                     } finally {
                         releaseZaiSlot();
                     }
+
+                    if (retrySameCandidate) {
+                        sameModelRetryAttempt++;
+                        sleepRetryBackoff(sameModelRetryAttempt, lastRetryAfter, cancel);
+                        cIdx--;
+                        continue;
+                    }
+                    sameModelRetryAttempt = 0;
                 }
 
                 sleepRetryBackoff(wave, lastRetryAfter, cancel);
@@ -2568,11 +2643,13 @@ public final class GemmaPageReader {
                 throw new AuthException("No AI keys available");
             }
 
+            int sameModelRetryAttempt = 0;
             for (int cIdx = 0; cIdx < candidates.size(); cIdx++) {
                 if (cancel != null && cancel.isCancelled()) {
                     throw new CancelledException();
                 }
                 UpstreamCandidate cand = candidates.get(cIdx);
+                boolean retrySameCandidate = false;
                 if (PROVIDER_CF.equals(cand.provider)) {
                     // Cloudflare Worker always streams SSE -> delegate cleanly to analyzePageStreaming
                     return analyzePageStreaming(
@@ -2630,8 +2707,13 @@ public final class GemmaPageReader {
                             TtsPageDiskCache.putGemmaPage(diskKey, parsed, safePrompt);
                             return parsed;
                         }
-                    } else {
+                        cand.quota.rollbackDispatch(estTokens);
+                        retrySameCandidate = true;
+                    } else if (isRateLimitOrQuotaError(statusCode, respBody)) {
                         markSlotRateLimited(cand, statusCode, retryAfterHeader);
+                    } else {
+                        cand.quota.rollbackDispatch(estTokens);
+                        retrySameCandidate = true;
                     }
                 } catch (CancelledException ce) {
                     throw ce;
@@ -2639,10 +2721,19 @@ public final class GemmaPageReader {
                     if (cancel != null && cancel.isCancelled()) {
                         throw new CancelledException();
                     }
-                    markSlotRateLimited(cand, 503, null);
+                    cand.quota.rollbackDispatch(estTokens);
+                    retrySameCandidate = true;
                 } finally {
                     releaseZaiSlot();
                 }
+
+                if (retrySameCandidate) {
+                    sameModelRetryAttempt++;
+                    sleepRetryBackoff(sameModelRetryAttempt, lastRetryAfter, cancel);
+                    cIdx--;
+                    continue;
+                }
+                sameModelRetryAttempt = 0;
             }
             sleepRetryBackoff(wave, lastRetryAfter, cancel);
         }

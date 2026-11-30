@@ -2038,4 +2038,188 @@ public class TtsMarkerAndVoiceFilterTest {
             GemmaPageReader.clearCache();
         }
     }
+
+    @Test(timeout = 20_000L)
+    public void rateLimitAndQuotaErrorClassification_gatesFallbackVsSameModelRetry() throws Exception {
+        // Rate-limit / quota / revoked-key errors -> MUST trigger fallback to the next model/key!
+        assertTrue("HTTP 429 is always a rate-limit signal",
+                GemmaPageReader.isRateLimitOrQuotaError(429, ""));
+        assertTrue("Z.ai code 1302 (rate limit) must trigger fallback",
+                GemmaPageReader.isRateLimitOrQuotaError(500, "{\"error\":{\"code\":\"1302\",\"message\":\"Rate limit\"}}"));
+        assertTrue("Z.ai code 1303 (concurrency quota) must trigger fallback",
+                GemmaPageReader.isRateLimitOrQuotaError(500, "{\"code\":1303,\"message\":\"Concurrency high\"}"));
+        assertTrue("Z.ai code 1305 must trigger fallback",
+                GemmaPageReader.isRateLimitOrQuotaError(503, "{\"error\":{\"code\":\"1305\"}}"));
+        assertTrue("Google RESOURCE_EXHAUSTED must trigger fallback",
+                GemmaPageReader.isRateLimitOrQuotaError(503, "RESOURCE_EXHAUSTED"));
+        assertTrue("Explicit quota wording must trigger fallback",
+                GemmaPageReader.isRateLimitOrQuotaError(500, "quota exceeded for the day"));
+        assertTrue("Too Many Requests wording must trigger fallback",
+                GemmaPageReader.isRateLimitOrQuotaError(502, "Too Many Requests upstream"));
+        assertTrue("Revoked key 401 must trigger fallback",
+                GemmaPageReader.isRateLimitOrQuotaError(401, "Unauthorized"));
+        assertTrue("Revoked key 403 must trigger fallback",
+                GemmaPageReader.isRateLimitOrQuotaError(403, "Forbidden"));
+        assertTrue("All-upstream rate-limit exhaustion must trigger wave fallback",
+                GemmaPageReader.isRateLimitOrQuotaError(503, "{\"error\":\"All upstream candidates exhausted\",\"retryable\":true}"));
+
+        // Transient server / network style errors -> must retry the SAME priority model infinitely!
+        assertFalse("HTTP 503 transient error must NOT trigger model fallback",
+                GemmaPageReader.isRateLimitOrQuotaError(503, "Service Unavailable"));
+        assertFalse("HTTP 500 transient error must NOT trigger model fallback",
+                GemmaPageReader.isRateLimitOrQuotaError(500, "Internal Server Error"));
+        assertFalse("HTTP 502 transient error must NOT trigger model fallback",
+                GemmaPageReader.isRateLimitOrQuotaError(502, "Bad Gateway"));
+        assertFalse("HTTP 504 transient error must NOT trigger model fallback",
+                GemmaPageReader.isRateLimitOrQuotaError(504, "Gateway Timeout"));
+        assertFalse("HTTP 408 timeout must NOT trigger model fallback",
+                GemmaPageReader.isRateLimitOrQuotaError(408, "Request Timeout"));
+        assertFalse("Empty error body on 5xx must NOT trigger model fallback",
+                GemmaPageReader.isRateLimitOrQuotaError(500, ""));
+        assertFalse("Healthy 200 must never classify as rate limit",
+                GemmaPageReader.isRateLimitOrQuotaError(200, ""));
+        assertFalse("Edge Router explicit rateLimited=false must keep retrying the same model",
+                GemmaPageReader.isRateLimitOrQuotaError(503,
+                        "{\"error\":\"HTTP 500 on gemma-4-26b-a4b-it: Internal\",\"retryable\":true,\"rateLimited\":false}"));
+    }
+
+    @Test(timeout = 20_000L)
+    public void readingModeRetriesSameGemma26bOnTransientErrors_withoutTouching31bOrGlm() throws Exception {
+        GemmaPageReader.clearCache();
+        GemmaPageReader.resetQuotaRouterState();
+        GemmaPageReader.testRetryDelayOverrideMs = 1L;
+        com.foobnix.model.AppState.get().cfRouterUrl = "";
+        GemmaPageReader.setActiveProvider(com.foobnix.model.AppState.AI_PROVIDER_GEMMA);
+        try {
+            // 503 -> 500 -> IOException -> empty SSE stream -> 200 OK: ALL attempts must stay on gemma-4-26b-a4b-it!
+            final java.util.concurrent.atomic.AtomicInteger attempts =
+                    new java.util.concurrent.atomic.AtomicInteger(0);
+            final List<String> seenUrls = Collections.synchronizedList(new ArrayList<String>());
+            GemmaPageReader.testTransportOverride = new GemmaPageReader.TestHttpTransport() {
+                @Override
+                public GemmaPageReader.MockHttpResponse execute(String url, String authHeader, String requestJson, boolean stream) throws java.io.IOException {
+                    seenUrls.add(url);
+                    int n = attempts.incrementAndGet();
+                    if (n == 1) {
+                        return new GemmaPageReader.MockHttpResponse(503, "Service Unavailable", null);
+                    }
+                    if (n == 2) {
+                        return new GemmaPageReader.MockHttpResponse(500, "Internal Server Error", null);
+                    }
+                    if (n == 3) {
+                        throw new java.io.IOException("Simulated read timeout before first token");
+                    }
+                    if (n == 4) {
+                        // HTTP 200 but completely empty SSE stream -> must retry SAME model, not fallback!
+                        return new GemmaPageReader.MockHttpResponse(200, "data: [DONE]\n", null);
+                    }
+                    String googleSse = "data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"{\\\"languageCode\\\":\\\"ru\\\",\\\"recommendedVoice\\\":\\\"ru-RU-DmitryNeural\\\",\\\"segments\\\":[{\\\"id\\\":\\\"P1\\\",\\\"kind\\\":\\\"text\\\",\\\"text\\\":\\\"Страница наконец прочитана.\\\"}]}\"}]}}]}\n";
+                    return new GemmaPageReader.MockHttpResponse(200, googleSse, null);
+                }
+            };
+
+            GemmaPageReader.PageResult res = GemmaPageReader.analyzePageStreaming(
+                    "",
+                    "/books/same_model_infinite_retry_reading.pdf",
+                    0,
+                    null,
+                    "Страница наконец прочитана.",
+                    null,
+                    "",
+                    "",
+                    "",
+                    null,
+                    null);
+
+            assertNotNull(res);
+            assertEquals("503 -> 500 -> IOException -> empty SSE -> 200 OK = exactly 5 attempts", 5, attempts.get());
+            assertEquals("Every single attempt must hit the SAME priority model gemma-4-26b-a4b-it", 5, seenUrls.size());
+            for (String u : seenUrls) {
+                assertTrue("Attempt URL must stay on gemma-4-26b-a4b-it but was: " + u,
+                        u.contains("gemma-4-26b-a4b-it"));
+                assertFalse("Non-rate-limit errors must NEVER touch gemma-4-31b fallback", u.contains("gemma-4-31b"));
+                assertFalse("Non-rate-limit errors must NEVER touch GLM fallback", u.contains("z.ai"));
+            }
+            assertEquals("Страница наконец прочитана.", res.segments.get(0).text);
+        } finally {
+            GemmaPageReader.testTransportOverride = null;
+            GemmaPageReader.testRetryDelayOverrideMs = -1L;
+            com.foobnix.model.AppState.get().cfRouterUrl = "";
+            GemmaPageReader.setActiveProvider(com.foobnix.model.AppState.AI_PROVIDER_AUTO);
+            GemmaPageReader.resetQuotaRouterState();
+            GemmaPageReader.clearCache();
+        }
+    }
+
+    @Test(timeout = 20_000L)
+    public void mp3ExportRetriesSameGlmOnTransientErrors_fallsBackToGemma26bOnlyOn429() throws Exception {
+        GemmaPageReader.clearCache();
+        GemmaPageReader.resetQuotaRouterState();
+        GemmaPageReader.testRetryDelayOverrideMs = 1L;
+        com.foobnix.model.AppState.get().cfRouterUrl = "";
+        GemmaPageReader.setActiveProvider(com.foobnix.model.AppState.AI_PROVIDER_AUTO);
+        try {
+            // IOException -> 502 -> 429 (Z.ai 1302): GLM must be retried in place until a REAL rate limit arrives!
+            final java.util.concurrent.atomic.AtomicInteger zaiAttempts =
+                    new java.util.concurrent.atomic.AtomicInteger(0);
+            final List<String> seenUrls = Collections.synchronizedList(new ArrayList<String>());
+            GemmaPageReader.testTransportOverride = new GemmaPageReader.TestHttpTransport() {
+                @Override
+                public GemmaPageReader.MockHttpResponse execute(String url, String authHeader, String requestJson, boolean stream) throws java.io.IOException {
+                    seenUrls.add(url);
+                    if (url.contains("api.z.ai")) {
+                        int n = zaiAttempts.incrementAndGet();
+                        if (n == 1) {
+                            throw new java.io.IOException("Simulated Z.ai connection reset");
+                        }
+                        if (n == 2) {
+                            return new GemmaPageReader.MockHttpResponse(502, "Bad Gateway", null);
+                        }
+                        // Real rate-limit signal (Z.ai code 1302) -> NOW fallback to Gemma is allowed!
+                        return new GemmaPageReader.MockHttpResponse(
+                                429, "{\"error\":{\"code\":\"1302\",\"message\":\"Rate limit exceeded\"}}", "2");
+                    }
+                    String googleSse = "data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"{\\\"languageCode\\\":\\\"ru\\\",\\\"recommendedVoice\\\":\\\"ru-RU-DmitryNeural\\\",\\\"segments\\\":[{\\\"id\\\":\\\"P1\\\",\\\"kind\\\":\\\"text\\\",\\\"text\\\":\\\"MP3 экспорт завершён.\\\"}]}\"}]}}]}\n";
+                    return new GemmaPageReader.MockHttpResponse(200, googleSse, null);
+                }
+            };
+
+            GemmaPageReader.PageResult res = GemmaPageReader.analyzePageStreamingForMp3Export(
+                    "",
+                    "/books/same_model_infinite_retry_mp3.pdf",
+                    0,
+                    null,
+                    "MP3 экспорт завершён.",
+                    null,
+                    "",
+                    "",
+                    "",
+                    null,
+                    null);
+
+            assertNotNull(res);
+            assertTrue("Must survive at least IOException + 502 + 429 on GLM before fallback", seenUrls.size() >= 4);
+            assertTrue("IOException attempt must hit GLM first", seenUrls.get(0).contains("api.z.ai"));
+            assertTrue("502 attempt must retry the SAME GLM model", seenUrls.get(1).contains("api.z.ai"));
+            assertTrue("429 attempt must still be the SAME GLM model before failing over", seenUrls.get(2).contains("api.z.ai"));
+            String fallbackUrl = seenUrls.get(seenUrls.size() - 1);
+            assertTrue("429 rate limit must finally trigger the gemma-4-26b-a4b-it fallback: " + fallbackUrl,
+                    fallbackUrl.contains("gemma-4-26b-a4b-it"));
+            for (int i = 0; i < seenUrls.size() - 1; i++) {
+                assertTrue("Every pre-429 attempt must stay on GLM: " + seenUrls.get(i),
+                        seenUrls.get(i).contains("api.z.ai"));
+            }
+            for (String u : seenUrls) {
+                assertFalse("Fallback must stop at priority 26B, never reach 31B here", u.contains("gemma-4-31b"));
+            }
+            assertEquals("MP3 экспорт завершён.", res.segments.get(0).text);
+        } finally {
+            GemmaPageReader.testTransportOverride = null;
+            GemmaPageReader.testRetryDelayOverrideMs = -1L;
+            com.foobnix.model.AppState.get().cfRouterUrl = "";
+            GemmaPageReader.setActiveProvider(com.foobnix.model.AppState.AI_PROVIDER_AUTO);
+            GemmaPageReader.resetQuotaRouterState();
+            GemmaPageReader.clearCache();
+        }
+    }
 }

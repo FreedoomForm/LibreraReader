@@ -1752,11 +1752,13 @@ public final class GemmaLiveTalkController {
                     break;
                 }
 
+                int sameModelRetryAttempt = 0;
                 for (int cIdx = 0; cIdx < candidates.size() && !combinedCancel.isCancelled(); cIdx++) {
                     GemmaPageReader.UpstreamCandidate cand = candidates.get(cIdx);
                     pendingClause.setLength(0);
                     rawModelAccum.setLength(0);
                     String retryAfterHeader = null;
+                    boolean retrySameCandidate = false;
 
                     final boolean isCf = GemmaPageReader.PROVIDER_CF.equals(cand.provider);
                     final boolean isGemma = GemmaPageReader.PROVIDER_GEMMA.equals(cand.provider);
@@ -1907,7 +1909,17 @@ public final class GemmaLiveTalkController {
                                     }
                                 } else {
                                     lastHttpErrorCode = mockResp.statusCode;
-                                    GemmaPageReader.markSlotRateLimited(cand, mockResp.statusCode, retryAfterHeader);
+                                    String mockErr = mockResp.bodyOrSseLines != null ? mockResp.bodyOrSseLines : "";
+                                    if (GemmaPageReader.isRateLimitOrQuotaError(mockResp.statusCode, mockErr)) {
+                                        GemmaPageReader.markSlotRateLimited(cand, mockResp.statusCode, retryAfterHeader);
+                                    } else {
+                                        cand.quota.rollbackDispatch(estLiveTokens);
+                                        if (!isCf || cIdx + 1 >= candidates.size()) {
+                                            retrySameCandidate = true;
+                                        } else {
+                                            GemmaPageReader.markSlotRateLimited(cand, mockResp.statusCode, retryAfterHeader);
+                                        }
+                                    }
                                 }
                             } else {
                                 Request.Builder rb = new Request.Builder()
@@ -1966,15 +1978,39 @@ public final class GemmaLiveTalkController {
                                                 }
                                             }
                                         }
+                                        if (!combinedCancel.isCancelled()
+                                                && sanitizeSpokenReplyChunk(rawModelAccum.toString()).isEmpty()
+                                                && clauseCounter == 0) {
+                                            cand.quota.rollbackDispatch(estLiveTokens);
+                                            if (!isCf || cIdx + 1 >= candidates.size()) {
+                                                retrySameCandidate = true;
+                                            }
+                                        }
                                     } else {
                                         lastHttpErrorCode = resp.code();
-                                        GemmaPageReader.markSlotRateLimited(cand, lastHttpErrorCode, retryAfterHeader);
                                         String errBody = resp.body() != null ? resp.body().string() : "";
-                                        LOG.d("GemmaLiveTalk failover " + cand.modelId + " HTTP " + lastHttpErrorCode
-                                                + " (wave " + wave + "): " + errBody);
+                                        if (GemmaPageReader.isRateLimitOrQuotaError(lastHttpErrorCode, errBody)) {
+                                            GemmaPageReader.markSlotRateLimited(cand, lastHttpErrorCode, retryAfterHeader);
+                                            LOG.d("GemmaLiveTalk rate-limit failover " + cand.modelId + " HTTP "
+                                                    + lastHttpErrorCode + " (wave " + wave + "): " + errBody);
+                                        } else {
+                                            cand.quota.rollbackDispatch(estLiveTokens);
+                                            if (!isCf || cIdx + 1 >= candidates.size()) {
+                                                retrySameCandidate = true;
+                                                LOG.d("GemmaLiveTalk transient HTTP " + lastHttpErrorCode
+                                                        + " — retrying same model " + cand.modelId + ": " + errBody);
+                                            } else {
+                                                GemmaPageReader.markSlotRateLimited(cand, lastHttpErrorCode, retryAfterHeader);
+                                            }
+                                        }
                                     }
                                 } catch (Throwable netErr) {
-                                    GemmaPageReader.markSlotRateLimited(cand, 503, null);
+                                    cand.quota.rollbackDispatch(estLiveTokens);
+                                    if (clauseCounter == 0 && (!isCf || cIdx + 1 >= candidates.size())) {
+                                        retrySameCandidate = true;
+                                    } else if (isCf) {
+                                        GemmaPageReader.markSlotRateLimited(cand, 503, null);
+                                    }
                                     LOG.e(netErr, "GemmaLiveTalk stream error " + cand.modelId + " wave " + wave);
                                 }
                             }
@@ -1990,6 +2026,20 @@ public final class GemmaLiveTalkController {
                         gotReply = true;
                         break;
                     }
+                    if (retrySameCandidate && !combinedCancel.isCancelled()) {
+                        sameModelRetryAttempt++;
+                        postStatus(State.THINKING, activeRuLocale
+                                ? ("“" + userUtterance + "” · повтор " + modelBrand + " (#" + sameModelRetryAttempt + ")…")
+                                : ("“" + userUtterance + "” · retrying " + modelBrand + " (#" + sameModelRetryAttempt + ")…"));
+                        try {
+                            GemmaPageReader.sleepRetryBackoff(sameModelRetryAttempt, lastRetryAfterHeader, combinedCancel);
+                        } catch (GemmaPageReader.CancelledException cancelledEx) {
+                            break;
+                        }
+                        cIdx--;
+                        continue;
+                    }
+                    sameModelRetryAttempt = 0;
                 }
 
                 if (gotReply || combinedCancel.isCancelled()) {

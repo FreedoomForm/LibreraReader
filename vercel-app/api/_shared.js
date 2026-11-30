@@ -267,6 +267,28 @@ export async function verifyAdminRequest(request) {
 
 // ==================== PURE RATE-LIMIT TRACKER & ROUTER ====================
 
+export function isRateLimitError(status, errText = "") {
+  if (status === 429 || status === 401 || status === 403) return true;
+  const low = String(errText || "").toLowerCase();
+  return (
+    low.includes("resource_exhausted") ||
+    low.includes("rate_limit") ||
+    low.includes("ratelimit") ||
+    low.includes("rate limit") ||
+    low.includes("quota") ||
+    low.includes("too many requests") ||
+    low.includes("insufficient_quota") ||
+    low.includes('"1302"') ||
+    low.includes(":1302") ||
+    low.includes('"1303"') ||
+    low.includes(":1303") ||
+    low.includes('"1305"') ||
+    low.includes(":1305") ||
+    low.includes('"1113"') ||
+    low.includes(":1113")
+  );
+}
+
 export function getSlot(slotId) {
   const now = Date.now();
   const min = Math.floor(now / 60000);

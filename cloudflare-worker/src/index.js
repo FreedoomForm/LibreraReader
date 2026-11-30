@@ -403,6 +403,28 @@ async function handleRouteStream(request, env, ctx) {
   let lastStatus = 503;
   let lastErrText = "All upstream candidates exhausted";
 
+  const isRateLimitErr = (status, txt) => {
+    if (status === 429 || status === 401 || status === 403) return true;
+    const low = String(txt || "").toLowerCase();
+    return (
+      low.includes("resource_exhausted") ||
+      low.includes("rate_limit") ||
+      low.includes("ratelimit") ||
+      low.includes("rate limit") ||
+      low.includes("quota") ||
+      low.includes("too many requests") ||
+      low.includes("insufficient_quota") ||
+      low.includes('"1302"') ||
+      low.includes(":1302") ||
+      low.includes('"1303"') ||
+      low.includes(":1303") ||
+      low.includes('"1305"') ||
+      low.includes(":1305") ||
+      low.includes('"1113"') ||
+      low.includes(":1113")
+    );
+  };
+
   for (let i = 0; i < plan.length; i++) {
     const cand = plan[i];
     const st = cand.st;
@@ -429,57 +451,76 @@ async function handleRouteStream(request, env, ctx) {
       payloadStr = buildZaiRequestJson(reqSpec);
     }
 
-    try {
-      st.reqs += 1;
-      st.tokens += estTokens;
-      st.dayReqs += 1;
+    let rateLimited = false;
+    for (let sameTry = 0; sameTry < 4; sameTry++) {
+      if (sameTry > 0) {
+        await new Promise((r) => setTimeout(r, 1200 * sameTry));
+      }
+      try {
+        st.reqs += 1;
+        st.tokens += estTokens;
+        st.dayReqs += 1;
 
-      const upstreamResp = await fetch(upstreamUrl, {
-        method: "POST",
-        headers,
-        body: payloadStr,
-      });
-
-      if (upstreamResp.ok && upstreamResp.body) {
-        st.totalOk += 1;
-        st.lastErr = "";
-        if (cand.model === GEMMA_26B) isolateMetrics.stats.gemma26bServed++;
-        else if (cand.model === GEMMA_31B) isolateMetrics.stats.gemma31bServed++;
-        else isolateMetrics.stats.glmFallbackServed++;
-
-        if (i > 0) isolateMetrics.stats.failoverEvents++;
-
-        return new Response(upstreamResp.body, {
-          status: 200,
-          headers: {
-            "Content-Type": "text/event-stream; charset=utf-8",
-            "Cache-Control": "no-store",
-            "X-Routed-Model": cand.model,
-            "X-Routed-Provider": cand.provider,
-          },
+        const upstreamResp = await fetch(upstreamUrl, {
+          method: "POST",
+          headers,
+          body: payloadStr,
         });
-      }
 
-      lastStatus = upstreamResp.status;
-      const errSnippet = (await upstreamResp.text()).slice(0, 260);
-      lastErrText = `HTTP ${lastStatus} on ${cand.model}: ${errSnippet}`;
-      st.lastErr = lastErrText;
+        if (upstreamResp.ok && upstreamResp.body) {
+          st.totalOk += 1;
+          st.lastErr = "";
+          if (cand.model === GEMMA_26B) isolateMetrics.stats.gemma26bServed++;
+          else if (cand.model === GEMMA_31B) isolateMetrics.stats.gemma31bServed++;
+          else isolateMetrics.stats.glmFallbackServed++;
 
-      if (lastStatus === 429 || lastStatus === 503 || lastStatus === 500) {
-        st.total429 += 1;
-        const cdSec = parseRetryAfterSec(upstreamResp, cfg.cooldown429Sec);
-        st.cooldownUntilMs = Date.now() + cdSec * 1000;
-      } else if (lastStatus === 401 || lastStatus === 403) {
-        st.cooldownUntilMs = Date.now() + 600 * 1000;
+          if (i > 0) isolateMetrics.stats.failoverEvents++;
+
+          return new Response(upstreamResp.body, {
+            status: 200,
+            headers: {
+              "Content-Type": "text/event-stream; charset=utf-8",
+              "Cache-Control": "no-store",
+              "X-Routed-Model": cand.model,
+              "X-Routed-Provider": cand.provider,
+            },
+          });
+        }
+
+        lastStatus = upstreamResp.status;
+        const errSnippet = (await upstreamResp.text()).slice(0, 260);
+        lastErrText = `HTTP ${lastStatus} on ${cand.model}: ${errSnippet}`;
+        st.lastErr = lastErrText;
+
+        if (isRateLimitErr(lastStatus, errSnippet)) {
+          st.total429 += 1;
+          const cdSec = (lastStatus === 401 || lastStatus === 403)
+            ? 600
+            : parseRetryAfterSec(upstreamResp, cfg.cooldown429Sec);
+          st.cooldownUntilMs = Date.now() + cdSec * 1000;
+          rateLimited = true;
+          break;
+        }
+
+        st.reqs = Math.max(0, st.reqs - 1);
+        st.tokens = Math.max(0, st.tokens - estTokens);
+        st.dayReqs = Math.max(0, st.dayReqs - 1);
+      } catch (netErr) {
+        st.reqs = Math.max(0, st.reqs - 1);
+        st.tokens = Math.max(0, st.tokens - estTokens);
+        st.dayReqs = Math.max(0, st.dayReqs - 1);
+        lastStatus = 503;
+        lastErrText = `${cand.model} network error: ${netErr && netErr.message ? netErr.message : String(netErr)}`;
+        st.lastErr = lastErrText;
       }
-    } catch (netErr) {
-      lastErrText = `${cand.model} network error: ${netErr && netErr.message ? netErr.message : String(netErr)}`;
-      st.lastErr = lastErrText;
-      st.cooldownUntilMs = Date.now() + 15000;
+    }
+
+    if (!rateLimited) {
+      return jsonResp({ error: lastErrText, retryable: true, rateLimited: false }, lastStatus === 200 ? 503 : lastStatus);
     }
   }
 
-  return jsonResp({ error: lastErrText, retryable: true }, lastStatus === 200 ? 503 : lastStatus);
+  return jsonResp({ error: lastErrText, retryable: true, rateLimited: true }, lastStatus === 200 ? 429 : lastStatus);
 }
 
 async function saveStreamToKvIfValid(kv, key, readableStream) {
