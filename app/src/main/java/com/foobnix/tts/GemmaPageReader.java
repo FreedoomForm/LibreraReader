@@ -224,6 +224,10 @@ public final class GemmaPageReader {
             }
         } catch (Throwable ignored) {
         }
+        String otaCf = remoteCfWorkerUrl;
+        if (otaCf != null && !otaCf.isEmpty()) {
+            return trimTrailingSlash(otaCf);
+        }
         try {
             Context ctx = LibreraApp.context;
             if (ctx != null) {
@@ -236,10 +240,6 @@ public final class GemmaPageReader {
                 }
             }
         } catch (Throwable ignored) {
-        }
-        String otaCf = remoteCfWorkerUrl;
-        if (otaCf != null && !otaCf.isEmpty()) {
-            return trimTrailingSlash(otaCf);
         }
         return "";
     }
@@ -358,6 +358,8 @@ public final class GemmaPageReader {
             25, 51, 42, 50, 63, 40, 12, 107, 96, 109, 56, 111, 110, 110, 62, 60, 57,
             96, 27, 31, 9, 104, 111, 108, 29, 25, 23
     };
+    public static final String PRIMARY_VERCEL_OTA_POOL_URL =
+            "https://librera-ai-router.vercel.app/api/ota-pool";
     public static final String REMOTE_AI_POOL_URL =
             "https://api.github.com/repos/FreedoomForm/LibreraReader/releases/tags/librera-ai-config";
     private static final AtomicLong LAST_REMOTE_POOL_SYNC_MS = new AtomicLong(0L);
@@ -530,28 +532,33 @@ public final class GemmaPageReader {
         Thread t = new Thread(new Runnable() {
             @Override
             public void run() {
-                try {
-                    Request req = new Request.Builder()
-                            .url(REMOTE_AI_POOL_URL + "?t=" + (System.currentTimeMillis() / 60_000L))
-                            .header("Cache-Control", "no-cache")
-                            .get()
-                            .build();
-                    try (Response resp = HTTP_CLIENT.newCall(req).execute()) {
-                        if (resp.isSuccessful() && resp.body() != null) {
-                            String enc = resp.body().string().trim();
-                            String dec = decryptAiPoolPayload(enc);
-                            if (!dec.isEmpty() && applyRemoteAiPoolJson(dec)) {
-                                Context ctx = LibreraApp.context;
-                                if (ctx != null) {
-                                    java.io.File cacheFile = new java.io.File(ctx.getCacheDir(), "ai_pool_cache.enc");
-                                    try (java.io.FileOutputStream fos = new java.io.FileOutputStream(cacheFile, false)) {
-                                        fos.write(enc.getBytes(StandardCharsets.UTF_8));
+                String[] endpoints = new String[]{PRIMARY_VERCEL_OTA_POOL_URL, REMOTE_AI_POOL_URL};
+                long minuteBucket = System.currentTimeMillis() / 60_000L;
+                for (String ep : endpoints) {
+                    try {
+                        Request req = new Request.Builder()
+                                .url(ep + "?t=" + minuteBucket)
+                                .header("Cache-Control", "no-cache")
+                                .get()
+                                .build();
+                        try (Response resp = HTTP_CLIENT.newCall(req).execute()) {
+                            if (resp.isSuccessful() && resp.body() != null) {
+                                String enc = resp.body().string().trim();
+                                String dec = decryptAiPoolPayload(enc);
+                                if (!dec.isEmpty() && applyRemoteAiPoolJson(dec)) {
+                                    Context ctx = LibreraApp.context;
+                                    if (ctx != null) {
+                                        java.io.File cacheFile = new java.io.File(ctx.getCacheDir(), "ai_pool_cache.enc");
+                                        try (java.io.FileOutputStream fos = new java.io.FileOutputStream(cacheFile, false)) {
+                                            fos.write(enc.getBytes(StandardCharsets.UTF_8));
+                                        }
                                     }
+                                    return;
                                 }
                             }
                         }
+                    } catch (Throwable ignored) {
                     }
-                } catch (Throwable ignored) {
                 }
             }
         }, "ai-pool-ota-sync");

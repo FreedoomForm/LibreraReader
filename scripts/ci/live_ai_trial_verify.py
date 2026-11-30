@@ -509,6 +509,42 @@ def _run_trials(report: dict):
         f"Smart Router cascade guarantee failed — zero live models answered: {report}"
     )
 
+    # 3. Verify LIVE Deployed Vercel + Cloudflare Bridge Smart Router Website (`https://librera-ai-router.vercel.app`)!
+    vercel_base = "https://librera-ai-router.vercel.app"
+    ui_html = urllib.request.urlopen(urllib.request.Request(vercel_base + "/", headers={"User-Agent": "librera-ci"}), timeout=20).read().decode("utf-8", "replace")
+    assert "Librera Smart AI" in ui_html, f"Expected Librera Smart AI dashboard HTML on {vercel_base}/"
+
+    health_json = json.loads(urllib.request.urlopen(urllib.request.Request(vercel_base + "/health", headers={"User-Agent": "librera-ci"}), timeout=20).read().decode("utf-8"))
+    assert health_json.get("ok") is True and health_json.get("service") == "librera-smart-ai-router", f"Unexpected /health: {health_json}"
+
+    ota_json = json.loads(urllib.request.urlopen(urllib.request.Request(vercel_base + "/api/ota-pool", headers={"User-Agent": "librera-ci"}), timeout=20).read().decode("utf-8"))
+    assert str(ota_json.get("body", "")).startswith("LBR1."), f"Expected encrypted LBR1 OTA pool on /api/ota-pool"
+
+    route_req = urllib.request.Request(
+        vercel_base + "/v1/route",
+        data=json.dumps({
+            "mode": "page",
+            "gemmaPrompt": 'Return RAW JSON ONLY: {"languageCode":"ru","recommendedVoice":"ru-RU-DmitryNeural","segments":[{"id":"P1","kind":"text","text":"Проверка шлюза прошла успешно."}]}',
+            "zaiSystemPrompt": "Return RAW JSON ONLY.",
+            "zaiUserPrompt": '{"languageCode":"ru","recommendedVoice":"ru-RU-DmitryNeural","segments":[{"id":"P1","kind":"text","text":"Проверка шлюза прошла успешно."}]}',
+            "zaiEnableThinking": False,
+        }).encode("utf-8"),
+        headers={"Content-Type": "application/json", "Accept": "text/event-stream", "User-Agent": "librera-ci"},
+        method="POST",
+    )
+    with urllib.request.urlopen(route_req, timeout=45) as r_sse:
+        routed_model = r_sse.headers.get("X-Routed-Model", "")
+        sse_body = r_sse.read().decode("utf-8", "replace")
+    assert "data:" in sse_body, f"Expected SSE stream from {vercel_base}/v1/route, got: {sse_body[:200]}"
+    report["vercelRouterLive"] = {
+        "url": vercel_base,
+        "healthOk": True,
+        "otaEncryptedOk": True,
+        "routedModel": routed_model,
+        "sseBytes": len(sse_body),
+    }
+    print("Vercel Smart Router Live Trial:", json.dumps(report["vercelRouterLive"], ensure_ascii=False))
+
 
 def main():
     report = {"gemmaTrials": [], "gemmaVisionTrial": None, "zaiTrials": [], "error": None}
