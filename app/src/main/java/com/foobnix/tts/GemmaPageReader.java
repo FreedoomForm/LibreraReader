@@ -2338,8 +2338,8 @@ public final class GemmaPageReader {
                         throw new CancelledException();
                     }
                     UpstreamCandidate cand = candidates.get(cIdx);
-                    if (!cand.sid.equals(trackedSid)) {
-                        trackedSid = cand.sid;
+                    if (!cand.slotId.equals(trackedSid)) {
+                        trackedSid = cand.slotId;
                         trackedSinceMs = System.currentTimeMillis();
                     }
                     boolean retrySameCandidate = false;
