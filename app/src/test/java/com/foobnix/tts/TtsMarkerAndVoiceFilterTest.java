@@ -1907,7 +1907,39 @@ public class TtsMarkerAndVoiceFilterTest {
             assertFalse("Residual .0 decimal or ^ must never reach Edge TTS", expandedMath.contains("5.0") || expandedMath.contains("^"));
             assertTrue(expandedMath.contains("5 метров"));
             assertTrue(expandedMath.contains("е равно эм це в квадрате"));
+
+            // 5. Verify AES-256-GCM OTA Cloud Key Pool round-trip & dynamic multi-key / Cloudflare URL sync!
+            org.json.JSONObject poolPayload = new org.json.JSONObject()
+                    .put("version", 1)
+                    .put("routingStrategy", "balanced")
+                    .put("cfWorkerUrl", "https://librera-ota-router.example.workers.dev/")
+                    .put("googleKeys", new org.json.JSONArray()
+                            .put("AIzaSyOtaTestPoolKeyOne111111111111111")
+                            .put("AIzaSyOtaTestPoolKeyTwo222222222222222"))
+                    .put("zaiKeys", new org.json.JSONArray()
+                            .put("otaZaiKey999.secretPartAbc"));
+            String encryptedEnvelope = GemmaPageReader.encryptAiPoolJson(poolPayload.toString());
+            assertTrue(encryptedEnvelope.startsWith("LBR1."));
+            assertFalse("Plaintext API keys must NEVER appear in AES-256-GCM envelope",
+                    encryptedEnvelope.contains("AIzaSyOtaTestPoolKeyOne"));
+            String decryptedJson = GemmaPageReader.decryptAiPoolPayload(encryptedEnvelope);
+            assertTrue(GemmaPageReader.applyRemoteAiPoolJson(decryptedJson));
+            assertEquals("https://librera-ota-router.example.workers.dev",
+                    GemmaPageReader.getEffectiveCloudflareRouterUrl());
+            List<String> syncedGemmaKeys = GemmaPageReader.getAllUsableGemmaApiKeys(null);
+            assertTrue(syncedGemmaKeys.contains("AIzaSyOtaTestPoolKeyOne111111111111111"));
+            assertTrue(syncedGemmaKeys.contains("AIzaSyOtaTestPoolKeyTwo222222222222222"));
+            assertTrue(GemmaPageReader.getAllUsableZaiApiKeys(null).contains("otaZaiKey999.secretPartAbc"));
+
+            // Verify byte-for-byte AES-256-GCM interop with Node.js Web Admin Server + GitHub Releases API JSON wrapper!
+            String nodeGhApiJson = "{\"tag_name\":\"librera-ai-config\",\"body\":\"LBR1.NF5UwP9kxCHCQ/u1u2Es/3xpwmMU0Qr23N+rpM0tknOrti6lkjWEWm8A0AvwYkAU1CMiBct1exnHGlvFgxRJkwuBo3v4/LPFYE/XY5pYdHsFAuv9RafaXwPnIcKjOPwPl6cCoXY70yOGB6S1/QL01ukSvBKvOObgbHjRCOync8MwaqVEGd7U5JRLv4n69St0ySQMTO7sYp7sdp64BleKOOVP/fyCIXhVH3BNBFqWxk2HJTugLzpdmg5o3dRGBV2CDTqofMd4SEo=\"}";
+            String nodeDecrypted = GemmaPageReader.decryptAiPoolPayload(nodeGhApiJson);
+            assertTrue("Android Java AES-256-GCM must decrypt Node.js Admin UI envelope inside GitHub API JSON",
+                    GemmaPageReader.applyRemoteAiPoolJson(nodeDecrypted));
+            assertTrue(GemmaPageReader.getAllUsableGemmaApiKeys(null)
+                    .contains("AIzaSyNodeToJavaInteropKey3333333333333"));
         } finally {
+            GemmaPageReader.resetRemoteAiPoolForTests();
             com.foobnix.model.AppState.get().cfRouterUrl = "";
             GemmaPageReader.setActiveProvider(com.foobnix.model.AppState.AI_PROVIDER_AUTO);
             GemmaPageReader.testTransportOverride = null;

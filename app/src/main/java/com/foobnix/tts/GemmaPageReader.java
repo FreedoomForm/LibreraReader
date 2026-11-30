@@ -237,6 +237,10 @@ public final class GemmaPageReader {
             }
         } catch (Throwable ignored) {
         }
+        String otaCf = remoteCfWorkerUrl;
+        if (otaCf != null && !otaCf.isEmpty()) {
+            return trimTrailingSlash(otaCf);
+        }
         return "";
     }
 
@@ -348,6 +352,213 @@ public final class GemmaPageReader {
             19, 24, 31, 9, 5, 48, 49, 48, 46, 42, 20, 14, 0, 41, 18, 59, 53, 0, 55, 49
     };
 
+    // XOR-0x5a encoded seed for AES-256-GCM OTA Cloud Key Pool ("LBR1.<base64(iv12+ct+tag16)>")
+    private static final byte[] EMBEDDED_POOL_CIPHER_SEED = new byte[]{
+            22, 51, 56, 40, 63, 40, 59, 9, 55, 59, 40, 46, 27, 51, 10, 53, 53, 54,
+            25, 51, 42, 50, 63, 40, 12, 107, 96, 109, 56, 111, 110, 110, 62, 60, 57,
+            96, 27, 31, 9, 104, 111, 108, 29, 25, 23
+    };
+    public static final String REMOTE_AI_POOL_URL =
+            "https://api.github.com/repos/FreedoomForm/LibreraReader/releases/tags/librera-ai-config";
+    private static final AtomicLong LAST_REMOTE_POOL_SYNC_MS = new AtomicLong(0L);
+    private static volatile boolean localPoolCacheLoaded = false;
+    private static volatile List<String> remoteGoogleKeys = Collections.emptyList();
+    private static volatile List<String> remoteZaiKeys = Collections.emptyList();
+    private static volatile Set<String> remoteDisabledKeys = Collections.emptySet();
+    private static volatile String remoteCfWorkerUrl = "";
+    private static volatile String remoteRoutingStrategy = "26b_then_31b";
+
+    static void resetRemoteAiPoolForTests() {
+        remoteGoogleKeys = Collections.emptyList();
+        remoteZaiKeys = Collections.emptyList();
+        remoteDisabledKeys = Collections.emptySet();
+        remoteCfWorkerUrl = "";
+        remoteRoutingStrategy = "26b_then_31b";
+        LAST_REMOTE_POOL_SYNC_MS.set(0L);
+    }
+
+    private static byte[] derivePoolAes256Key() throws Exception {
+        String seed = decodeXorKey(EMBEDDED_POOL_CIPHER_SEED);
+        java.security.MessageDigest sha = java.security.MessageDigest.getInstance("SHA-256");
+        return sha.digest(seed.getBytes(StandardCharsets.UTF_8));
+    }
+
+    private static byte[] decodeBase64Compat(String b64) {
+        if (b64 == null || b64.isEmpty()) return new byte[0];
+        try {
+            byte[] out = Base64.decode(b64, Base64.DEFAULT);
+            if (out != null && out.length > 0) return out;
+        } catch (Throwable ignored) {
+        }
+        try {
+            return java.util.Base64.getMimeDecoder().decode(b64);
+        } catch (Throwable ignored) {
+            return new byte[0];
+        }
+    }
+
+    public static String encryptAiPoolJson(String plainJson) {
+        try {
+            byte[] keyBytes = derivePoolAes256Key();
+            byte[] iv = new byte[12];
+            new java.security.SecureRandom().nextBytes(iv);
+            javax.crypto.Cipher cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding");
+            cipher.init(
+                    javax.crypto.Cipher.ENCRYPT_MODE,
+                    new javax.crypto.spec.SecretKeySpec(keyBytes, "AES"),
+                    new javax.crypto.spec.GCMParameterSpec(128, iv));
+            byte[] ct = cipher.doFinal(plainJson.getBytes(StandardCharsets.UTF_8));
+            byte[] combined = new byte[iv.length + ct.length];
+            System.arraycopy(iv, 0, combined, 0, iv.length);
+            System.arraycopy(ct, 0, combined, iv.length, ct.length);
+            return "LBR1." + encodeBase64NoWrap(combined);
+        } catch (Exception e) {
+            throw new IllegalStateException("Failed to encrypt AI pool JSON", e);
+        }
+    }
+
+    public static String decryptAiPoolPayload(String envelope) {
+        if (envelope == null) return "";
+        String trimmed = envelope.trim();
+        if (trimmed.startsWith("{")) {
+            try {
+                trimmed = new JSONObject(trimmed).optString("body", "").trim();
+            } catch (Throwable ignored) {
+            }
+        }
+        int marker = trimmed.indexOf("LBR1.");
+        if (marker > 0) {
+            trimmed = trimmed.substring(marker).trim();
+        }
+        if (!trimmed.startsWith("LBR1.")) return "";
+        String b64Part = trimmed.substring(5).trim();
+        int ws = 0;
+        while (ws < b64Part.length() && !Character.isWhitespace(b64Part.charAt(ws)) && b64Part.charAt(ws) != '"') {
+            ws++;
+        }
+        b64Part = b64Part.substring(0, ws);
+        try {
+            byte[] combined = decodeBase64Compat(b64Part);
+            if (combined.length < 12 + 16 + 2) return "";
+            byte[] iv = new byte[12];
+            byte[] ct = new byte[combined.length - 12];
+            System.arraycopy(combined, 0, iv, 0, 12);
+            System.arraycopy(combined, 12, ct, 0, ct.length);
+            javax.crypto.Cipher cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding");
+            cipher.init(
+                    javax.crypto.Cipher.DECRYPT_MODE,
+                    new javax.crypto.spec.SecretKeySpec(derivePoolAes256Key(), "AES"),
+                    new javax.crypto.spec.GCMParameterSpec(128, iv));
+            byte[] plain = cipher.doFinal(ct);
+            return new String(plain, StandardCharsets.UTF_8);
+        } catch (Throwable t) {
+            return "";
+        }
+    }
+
+    public static boolean applyRemoteAiPoolJson(String json) {
+        if (json == null || json.trim().isEmpty()) return false;
+        try {
+            JSONObject obj = new JSONObject(json);
+            List<String> gList = new ArrayList<String>();
+            JSONArray gArr = obj.optJSONArray("googleKeys");
+            if (gArr != null) {
+                for (int i = 0; i < gArr.length(); i++) {
+                    String k = gArr.optString(i, "").trim();
+                    if (isUsableGemmaKey(k)) gList.add(k);
+                }
+            }
+            List<String> zList = new ArrayList<String>();
+            JSONArray zArr = obj.optJSONArray("zaiKeys");
+            if (zArr != null) {
+                for (int i = 0; i < zArr.length(); i++) {
+                    String k = zArr.optString(i, "").trim();
+                    if (isUsableZaiKey(k)) zList.add(k);
+                }
+            }
+            Set<String> dis = new HashSet<String>();
+            JSONArray dArr = obj.optJSONArray("disabledKeys");
+            if (dArr != null) {
+                for (int i = 0; i < dArr.length(); i++) {
+                    String k = dArr.optString(i, "").trim();
+                    if (!k.isEmpty()) dis.add(k);
+                }
+            }
+            String cf = trimTrailingSlash(obj.optString("cfWorkerUrl", ""));
+            if (!cf.startsWith("https://") && !cf.startsWith("http://")) {
+                cf = "";
+            }
+            String strat = obj.optString("routingStrategy", "26b_then_31b").trim();
+            if (strat.isEmpty()) strat = "26b_then_31b";
+
+            remoteGoogleKeys = Collections.unmodifiableList(gList);
+            remoteZaiKeys = Collections.unmodifiableList(zList);
+            remoteDisabledKeys = Collections.unmodifiableSet(dis);
+            remoteCfWorkerUrl = cf;
+            remoteRoutingStrategy = strat;
+            return true;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private static void ensureLocalPoolCacheLoadedOnce() {
+        if (localPoolCacheLoaded || testTransportOverride != null) return;
+        localPoolCacheLoaded = true;
+        try {
+            Context ctx = LibreraApp.context;
+            if (ctx == null) return;
+            java.io.File cacheFile = new java.io.File(ctx.getCacheDir(), "ai_pool_cache.enc");
+            if (!cacheFile.exists() || !cacheFile.canRead()) return;
+            String enc = readKeyFileIfPresent(new String[]{cacheFile.getAbsolutePath()});
+            String dec = decryptAiPoolPayload(enc);
+            if (!dec.isEmpty()) {
+                applyRemoteAiPoolJson(dec);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    public static void syncRemoteAiPoolAsync() {
+        if (testTransportOverride != null) return;
+        ensureLocalPoolCacheLoadedOnce();
+        long now = System.currentTimeMillis();
+        long prev = LAST_REMOTE_POOL_SYNC_MS.get();
+        if (now - prev < 180_000L || !LAST_REMOTE_POOL_SYNC_MS.compareAndSet(prev, now)) {
+            return;
+        }
+        Thread t = new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    Request req = new Request.Builder()
+                            .url(REMOTE_AI_POOL_URL + "?t=" + (System.currentTimeMillis() / 60_000L))
+                            .header("Cache-Control", "no-cache")
+                            .get()
+                            .build();
+                    try (Response resp = HTTP_CLIENT.newCall(req).execute()) {
+                        if (resp.isSuccessful() && resp.body() != null) {
+                            String enc = resp.body().string().trim();
+                            String dec = decryptAiPoolPayload(enc);
+                            if (!dec.isEmpty() && applyRemoteAiPoolJson(dec)) {
+                                Context ctx = LibreraApp.context;
+                                if (ctx != null) {
+                                    java.io.File cacheFile = new java.io.File(ctx.getCacheDir(), "ai_pool_cache.enc");
+                                    try (java.io.FileOutputStream fos = new java.io.FileOutputStream(cacheFile, false)) {
+                                        fos.write(enc.getBytes(StandardCharsets.UTF_8));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+        }, "ai-pool-ota-sync");
+        t.setDaemon(true);
+        t.start();
+    }
+
     static boolean isUsableZaiKey(String candidate) {
         if (candidate == null) {
             return false;
@@ -406,8 +617,12 @@ public final class GemmaPageReader {
     }
 
     public static List<String> getAllUsableGemmaApiKeys(String explicitHint) {
+        ensureLocalPoolCacheLoadedOnce();
         LinkedHashSet<String> set = new LinkedHashSet<String>();
         collectKeysInto(set, explicitHint, true);
+        for (String rk : remoteGoogleKeys) {
+            if (isUsableGemmaKey(rk)) set.add(rk);
+        }
         try {
             collectKeysInto(set, AppState.get().geminiApiKey, true);
         } catch (Throwable ignored) {
@@ -420,13 +635,27 @@ public final class GemmaPageReader {
                 "/sdcard/gemini_key.txt",
                 "/storage/emulated/0/gemini_key.txt"
         }), true);
-        collectKeysInto(set, decodeXorKey(EMBEDDED_GEMMA_KEY_BYTES), true);
+        String embedded = decodeXorKey(EMBEDDED_GEMMA_KEY_BYTES);
+        if (!remoteDisabledKeys.contains(embedded) || set.isEmpty()) {
+            collectKeysInto(set, embedded, true);
+        }
+        if (set.size() > 1 && !remoteDisabledKeys.isEmpty()) {
+            List<String> filtered = new ArrayList<String>();
+            for (String k : set) {
+                if (!remoteDisabledKeys.contains(k)) filtered.add(k);
+            }
+            if (!filtered.isEmpty()) return filtered;
+        }
         return new ArrayList<String>(set);
     }
 
     public static List<String> getAllUsableZaiApiKeys(String explicitHint) {
+        ensureLocalPoolCacheLoadedOnce();
         LinkedHashSet<String> set = new LinkedHashSet<String>();
         collectKeysInto(set, explicitHint, false);
+        for (String rk : remoteZaiKeys) {
+            if (isUsableZaiKey(rk)) set.add(rk);
+        }
         try {
             collectKeysInto(set, AppState.get().zaiApiKey, false);
             collectKeysInto(set, AppState.get().geminiApiKey, false);
@@ -440,7 +669,17 @@ public final class GemmaPageReader {
                 "/sdcard/zai_key.txt",
                 "/storage/emulated/0/zai_key.txt"
         }), false);
-        collectKeysInto(set, decodeXorKey(EMBEDDED_ZAI_KEY_BYTES), false);
+        String embedded = decodeXorKey(EMBEDDED_ZAI_KEY_BYTES);
+        if (!remoteDisabledKeys.contains(embedded) || set.isEmpty()) {
+            collectKeysInto(set, embedded, false);
+        }
+        if (set.size() > 1 && !remoteDisabledKeys.isEmpty()) {
+            List<String> filtered = new ArrayList<String>();
+            for (String k : set) {
+                if (!remoteDisabledKeys.contains(k)) filtered.add(k);
+            }
+            if (!filtered.isEmpty()) return filtered;
+        }
         return new ArrayList<String>(set);
     }
 
@@ -594,6 +833,7 @@ public final class GemmaPageReader {
      *      4. Z.ai `glm-4.6v-flash` fallback keys
      */
     static List<UpstreamCandidate> buildRoutePlan(String explicitKeyHint, int estimatedInputTokens) {
+        syncRemoteAiPoolAsync();
         final long now = System.currentTimeMillis();
         final String mode = getActiveProvider();
         final List<UpstreamCandidate> plan = new ArrayList<UpstreamCandidate>();
@@ -641,8 +881,16 @@ public final class GemmaPageReader {
                 int curTok = st.currentTokens(now);
                 int curReq = st.currentReqs(now);
                 double tpmRatio = (double) curTok / (double) GEMMA_TPM_SOFT_LIMIT;
-                // Prefer fast, ultra-reliable MoE 26B first while under ~5,000 TPM; seamlessly overflow into 31B (+15K TPM)!
-                double score = tpmRatio + (mIdx == 1 ? 0.35 : 0.0) + (i * 0.001);
+                double modelBias = 0.0;
+                String strat = remoteRoutingStrategy;
+                if ("31b_then_26b".equals(strat)) {
+                    modelBias = (mIdx == 0 ? 0.35 : 0.0);
+                } else if ("balanced".equals(strat)) {
+                    modelBias = (mIdx == 1 ? 0.02 : 0.0);
+                } else {
+                    modelBias = (mIdx == 1 ? 0.35 : 0.0);
+                }
+                double score = tpmRatio + modelBias + (i * 0.001);
                 String streamUrl = GEMMA_BASE_MODELS_URL + m + ":streamGenerateContent?alt=sse";
                 String syncUrl = GEMMA_BASE_MODELS_URL + m + ":generateContent";
                 UpstreamCandidate cand = new UpstreamCandidate(sid, PROVIDER_GEMMA, m, k, streamUrl, syncUrl, score, st);
@@ -847,6 +1095,7 @@ public final class GemmaPageReader {
         if (testTransportOverride != null) {
             return;
         }
+        syncRemoteAiPoolAsync();
         final String cfUrl = getEffectiveCloudflareRouterUrl();
         final boolean zaiOnly = isZaiProviderActive();
         final String key = zaiOnly ? getEffectiveZaiApiKey() : getEffectiveGemmaApiKey();
