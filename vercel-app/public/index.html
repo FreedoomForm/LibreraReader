@@ -1,0 +1,660 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Librera Smart AI — Панель маршрутизатора (Vercel + Cloudflare Workers)</title>
+  <style>
+    :root {
+      --bg: #0b0e14;
+      --surface: #131824;
+      --surface2: #1a2132;
+      --border: #273149;
+      --text: #eef2fb;
+      --muted: #94a0b8;
+      --accent: #5b82ff;
+      --accent-hover: #7395ff;
+      --cf: #f6821f;
+      --ok: #34d399;
+      --warn: #fbbf24;
+      --err: #f87171;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif;
+      background: radial-gradient(circle at 15% 0%, #162038 0%, var(--bg) 48%);
+      color: var(--text);
+      min-height: 100vh;
+      line-height: 1.5;
+    }
+    .container { max-width: 1040px; margin: 0 auto; padding: 28px 18px 72px; }
+    .topbar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 14px;
+      flex-wrap: wrap;
+      margin-bottom: 22px;
+      padding-bottom: 16px;
+      border-bottom: 1px solid var(--border);
+    }
+    .brand { display: flex; align-items: center; gap: 12px; }
+    .logo {
+      width: 40px; height: 40px; border-radius: 12px;
+      background: linear-gradient(135deg, #5b82ff 0%, #f6821f 100%);
+      display: flex; align-items: center; justify-content: center;
+      font-weight: 800; font-size: 18px; color: #fff;
+      box-shadow: 0 6px 18px rgba(91,130,255,0.32);
+    }
+    h1 { font-size: 20px; margin: 0; letter-spacing: -0.01em; }
+    h2 { font-size: 16px; margin: 0 0 10px; }
+    .sub { color: var(--muted); font-size: 13px; margin: 0; }
+    .tabs {
+      display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 20px;
+    }
+    .tab-btn {
+      background: var(--surface);
+      color: var(--muted);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 9px 16px;
+      font-size: 13.5px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: 0.15s;
+    }
+    .tab-btn.active {
+      background: rgba(91,130,255,0.16);
+      color: #fff;
+      border-color: var(--accent);
+    }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 20px 22px;
+      margin-bottom: 18px;
+      box-shadow: 0 12px 32px rgba(0,0,0,0.28);
+    }
+    .stats {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+      gap: 12px;
+      margin-bottom: 18px;
+    }
+    .stat {
+      background: var(--surface2);
+      border: 1px solid var(--border);
+      border-radius: 13px;
+      padding: 15px 16px;
+    }
+    .stat .lbl { font-size: 12px; color: var(--muted); }
+    .stat .val { font-size: 23px; font-weight: 700; margin-top: 4px; }
+    label { display: block; font-size: 12.5px; color: var(--muted); margin-bottom: 6px; }
+    input, textarea, select {
+      width: 100%;
+      background: #0d111a;
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 13px;
+      font-size: 14px;
+      outline: none;
+    }
+    input:focus, textarea:focus, select:focus { border-color: var(--accent); }
+    textarea { min-height: 76px; resize: vertical; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+    .btn {
+      display: inline-flex; align-items: center; justify-content: center; gap: 7px;
+      background: var(--accent); color: #fff; border: none; border-radius: 10px;
+      padding: 10px 16px; font-size: 13.5px; font-weight: 600; cursor: pointer;
+      text-decoration: none; transition: 0.15s;
+    }
+    .btn:hover { background: var(--accent-hover); }
+    .btn:disabled { opacity: 0.55; cursor: wait; }
+    .btn.cf { background: var(--cf); color: #fff; }
+    .btn.cf:hover { background: #ff9438; }
+    .btn.sec { background: #222b40; color: var(--text); border: 1px solid var(--border); }
+    .btn.sec:hover { background: #2b3650; }
+    .btn.ok { background: rgba(52,211,153,0.16); color: var(--ok); border: 1px solid rgba(52,211,153,0.35); }
+    .btn.danger { background: rgba(248,113,113,0.14); color: var(--err); border: 1px solid rgba(248,113,113,0.34); }
+    .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+    .key-list { display: flex; flex-direction: column; gap: 8px; margin: 12px 0 14px; }
+    .key-item {
+      display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap;
+      background: var(--surface2); border: 1px solid var(--border); border-radius: 11px;
+      padding: 10px 14px; font-size: 13px;
+    }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+    .badge {
+      display: inline-flex; align-items: center; padding: 3px 9px; border-radius: 999px;
+      font-size: 11.5px; font-weight: 600;
+    }
+    .badge.ok { background: rgba(52,211,153,0.15); color: var(--ok); }
+    .badge.warn { background: rgba(251,191,36,0.15); color: var(--warn); }
+    .badge.cf { background: rgba(246,130,31,0.18); color: #ffa454; }
+    .badge.err { background: rgba(248,113,113,0.15); color: var(--err); }
+    #loginView { max-width: 430px; margin: 72px auto; }
+    .hidden { display: none !important; }
+    .out-box {
+      background: #0a0d14; border: 1px solid var(--border); border-radius: 11px;
+      padding: 12px 14px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 12.5px; white-space: pre-wrap; word-break: break-word; color: #cde0ff;
+      margin-top: 12px;
+    }
+    .toast {
+      position: fixed; right: 18px; bottom: 18px; z-index: 999;
+      background: #1b2438; border: 1px solid var(--accent); color: #fff;
+      padding: 12px 16px; border-radius: 12px; font-size: 13px;
+      box-shadow: 0 10px 28px rgba(0,0,0,0.45); max-width: 410px;
+    }
+  </style>
+</head>
+<body>
+<div class="container">
+  <!-- ВХОД -->
+  <div id="loginView" class="card">
+    <div class="brand" style="margin-bottom:16px">
+      <div class="logo">L</div>
+      <div>
+        <h1>Librera Smart AI</h1>
+        <p class="sub">Vercel Edge + Cloudflare Workers Control Center</p>
+      </div>
+    </div>
+    <div style="margin-bottom:12px">
+      <label>Логин администратора</label>
+      <input id="loginUser" type="text" autocomplete="username" value="admin" />
+    </div>
+    <div style="margin-bottom:16px">
+      <label>Пароль администратора</label>
+      <input id="loginPass" type="password" autocomplete="current-password" placeholder="Введите пароль..." />
+    </div>
+    <button id="loginBtn" class="btn" style="width:100%">Войти в панель управления</button>
+    <div id="loginErr" style="color:var(--err);font-size:13px;margin-top:10px" class="hidden"></div>
+  </div>
+
+  <!-- ПАНЕЛЬ -->
+  <div id="appView" class="hidden">
+    <div class="topbar">
+      <div class="brand">
+        <div class="logo">L</div>
+        <div>
+          <h1>Librera Smart AI Router</h1>
+          <p class="sub" id="subtitleUrl">Активный шлюз: загрузка...</p>
+        </div>
+      </div>
+      <div class="row">
+        <span id="cloudModeBadge" class="badge ok">Vercel Edge Активен</span>
+        <button id="testKeysBtn" class="btn ok">⚡ Проверить ключи</button>
+        <button id="refreshBtn" class="btn sec">↻ Обновить</button>
+        <button id="logoutBtn" class="btn sec">Выйти</button>
+      </div>
+    </div>
+
+    <div class="stats">
+      <div class="stat">
+        <div class="lbl">Суммарная квота Gemma (26B + 31B)</div>
+        <div id="stTpm" class="val" style="color:var(--ok)">—</div>
+      </div>
+      <div class="stat">
+        <div class="lbl">Ключи Google AI Studio</div>
+        <div id="stGoogle" class="val">—</div>
+      </div>
+      <div class="stat">
+        <div class="lbl">Резерв Z.ai (GLM-4.6V-Flash)</div>
+        <div id="stZai" class="val">—</div>
+      </div>
+      <div class="stat">
+        <div class="lbl">Обслужено запросов / Фейловеров</div>
+        <div id="stReqs" class="val">—</div>
+      </div>
+    </div>
+
+    <div class="tabs">
+      <button class="tab-btn active" data-tab="tabKeys">1. Ключи ИИ и Живой Тест</button>
+      <button class="tab-btn" data-tab="tabCf">2. Cloudflare Workers (Автодеплой + KV)</button>
+      <button class="tab-btn" data-tab="tabApk">3. Android APK и API-шлюз</button>
+    </div>
+
+    <!-- ВКЛАДКА 1: КЛЮЧИ И ТЕСТ -->
+    <div id="tabKeys">
+      <div class="card">
+        <h2>Ключи Google AI Studio (Gemma 4 26B + Gemma 4 31B)</h2>
+        <p class="sub">Каждый ключ <code>AIza...</code> удваивает пропускную способность до <b>30 000 токенов/мин</b> (15K TPM на <code>gemma-4-26b-a4b-it</code> + 15K TPM на <code>gemma-4-31b-it</code>).</p>
+        <div id="googleList" class="key-list"></div>
+        <label>Добавить новые ключи Google AI Studio (по одному на строку)</label>
+        <textarea id="inGoogle" placeholder="AIzaSy..."></textarea>
+        <div style="margin-top:10px">
+          <button id="btnAddGoogle" class="btn">+ Добавить ключи Google</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>Резервные ключи Z.ai (GLM-4.6V-Flash)</h2>
+        <p class="sub">Включаются автоматически без пауз, если все ключи Google одновременно упёрлись в минутный лимит.</p>
+        <div id="zaiList" class="key-list"></div>
+        <label>Добавить ключи Z.ai (по одному на строку)</label>
+        <textarea id="inZai" placeholder="id.secret..."></textarea>
+        <div style="margin-top:10px">
+          <button id="btnAddZai" class="btn">+ Добавить резервный ключ Z.ai</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>Стратегия маршрутизации под капотом</h2>
+        <div class="row" style="align-items:flex-end">
+          <div style="flex:1;min-width:260px">
+            <label>Приоритет моделей</label>
+            <select id="selStrategy">
+              <option value="26b_then_31b">Быстрая Gemma 4 26B (~7 с) → Gemma 4 31B → GLM-4.6V-Flash (Рекомендуется)</option>
+              <option value="balanced">Равномерная балансировка Gemma 4 26B и 31B → GLM-4.6V-Flash</option>
+              <option value="31b_then_26b">Плотная Gemma 4 31B → Gemma 4 26B → GLM-4.6V-Flash</option>
+            </select>
+          </div>
+          <button id="btnSaveStrategy" class="btn">Сохранить стратегию</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>▶ Живой тест каскада озвучки (/v1/route)</h2>
+        <p class="sub">Проверьте реальный потоковый ответ вашего рабочего маршрутизатора прямо сейчас (включая расшифровку формул и единиц измерения для TTS):</p>
+        <div style="margin:12px 0">
+          <input id="testPromptInput" value="При нагревании стержня длиной 5.0 м его внутренняя энергия возрастает по формуле E = mc^2." />
+        </div>
+        <button id="btnRunRouteTest" class="btn ok">Запустить живой SSE-запрос к маршрутизатору</button>
+        <div id="routeTestOut" class="out-box hidden"></div>
+      </div>
+    </div>
+
+    <!-- ВКЛАДКА 2: CLOUDFLARE WORKERS -->
+    <div id="tabCf" class="hidden">
+      <div class="card">
+        <div class="row" style="justify-content:space-between;margin-bottom:8px">
+          <h2 style="margin:0">Интеграция с Cloudflare Workers + Workers KV</h2>
+          <span id="cfStatusPill" class="badge warn">Опционально (сейчас трафик ведёт Vercel Edge)</span>
+        </div>
+        <p class="sub" style="margin-bottom:16px">Ваш сайт и маршрутизатор <code>/v1/route</code> уже полностью работают на Vercel Edge! Если вы хотите также развернуть второй пограничный узел на Cloudflare Workers с глобальным хранилищем <code>ROUTER_KV</code>, просто вставьте API-токен Cloudflare ниже — сервер Vercel сам создаст KV, загрузит скрипт воркера и свяжет оба облака за 5 секунд.</p>
+
+        <div style="margin-bottom:12px">
+          <label>Cloudflare API Token (шаблон «Edit Cloudflare Workers» с правами Workers Scripts Edit + Workers KV Storage Edit + Account Settings Read)</label>
+          <input id="cfApiToken" type="password" placeholder="Вставьте токен Cloudflare для автодеплоя в 1 клик..." />
+        </div>
+        <div class="row" style="margin-bottom:14px">
+          <div style="flex:1;min-width:220px">
+            <label>Cloudflare Account ID (необязательно — определяется автоматически)</label>
+            <input id="cfAccountId" type="text" placeholder="Автоопределение..." />
+          </div>
+          <div style="flex:1;min-width:220px">
+            <label>Имя сервиса Cloudflare Worker</label>
+            <input id="cfWorkerName" type="text" value="librera-ai-router" />
+          </div>
+        </div>
+        <button id="btnCfDeploy" class="btn cf">🚀 Автоматически развернуть Cloudflare Worker + KV и связать с Vercel</button>
+        <div id="cfDeployOut" class="out-box hidden"></div>
+      </div>
+
+      <div class="card">
+        <h2>Или укажите готовый URL вашего Cloudflare Worker вручную</h2>
+        <div class="row" style="align-items:flex-end">
+          <div style="flex:1;min-width:260px">
+            <label>URL существующего воркера (*.workers.dev)</label>
+            <input id="inCfUrl" type="url" placeholder="https://librera-ai-router.<ваш-поддомен>.workers.dev" />
+          </div>
+          <button id="btnSaveCfUrl" class="btn sec">Сохранить URL воркера</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ВКЛАДКА 3: APK И ТОЧКИ ПОДКЛЮЧЕНИЯ -->
+    <div id="tabApk" class="hidden">
+      <div class="card">
+        <h2>Готовый Android APK (вшит этот сервер Vercel + Cloudflare Bridge)</h2>
+        <p class="sub" style="margin-bottom:14px">Приложение <code>Librera.apk</code> автоматически обращается к этому шлюзу по защищённому протоколу без каких-либо переключателей моделей в интерфейсе читалки.</p>
+        <div class="row" style="margin-bottom:16px">
+          <a class="btn" href="https://github.com/FreedoomForm/LibreraReader/releases/download/librera-apk-latest/Librera.apk" target="_blank" rel="noopener">⬇ Скачать свежий Librera.apk (ARM64)</a>
+          <a class="btn sec" href="https://github.com/FreedoomForm/LibreraReader/releases/tag/librera-apk-latest" target="_blank" rel="noopener">Открыть страницу релиза</a>
+        </div>
+        <div class="out-box" id="endpointsBox"></div>
+      </div>
+    </div>
+  </div>
+</div>
+<div id="toast" class="toast hidden"></div>
+
+<script>
+(() => {
+  const TOKEN_KEY = 'librera_vercel_admin_token';
+  const SNAPSHOT_KEY = 'librera_pool_lbr1_backup';
+
+  let token = localStorage.getItem(TOKEN_KEY) || '';
+  let appState = null;
+  let keyDiagnostics = {};
+
+  const $ = (id) => document.getElementById(id);
+
+  function toast(msg) {
+    const el = $('toast');
+    el.textContent = msg;
+    el.classList.remove('hidden');
+    clearTimeout(window.__tTimer);
+    window.__tTimer = setTimeout(() => el.classList.add('hidden'), 4000);
+  }
+
+  async function api(action, payload = {}) {
+    const clientSnapshot = localStorage.getItem(SNAPSHOT_KEY) || '';
+    const res = await fetch('/api/admin', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { 'Authorization': `Bearer ${token}` } : {})
+      },
+      body: JSON.stringify({ action, clientSnapshot, ...payload })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.status === 401 && action !== 'login') {
+      token = '';
+      localStorage.removeItem(TOKEN_KEY);
+      $('appView').classList.add('hidden');
+      $('loginView').classList.remove('hidden');
+      throw new Error(data.error || 'Требуется вход');
+    }
+    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+    if (data.state && data.state.lbr1Snapshot) {
+      localStorage.setItem(SNAPSHOT_KEY, data.state.lbr1Snapshot);
+    }
+    return data;
+  }
+
+  function renderKeyItems(el, list, provider) {
+    el.innerHTML = '';
+    if (!list || !list.length) {
+      el.innerHTML = '<div class="sub">Нет добавленных ключей</div>';
+      return;
+    }
+    list.forEach((item, i) => {
+      const diag = keyDiagnostics[item.id];
+      const diagHtml = diag
+        ? `<span class="badge ${diag.ok ? 'ok' : 'err'}" style="margin-left:6px">${diag.label}</span>`
+        : '';
+      const row = document.createElement('div');
+      row.className = 'key-item';
+      row.innerHTML = `
+        <div>
+          <span class="mono">#${i + 1} · ${item.masked}</span>
+          <span class="badge ${item.enabled ? 'ok' : 'warn'}" style="margin-left:8px">
+            ${item.enabled ? (provider === 'google' ? 'Активен · 30K TPM (26B+31B)' : 'Активен · Резерв GLM') : 'Отключён'}
+          </span>
+          ${diagHtml}
+        </div>
+        <div class="row">
+          <button class="btn sec" data-act="toggle">${item.enabled ? 'Отключить' : 'Включить'}</button>
+          <button class="btn danger" data-act="del">Удалить</button>
+        </div>
+      `;
+      row.querySelector('[data-act="toggle"]').onclick = async () => {
+        try {
+          const r = await api('toggle_key', { key: item.id, enabled: !item.enabled });
+          appState = r.state;
+          render();
+          toast(item.enabled ? 'Ключ временно отключён' : 'Ключ активирован');
+        } catch (e) { toast(e.message); }
+      };
+      row.querySelector('[data-act="del"]').onclick = async () => {
+        if (list.length <= 1 && provider === 'google' && !confirm('Удалить последний ключ Google?')) return;
+        try {
+          const r = await api('delete_key', { key: item.id });
+          appState = r.state;
+          render();
+          toast('Ключ удалён из пула');
+        } catch (e) { toast(e.message); }
+      };
+      el.appendChild(row);
+    });
+  }
+
+  function render() {
+    if (!appState) return;
+    const origin = window.location.origin;
+    $('subtitleUrl').textContent = `Рабочий адрес шлюза: ${origin}`;
+    $('stTpm').textContent = (appState.totalGemmaTpm || 0).toLocaleString('ru-RU') + ' токен/мин';
+    $('stGoogle').textContent = `${appState.activeGoogleCount} активных`;
+    $('stZai').textContent = `${appState.activeZaiCount} активных`;
+    const stats = appState.stats || {};
+    $('stReqs').textContent = `${stats.totalRequests || 0} / ${stats.failoverEvents || 0}`;
+    $('selStrategy').value = appState.routingStrategy || '26b_then_31b';
+    $('inCfUrl').value = appState.cfWorkerUrl || '';
+
+    if (appState.cfWorkerUrl) {
+      $('cloudModeBadge').className = 'badge cf';
+      $('cloudModeBadge').textContent = 'Vercel + Cloudflare Worker Активны';
+      $('cfStatusPill').className = 'badge ok';
+      $('cfStatusPill').textContent = `Подключён: ${appState.cfWorkerUrl}`;
+    } else {
+      $('cloudModeBadge').className = 'badge ok';
+      $('cloudModeBadge').textContent = 'Vercel Edge Активен';
+      $('cfStatusPill').className = 'badge warn';
+      $('cfStatusPill').textContent = 'Работает через Vercel Edge (Cloudflare опционально)';
+    }
+
+    $('endpointsBox').textContent = [
+      `Панель управления (Web):  ${origin}/`,
+      `Потоковый ИИ-маршрутизатор: POST ${origin}/v1/route`,
+      `Зашифрованный OTA-пул APK: GET  ${origin}/api/ota-pool`,
+      `Проверка здоровья узла:    GET  ${origin}/health`,
+      appState.cfWorkerUrl ? `Связанный Cloudflare Worker: ${appState.cfWorkerUrl}` : `Связанный Cloudflare Worker: не задан (используется прямой Vercel Edge)`
+    ].join('\n');
+
+    renderKeyItems($('googleList'), appState.googleKeys, 'google');
+    renderKeyItems($('zaiList'), appState.zaiKeys, 'zai');
+  }
+
+  // Переключение вкладок
+  document.querySelectorAll('.tab-btn').forEach((btn) => {
+    btn.onclick = () => {
+      document.querySelectorAll('.tab-btn').forEach((b) => b.classList.remove('active'));
+      btn.classList.add('active');
+      ['tabKeys', 'tabCf', 'tabApk'].forEach((id) => {
+        $(id).classList.toggle('hidden', id !== btn.dataset.tab);
+      });
+    };
+  });
+
+  $('loginBtn').onclick = async () => {
+    $('loginErr').classList.add('hidden');
+    $('loginBtn').disabled = true;
+    try {
+      const r = await api('login', {
+        username: $('loginUser').value,
+        password: $('loginPass').value
+      });
+      token = r.token;
+      localStorage.setItem(TOKEN_KEY, token);
+      appState = r.state;
+      $('loginView').classList.add('hidden');
+      $('appView').classList.remove('hidden');
+      render();
+    } catch (e) {
+      $('loginErr').textContent = e.message;
+      $('loginErr').classList.remove('hidden');
+    } finally {
+      $('loginBtn').disabled = false;
+    }
+  };
+
+  $('loginPass').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') $('loginBtn').click();
+  });
+
+  $('logoutBtn').onclick = () => {
+    token = '';
+    localStorage.removeItem(TOKEN_KEY);
+    $('appView').classList.add('hidden');
+    $('loginView').classList.remove('hidden');
+  };
+
+  $('refreshBtn').onclick = async () => {
+    try {
+      const r = await api('state', { force: true });
+      appState = r.state;
+      render();
+      toast('Состояние обновлено');
+    } catch (e) { toast(e.message); }
+  };
+
+  $('testKeysBtn').onclick = async () => {
+    $('testKeysBtn').disabled = true;
+    toast('Тестируем ключи Google AI Studio (26B/31B) и Z.ai...');
+    try {
+      const r = await api('test_keys');
+      keyDiagnostics = r.results || {};
+      render();
+      toast('Проверка всех ключей успешно завершена!');
+    } catch (e) {
+      toast(e.message);
+    } finally {
+      $('testKeysBtn').disabled = false;
+    }
+  };
+
+  $('btnAddGoogle').onclick = async () => {
+    const keys = $('inGoogle').value.trim();
+    if (!keys) return toast('Введите хотя бы один ключ AIza...');
+    try {
+      const r = await api('add_keys', { provider: 'google', keys });
+      $('inGoogle').value = '';
+      appState = r.state;
+      render();
+      toast(`Добавлено ключей Google: ${r.added}`);
+    } catch (e) { toast(e.message); }
+  };
+
+  $('btnAddZai').onclick = async () => {
+    const keys = $('inZai').value.trim();
+    if (!keys) return toast('Введите ключ Z.ai');
+    try {
+      const r = await api('add_keys', { provider: 'zai', keys });
+      $('inZai').value = '';
+      appState = r.state;
+      render();
+      toast(`Добавлено резервных ключей Z.ai: ${r.added}`);
+    } catch (e) { toast(e.message); }
+  };
+
+  $('btnSaveStrategy').onclick = async () => {
+    try {
+      const r = await api('update_settings', { routingStrategy: $('selStrategy').value });
+      appState = r.state;
+      render();
+      toast('Стратегия маршрутизации сохранена!');
+    } catch (e) { toast(e.message); }
+  };
+
+  $('btnSaveCfUrl').onclick = async () => {
+    try {
+      const r = await api('update_settings', { cfWorkerUrl: $('inCfUrl').value });
+      appState = r.state;
+      render();
+      toast('Адрес Cloudflare Worker сохранён!');
+    } catch (e) { toast(e.message); }
+  };
+
+  $('btnCfDeploy').onclick = async () => {
+    const cfTok = $('cfApiToken').value.trim();
+    if (!cfTok) return toast('Вставьте ваш Cloudflare API Token');
+    $('btnCfDeploy').disabled = true;
+    const out = $('cfDeployOut');
+    out.classList.remove('hidden');
+    out.textContent = 'Подключаемся к API Cloudflare → создаём ROUTER_KV → загружаем скрипт librera-ai-router → синхронизируем пул ключей...';
+    try {
+      const r = await api('cf_deploy', {
+        cloudflareApiToken: cfTok,
+        cloudflareAccountId: $('cfAccountId').value.trim(),
+        workerName: $('cfWorkerName').value.trim() || 'librera-ai-router'
+      });
+      appState = r.state;
+      render();
+      out.textContent =
+        `✅ Cloudflare Worker успешно развёрнут и связан с Vercel!\n` +
+        `• URL воркера: ${r.deployed.workerUrl || '(включите workers.dev поддомен)'}\n` +
+        `• Account ID: ${r.deployed.accountId}\n` +
+        `• KV Namespace ID: ${r.deployed.kvNamespaceId}\n` +
+        `Все ключи Google (26B+31B) и Z.ai автоматически записаны в ROUTER_KV.`;
+      toast('Cloudflare Worker + KV успешно развёрнуты!');
+    } catch (e) {
+      out.textContent = '❌ ' + e.message;
+      toast(e.message);
+    } finally {
+      $('btnCfDeploy').disabled = false;
+    }
+  };
+
+  $('btnRunRouteTest').onclick = async () => {
+    const text = $('testPromptInput').value.trim();
+    if (!text) return;
+    $('btnRunRouteTest').disabled = true;
+    const out = $('routeTestOut');
+    out.classList.remove('hidden');
+    out.textContent = 'Отправляем потоковый запрос POST /v1/route...';
+    const t0 = performance.now();
+    try {
+      const prompt = `Верни строго JSON для озвучки книги на русском языке (числа и формулы распиши словами для TTS): {"languageCode":"ru","recommendedVoice":"ru-RU-DmitryNeural","segments":[{"id":"P1","kind":"text","text":"..."}]}\nТекст страницы:\n[P1] ${text}`;
+      const resp = await fetch('/v1/route', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          mode: 'page',
+          gemmaPrompt: prompt,
+          zaiSystemPrompt: 'Верни только валидный JSON со списком segments, расписывая числа и формулы словами по-русски.',
+          zaiUserPrompt: prompt,
+          zaiEnableThinking: true
+        })
+      });
+      const routedModel = resp.headers.get('X-Routed-Model') || 'unknown';
+      const routedProvider = resp.headers.get('X-Routed-Provider') || 'unknown';
+      const rawSse = await resp.text();
+      const ms = Math.round(performance.now() - t0);
+
+      // Склеиваем текст из SSE чанков Google или Z.ai для наглядности
+      let assembled = '';
+      for (const line of rawSse.split('\n')) {
+        if (!line.startsWith('data:')) continue;
+        const payload = line.slice(5).trim();
+        if (!payload || payload === '[DONE]') continue;
+        try {
+          const j = JSON.parse(payload);
+          const gParts = j?.candidates?.[0]?.content?.parts;
+          if (Array.isArray(gParts)) {
+            for (const p of gParts) if (!p.thought && p.text) assembled += p.text;
+          }
+          const zDelta = j?.choices?.[0]?.delta?.content;
+          if (zDelta) assembled += zDelta;
+        } catch {}
+      }
+      out.textContent =
+        `✅ HTTP ${resp.status} за ${ms} мс | Модель: ${routedModel} (${routedProvider})\n\n` +
+        (assembled || rawSse.slice(0, 1200));
+      const st = await api('state');
+      appState = st.state;
+      render();
+    } catch (e) {
+      out.textContent = '❌ Ошибка: ' + e.message;
+    } finally {
+      $('btnRunRouteTest').disabled = false;
+    }
+  };
+
+  // Автовход, если токен уже сохранён
+  (async () => {
+    if (!token) return;
+    try {
+      const r = await api('state');
+      appState = r.state;
+      $('loginView').classList.add('hidden');
+      $('appView').classList.remove('hidden');
+      render();
+    } catch {}
+  })();
+})();
+</script>
+</body>
+</html>

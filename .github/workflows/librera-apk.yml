@@ -4,6 +4,7 @@ on:
   push:
     paths-ignore:
       - 'web-admin/**'
+      - 'vercel-app/**'
       - '.github/workflows/deploy-admin-pages.yml'
   workflow_dispatch:
 
