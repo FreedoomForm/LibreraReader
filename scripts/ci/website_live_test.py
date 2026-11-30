@@ -127,7 +127,7 @@ def sse_collect(url, payload, label, max_seconds=240):
                     if isinstance(part, dict) and not part.get("thought"):
                         t = part.get("text")
                         if t:
-                            chunks.append(t)
+                            chunks.append((time.time() - t0, t))
                 continue
             # Z.ai / OpenAI chat SSE: choices[0].delta.content (or message.content)
             choices = evt.get("choices")
@@ -136,11 +136,59 @@ def sse_collect(url, payload, label, max_seconds=240):
                 delta = ch0.get("delta") or ch0.get("message") or {}
                 t = delta.get("content")
                 if isinstance(t, str) and t and t != "null":
-                    chunks.append(t)
+                    chunks.append((time.time() - t0, t))
     except urllib.error.URLError as e:
         raise RuntimeError(f"{label}: network error after {time.time() - t0:.1f}s: {e}") from None
     total = time.time() - t0
-    return routed_model, "".join(chunks), (ttfb or -1.0), total, saw_done, raw_lines
+    # time-to-first-complete-segment: replay accumulated text and find when the FIRST
+    # full {"..."} object inside the "segments" array closes — the app starts audio then.
+    assembled = ""
+    t_first_seg = -1.0
+    for ts, piece in chunks:
+        assembled += piece
+        if t_first_seg < 0 and count_complete_segments(assembled) >= 1:
+            t_first_seg = ts
+    content_out = "".join(p for _, p in chunks)
+    return routed_model, content_out, (ttfb or -1.0), total, saw_done, raw_lines, t_first_seg
+
+
+def count_complete_segments(text):
+    """Count complete {...} objects inside the JSON "segments" array of streamed text."""
+    key = text.find('"segments"')
+    if key < 0:
+        return 0
+    arr = text.find("[", key)
+    if arr < 0:
+        return 0
+    count = 0
+    depth = 0
+    in_str = False
+    esc = False
+    obj_start = -1
+    for i in range(arr + 1, len(text)):
+        ch = text[i]
+        if in_str:
+            if esc:
+                esc = False
+            elif ch == "\\":
+                esc = True
+            elif ch == '"':
+                in_str = False
+            continue
+        if ch == '"':
+            in_str = True
+        elif ch == "{":
+            if depth == 0:
+                obj_start = i
+            depth += 1
+        elif ch == "}":
+            if depth > 0:
+                depth -= 1
+                if depth == 0 and obj_start >= 0:
+                    count += 1
+        elif ch == "]" and depth == 0:
+            break
+    return count
 
 
 def extract_segments_json(assembled):
@@ -317,7 +365,7 @@ def main():
         "zaiEnableThinking": False,
     }
     try:
-        model, content, ttfb, total, saw_done, raw = sse_collect(route_url, page_payload, "mode=page")
+        model, content, ttfb, total, saw_done, raw, t_seg = sse_collect(route_url, page_payload, "mode=page")
         obj = extract_segments_json(content)
         segs = (obj or {}).get("segments") or []
         texts = [str(s.get("text", "")) for s in segs if isinstance(s, dict)]
@@ -327,9 +375,9 @@ def main():
         record(
             "/v1/route mode=page (Smart AI narrator)",
             ok_model and ok_segs,
-            f"X-Routed-Model={model!r} ttfb={ttfb:.1f}s total={total:.1f}s done={saw_done} "
-            f"segments={len(segs)} speakerVoices={voices} lang={(obj or {}).get('languageCode')!r} "
-            f"voice={(obj or {}).get('recommendedVoice')!r}",
+            f"X-Routed-Model={model!r} ttfb={ttfb:.1f}s firstSegment={t_seg:.1f}s total={total:.1f}s "
+            f"done={saw_done} segments={len(segs)} speakerVoices={voices} "
+            f"lang={(obj or {}).get('languageCode')!r} voice={(obj or {}).get('recommendedVoice')!r}",
         )
         if not ok_segs:
             excerpt = ("assembled: " + content[:300].replace("\n", " ")) if content else ""
@@ -351,13 +399,13 @@ def main():
     vision_payload["imageBase64"] = TINY_JPEG_B64
     vision_payload["zaiEnableThinking"] = True
     try:
-        model, content, ttfb, total, saw_done, raw = sse_collect(route_url, vision_payload, "vision page")
+        model, content, ttfb, total, saw_done, raw, t_seg = sse_collect(route_url, vision_payload, "vision page")
         obj = extract_segments_json(content)
         segs = (obj or {}).get("segments") or []
         record(
             "/v1/route vision (imageBase64, PDF figures)",
             bool(model) and len(segs) > 0,
-            f"X-Routed-Model={model!r} ttfb={ttfb:.1f}s total={total:.1f}s segments={len(segs)}",
+            f"X-Routed-Model={model!r} ttfb={ttfb:.1f}s firstSegment={t_seg:.1f}s total={total:.1f}s segments={len(segs)}",
         )
     except Exception as e:
         record("/v1/route vision (imageBase64, PDF figures)", False, str(e)[:600])
@@ -367,19 +415,79 @@ def main():
     mp3_payload["mode"] = "mp3_export"
     mp3_payload["preferGlm"] = True
     try:
-        model, content, ttfb, total, saw_done, raw = sse_collect(route_url, mp3_payload, "mp3_export")
+        model, content, ttfb, total, saw_done, raw, t_seg = sse_collect(route_url, mp3_payload, "mp3_export")
         obj = extract_segments_json(content)
         segs = (obj or {}).get("segments") or []
         glm_first = (model or "").startswith("glm")
         record(
             "/v1/route mode=mp3_export (GLM priority)",
             len(segs) > 0,
-            f"X-Routed-Model={model!r} glmFirst={glm_first} ttfb={ttfb:.1f}s total={total:.1f}s segments={len(segs)}",
+            f"X-Routed-Model={model!r} glmFirst={glm_first} ttfb={ttfb:.1f}s firstSegment={t_seg:.1f}s "
+            f"total={total:.1f}s segments={len(segs)}",
         )
         if not glm_first:
             record("mp3_export GLM-first", False, f"routed to {model!r} instead of glm-4.6v-flash", hard=False)
     except Exception as e:
         record("/v1/route mode=mp3_export (GLM priority)", False, str(e)[:600])
+
+    # 7. A/B latency probe — WHY narration start got slower with today's prompt:
+    #    yesterday's system prompt (no DYNAMIC SPEAKER VOICES rule, no per-seg "voice")
+    #    vs today's, on the same Russian dialog page. The app starts audio only after the
+    #    FIRST complete segment object arrives, so firstSegment is the user-visible wait.
+    old_rule_schema_tail = (
+        'Schema (`segments` LAST): {"languageCode":"..","recommendedVoice":"..","bgMusic":"..",'
+        '"bgVolume":0.18,"segments":[{"id":"P1","kind":"text"|"visual","text":"..",'
+        '"box":[ymin,xmin,ymax,xmax]}]}'
+    )
+    new_rule_schema_tail = (
+        'Schema (`segments` LAST): {"languageCode":"..","recommendedVoice":"..","bgMusic":"..",'
+        '"bgVolume":0.18,"segments":[{"id":"P1","kind":"text"|"visual","text":"..","voice":"..",'
+        '"box":[ymin,xmin,ymax,xmax]}]}'
+    )
+    common_rules = (
+        "Prepare ONE book page for Microsoft Edge Neural TTS. Return ONLY raw JSON "
+        "(NEVER put unescaped `\"` inside `text` strings — use «...» or no quotes).\n"
+        "Rules:\n"
+        "1. STRICT BOOK LANGUAGE RULE (`languageCode`): Output ALL segments in the EXACT language of the book page.\n"
+        "2. VOICE (`recommendedVoice`): Best Edge Neural voice for `languageCode` "
+        "(e.g. \"ru-RU-DmitryNeural\",\"ru-RU-SvetlanaNeural\",\"en-US-AndrewMultilingualNeural\").\n"
+        "3. VERBATIM: `kind:\"text\"` must contain the page words verbatim (expand ONLY math/units).\n"
+        "4. MATH & UNITS: 5 метров -> пять метров; 5.0 -> пять точка ноль (LOWERCASE words).\n"
+    )
+    ab_variants = [
+        ("OLD prompt (yesterday)", common_rules + old_rule_schema_tail,
+         common_rules.replace("Return ONLY raw JSON (NEVER put unescaped `\"` inside `text` strings — use «...» or no quotes).",
+                              "Return STRICT JSON ONLY.")
+         + old_rule_schema_tail),
+        ("NEW prompt (today, DYNAMIC VOICES)", ZAI_SYSTEM, GEMMA_PROMPT),
+    ]
+    for vlabel, zsys, gprm in ab_variants:
+        for r in range(1, 3):
+            ab_payload = {
+                "mode": "page",
+                "estimatedTokens": 800,
+                "gemmaPrompt": gprm + "\nPage text:\n«««\n" + RUSSIAN_PAGE + "\n»»»"
+                if "Page text" not in gprm else gprm,
+                "gemmaTemperature": 0.15,
+                "zaiSystemPrompt": zsys,
+                "zaiUserPrompt": ZAI_USER,
+                "zaiTemperature": 0.15,
+                "zaiEnableThinking": False,
+            }
+            try:
+                model, content, ttfb, total, saw_done, raw, t_seg = sse_collect(
+                    route_url, ab_payload, f"A/B {vlabel} r{r}", max_seconds=150)
+                obj = extract_segments_json(content)
+                segs = (obj or {}).get("segments") or []
+                record(
+                    f"A/B {vlabel} round{r}",
+                    t_seg >= 0,
+                    f"model={model!r} firstSegment={t_seg:.1f}s ttfb={ttfb:.1f}s total={total:.1f}s "
+                    f"segments={len(segs)} outChars={len(content)}",
+                    hard=False,
+                )
+            except Exception as e:
+                record(f"A/B {vlabel} round{r}", False, str(e)[:400], hard=False)
 
     # ---- summary ----
     hard_fail = any((not ok) and hard for (_, ok, hard, _) in RESULTS)
