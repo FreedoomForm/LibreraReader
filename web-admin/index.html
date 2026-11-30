@@ -1,0 +1,774 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Librera Smart AI — Облачная панель ключей (GitHub Pages)</title>
+  <style>
+    :root {
+      --bg: #0f1117;
+      --card: #181c26;
+      --card2: #1f2433;
+      --border: #2c3347;
+      --text: #eef1f8;
+      --muted: #9aa3b8;
+      --accent: #6c8cff;
+      --accent-hover: #839eff;
+      --ok: #3ddc97;
+      --warn: #ffb84d;
+      --err: #ff6b6b;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.48;
+    }
+    .wrap { max-width: 960px; margin: 0 auto; padding: 26px 16px 64px; }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 20px 22px;
+      margin-bottom: 18px;
+      box-shadow: 0 10px 30px rgba(0,0,0,0.28);
+    }
+    h1 { font-size: 22px; margin: 0 0 6px; }
+    h2 { font-size: 16px; margin: 0 0 12px; color: #d8def0; }
+    .sub { color: var(--muted); font-size: 13px; margin: 0 0 14px; }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(195px, 1fr));
+      gap: 12px;
+      margin-bottom: 18px;
+    }
+    .stat {
+      background: var(--card2);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 14px;
+    }
+    .stat .val { font-size: 22px; font-weight: 700; margin-top: 4px; }
+    .stat .lbl { font-size: 12px; color: var(--muted); }
+    input, textarea, select {
+      width: 100%;
+      background: #10131c;
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 12px;
+      font-size: 14px;
+      outline: none;
+    }
+    input:focus, textarea:focus, select:focus { border-color: var(--accent); }
+    textarea { min-height: 76px; resize: vertical; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      background: var(--accent);
+      color: #fff;
+      border: none;
+      border-radius: 10px;
+      padding: 10px 16px;
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+      text-decoration: none;
+    }
+    .btn:hover { background: var(--accent-hover); }
+    .btn:disabled { opacity: 0.55; cursor: wait; }
+    .btn.sec { background: #262d40; color: var(--text); }
+    .btn.sec:hover { background: #313a52; }
+    .btn.okbtn { background: rgba(61,220,151,0.18); color: var(--ok); border: 1px solid rgba(61,220,151,0.35); }
+    .btn.danger { background: rgba(255,107,107,0.16); color: var(--err); border: 1px solid rgba(255,107,107,0.35); }
+    .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+    .key-list { display: flex; flex-direction: column; gap: 8px; margin-bottom: 14px; }
+    .key-item {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+      background: var(--card2);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 12px;
+      font-size: 13px;
+    }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+    .pill {
+      display: inline-block;
+      padding: 3px 9px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 600;
+    }
+    .pill.ok { background: rgba(61,220,151,0.15); color: var(--ok); }
+    .pill.warn { background: rgba(255,184,77,0.15); color: var(--warn); }
+    .pill.err { background: rgba(255,107,107,0.15); color: var(--err); }
+    #loginBox { max-width: 440px; margin: 56px auto; }
+    .hidden { display: none !important; }
+    .toast {
+      position: fixed;
+      right: 18px;
+      bottom: 18px;
+      background: #20283a;
+      border: 1px solid var(--accent);
+      color: #fff;
+      padding: 11px 16px;
+      border-radius: 12px;
+      font-size: 13px;
+      z-index: 999;
+      max-width: 400px;
+      box-shadow: 0 8px 24px rgba(0,0,0,0.45);
+    }
+    label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 5px; }
+    .help-box {
+      background: #121622;
+      border: 1px dashed var(--border);
+      border-radius: 12px;
+      padding: 12px 14px;
+      margin-top: 12px;
+      font-size: 12.5px;
+      color: var(--muted);
+    }
+    code {
+      background: #10131c;
+      padding: 2px 6px;
+      border-radius: 6px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      color: #cfe0ff;
+    }
+  </style>
+</head>
+<body>
+<div class="wrap">
+  <!-- ЭКРАН ВХОДА -->
+  <div id="loginBox" class="card">
+    <h1>Librera Smart AI</h1>
+    <p class="sub">Облачная веб-панель управления пулом ИИ-ключей (Gemma 4 26B + 31B → GLM-4.6V-Flash) и зашифрованной OTA-раздачей в APK</p>
+    <div style="margin-bottom:12px">
+      <label>Логин администратора</label>
+      <input id="loginUser" type="text" autocomplete="username" value="admin" />
+    </div>
+    <div style="margin-bottom:16px">
+      <label>Пароль администратора (расшифровывает AES-256-GCM сейф в браузере)</label>
+      <input id="loginPass" type="password" autocomplete="current-password" placeholder="Введите пароль..." />
+    </div>
+    <button id="loginBtn" class="btn" style="width:100%">Войти и расшифровать пул ключей</button>
+    <div id="loginErr" style="color:var(--err);font-size:13px;margin-top:10px" class="hidden"></div>
+  </div>
+
+  <!-- ОСНОВНАЯ ПАНЕЛЬ -->
+  <div id="appBox" class="hidden">
+    <div class="row" style="justify-content:space-between;margin-bottom:16px">
+      <div>
+        <h1>Librera Smart AI — Облачный пул ключей</h1>
+        <p class="sub" style="margin:0">Работает автономно на GitHub Pages • Сквозное шифрование <code>AES-256-GCM (LBR1.)</code> • Все установленные APK подхватывают изменения по воздуху (OTA)</p>
+      </div>
+      <div class="row">
+        <button id="testKeysBtn" class="btn okbtn">⚡ Проверить ключи</button>
+        <button id="reloadBtn" class="btn sec">↻ Из облака</button>
+        <button id="logoutBtn" class="btn sec">Выйти</button>
+      </div>
+    </div>
+
+    <div class="grid">
+      <div class="stat">
+        <div class="lbl">Суммарная квота Gemma (26B + 31B)</div>
+        <div id="stTotalTpm" class="val" style="color:var(--ok)">—</div>
+      </div>
+      <div class="stat">
+        <div class="lbl">Активные ключи Google AI Studio</div>
+        <div id="stGoogleCount" class="val">—</div>
+      </div>
+      <div class="stat">
+        <div class="lbl">Резервные ключи Z.ai (GLM-4.6V-Flash)</div>
+        <div id="stZaiCount" class="val">—</div>
+      </div>
+      <div class="stat">
+        <div class="lbl">Статус облачного пакета APK</div>
+        <div id="stSync" class="val" style="font-size:14px;margin-top:8px">—</div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>1. Ключи Google AI Studio (Gemma 4 26B + Gemma 4 31B)</h2>
+      <p class="sub">Каждый бесплатный ключ <code>AIza...</code> из Google AI Studio автоматически даёт <b>30 000 токенов/мин</b>: сначала отвечает быстрая <code>gemma-4-26b-a4b-it</code> (15K TPM), а при заполнении минутного окна мгновенно подключается <code>gemma-4-31b-it</code> (+15K TPM).</p>
+      <div id="googleKeyList" class="key-list"></div>
+      <label>Добавить один или несколько ключей Google AI Studio (по одному на строку)</label>
+      <textarea id="newGoogleKeys" placeholder="AIzaSy..."></textarea>
+      <div style="margin-top:10px" class="row">
+        <button id="addGoogleBtn" class="btn">+ Добавить в пул и раздать в APK</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>2. Резервные ключи Z.ai (GLM-4.6V-Flash)</h2>
+      <p class="sub">Включаются автоматически под капотом только в том случае, если одновременно исчерпали минутный лимит все ключи Google (и 26B, и 31B).</p>
+      <div id="zaiKeyList" class="key-list"></div>
+      <label>Добавить ключи Z.ai (по одному на строку)</label>
+      <textarea id="newZaiKeys" placeholder="id.secret..."></textarea>
+      <div style="margin-top:10px" class="row">
+        <button id="addZaiBtn" class="btn">+ Добавить резервный ключ Z.ai</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>3. Стратегия маршрутизации и опциональный Cloudflare Worker</h2>
+      <div style="margin-bottom:14px">
+        <label>Порядок обхода моделей внутри каждого ключа Google</label>
+        <select id="routingStrategy">
+          <option value="26b_then_31b">Сначала быстрая Gemma 4 26B (~7 с), при 15K TPM → Gemma 4 31B → Z.ai GLM-4.6V-Flash (рекомендуется)</option>
+          <option value="balanced">Равномерное чередование Gemma 4 26B и Gemma 4 31B (30K TPM параллельно)</option>
+          <option value="31b_then_26b">Сначала плотная Gemma 4 31B, затем Gemma 4 26B → Z.ai GLM-4.6V-Flash</option>
+        </select>
+      </div>
+      <div style="margin-bottom:14px">
+        <label>Внешний URL Cloudflare Smart Router (необязательно — оставьте пустым для прямой работы APK с облачным пулом)</label>
+        <input id="cfWorkerUrl" type="url" placeholder="https://librera-ai-router.<ваш-поддомен>.workers.dev" />
+      </div>
+      <button id="saveSettingsBtn" class="btn">Сохранить настройки и раздать в APK</button>
+    </div>
+
+    <div class="card">
+      <h2>4. Публикация зашифрованного пула в облако APK</h2>
+      <p class="sub">Поскольку страница работает статически на GitHub Pages, для записи нового пакета <code>LBR1.</code> в релиз репозитория доступны два удобных способа на выбор:</p>
+
+      <div style="margin-bottom:12px">
+        <label>Способ А — Мгновенная запись в 1 клик прямо с этого сайта (GitHub Fine-Grained / Classic Token с правом Contents: Read & Write; хранится только в вашем браузере в зашифрованном виде)</label>
+        <div class="row">
+          <input id="ghWriteToken" type="password" style="flex:1;min-width:240px" placeholder="github_pat_... или ghp_... (достаточно ввести 1 раз)" />
+          <button id="saveTokenBtn" class="btn sec">Запомнить токен в браузере</button>
+          <button id="publishDirectBtn" class="btn">☁ Опубликовать в APK сейчас</button>
+        </div>
+      </div>
+
+      <div class="help-box">
+        <div style="font-weight:600;color:var(--text);margin-bottom:6px">Способ Б — Без токена вообще (через кнопку GitHub Actions с телефона или ПК):</div>
+        <div>Нажмите кнопку ниже — сайт автоматически зашифрует текущий пул ключей в строку <code>LBR1....</code>, скопирует её в буфер обмена и откроет страницу запуска GitHub Actions <b>Update Encrypted AI Pool</b>. Вставьте строку в поле и нажмите зелёную кнопку <b>Run workflow</b> — GitHub сам обновит облако для всех APK за 5 секунд.</div>
+        <div class="row" style="margin-top:10px">
+          <button id="copyAndOpenActionsBtn" class="btn sec">📋 Скопировать LBR1-пакет и открыть GitHub Actions</button>
+          <button id="copyOnlyBtn" class="btn sec">Скопировать только LBR1-пакет</button>
+        </div>
+        <textarea id="lbrPreview" readonly style="margin-top:10px;min-height:58px;font-size:11.5px;color:#9fb4e8" placeholder="Здесь появится свежий зашифрованный пакет LBR1...."></textarea>
+      </div>
+    </div>
+  </div>
+</div>
+<div id="toast" class="toast hidden"></div>
+
+<script>
+(() => {
+  const REPO = 'FreedoomForm/LibreraReader';
+  const RELEASE_TAG = 'librera-ai-config';
+  const OTA_API_URL = `https://api.github.com/repos/${REPO}/releases/tags/${RELEASE_TAG}`;
+  const WORKFLOW_URL = `https://github.com/${REPO}/actions/workflows/deploy-admin-pages.yml`;
+
+  // PBKDF2-SHA256 (250,000 iter) + AES-256-GCM wrapped 32-byte pool key.
+  // Невозможно расшифровать без точной пары логин:пароль администратора.
+  const WRAPPED_POOL_KEY = {
+    iter: 250000,
+    saltB64: 'ER/cQlV/dtmYdwoarf279Q==',
+    ivB64: 'ZBLHggfu/8iy9XCL',
+    ctTagB64: 'co0ANfuCCpL28HkB5Awnf7FJxXBd0fohTSCIolm5edXbRKxgfs//y9pI+WmgUGS4'
+  };
+
+  const SESSION_PASSPHRASE_KEY = 'librera_ghpages_pass_v1';
+  const LOCAL_ENC_GH_TOKEN_KEY = 'librera_enc_gh_pat_v1';
+
+  let poolCryptoKey = null;     // CryptoKey (AES-GCM 256) для LBR1.
+  let wrappingCryptoKey = null; // CryptoKey (AES-GCM 256) для локального хранения GitHub PAT
+  let localBackendAvailable = false;
+
+  let state = {
+    version: 1,
+    updatedAt: '',
+    routingStrategy: '26b_then_31b',
+    cfWorkerUrl: '',
+    googleKeys: [],
+    zaiKeys: [],
+    disabledKeys: [],
+    keyHealth: {}
+  };
+
+  const $ = (id) => document.getElementById(id);
+
+  function showToast(msg) {
+    const t = $('toast');
+    t.textContent = msg;
+    t.classList.remove('hidden');
+    clearTimeout(window.__toastTimer);
+    window.__toastTimer = setTimeout(() => t.classList.add('hidden'), 4200);
+  }
+
+  function b64ToBytes(b64) {
+    const bin = atob(b64.trim());
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  }
+
+  function bytesToB64(bytes) {
+    let bin = '';
+    const u8 = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+    for (let i = 0; i < u8.length; i++) bin += String.fromCharCode(u8[i]);
+    return btoa(bin);
+  }
+
+  function maskKey(k) {
+    if (!k || k.length <= 12) return '***';
+    return k.slice(0, 7) + '…' + k.slice(-5);
+  }
+
+  async function deriveUnwrapKey(passphrase) {
+    const baseKey = await crypto.subtle.importKey(
+      'raw',
+      new TextEncoder().encode(passphrase),
+      'PBKDF2',
+      false,
+      ['deriveKey']
+    );
+    return crypto.subtle.deriveKey(
+      {
+        name: 'PBKDF2',
+        salt: b64ToBytes(WRAPPED_POOL_KEY.saltB64),
+        iterations: WRAPPED_POOL_KEY.iter,
+        hash: 'SHA-256'
+      },
+      baseKey,
+      { name: 'AES-GCM', length: 256 },
+      false,
+      ['encrypt', 'decrypt']
+    );
+  }
+
+  async function unlockWithCredentials(username, password) {
+    const passphrase = `${username.trim()}:${password}`;
+    const kek = await deriveUnwrapKey(passphrase);
+    const rawPoolKey = await crypto.subtle.decrypt(
+      { name: 'AES-GCM', iv: b64ToBytes(WRAPPED_POOL_KEY.ivB64) },
+      kek,
+      b64ToBytes(WRAPPED_POOL_KEY.ctTagB64)
+    );
+    wrappingCryptoKey = kek;
+    poolCryptoKey = await crypto.subtle.importKey(
+      'raw',
+      rawPoolKey,
+      { name: 'AES-GCM', length: 256 },
+      false,
+      ['encrypt', 'decrypt']
+    );
+    sessionStorage.setItem(SESSION_PASSPHRASE_KEY, passphrase);
+    await restoreSavedGithubToken();
+  }
+
+  async function saveGithubTokenEncrypted(tokenStr) {
+    if (!wrappingCryptoKey) return;
+    const clean = (tokenStr || '').trim();
+    if (!clean) {
+      localStorage.removeItem(LOCAL_ENC_GH_TOKEN_KEY);
+      return;
+    }
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const ct = await crypto.subtle.encrypt(
+      { name: 'AES-GCM', iv },
+      wrappingCryptoKey,
+      new TextEncoder().encode(clean)
+    );
+    localStorage.setItem(LOCAL_ENC_GH_TOKEN_KEY, JSON.stringify({
+      iv: bytesToB64(iv),
+      ct: bytesToB64(new Uint8Array(ct))
+    }));
+  }
+
+  async function restoreSavedGithubToken() {
+    if (!wrappingCryptoKey) return;
+    try {
+      const raw = localStorage.getItem(LOCAL_ENC_GH_TOKEN_KEY);
+      if (!raw) return;
+      const obj = JSON.parse(raw);
+      const dec = await crypto.subtle.decrypt(
+        { name: 'AES-GCM', iv: b64ToBytes(obj.iv) },
+        wrappingCryptoKey,
+        b64ToBytes(obj.ct)
+      );
+      $('ghWriteToken').value = new TextDecoder().decode(dec);
+    } catch {}
+  }
+
+  async function decryptLbr1Envelope(envelopeText) {
+    let trimmed = (envelopeText || '').trim();
+    if (trimmed.startsWith('{')) {
+      try { trimmed = (JSON.parse(trimmed).body || '').trim(); } catch {}
+    }
+    const idx = trimmed.indexOf('LBR1.');
+    if (idx >= 0) trimmed = trimmed.slice(idx).trim();
+    if (!trimmed.startsWith('LBR1.')) throw new Error('Пакет LBR1 не найден в релизе');
+    const b64 = trimmed.slice(5).split(/[\s"]/)[0];
+    const combined = b64ToBytes(b64);
+    const iv = combined.slice(0, 12);
+    const ctAndTag = combined.slice(12);
+    const plainBuf = await crypto.subtle.decrypt(
+      { name: 'AES-GCM', iv },
+      poolCryptoKey,
+      ctAndTag
+    );
+    return JSON.parse(new TextDecoder().decode(plainBuf));
+  }
+
+  async function encryptCurrentPoolToLbr1() {
+    const payload = {
+      version: 1,
+      updatedAt: new Date().toISOString(),
+      routingStrategy: state.routingStrategy || '26b_then_31b',
+      cfWorkerUrl: (state.cfWorkerUrl || '').trim().replace(/\/+$/, ''),
+      googleKeys: state.googleKeys || [],
+      zaiKeys: state.zaiKeys || [],
+      disabledKeys: state.disabledKeys || []
+    };
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const ctBuf = await crypto.subtle.encrypt(
+      { name: 'AES-GCM', iv },
+      poolCryptoKey,
+      new TextEncoder().encode(JSON.stringify(payload))
+    );
+    const ctU8 = new Uint8Array(ctBuf);
+    const combined = new Uint8Array(iv.length + ctU8.length);
+    combined.set(iv, 0);
+    combined.set(ctU8, iv.length);
+    const lbr = 'LBR1.' + bytesToB64(combined);
+    $('lbrPreview').value = lbr;
+    return { lbr, payload };
+  }
+
+  async function detectLocalAdminServer() {
+    try {
+      const r = await fetch('./health', { cache: 'no-store' });
+      if (r.ok) {
+        const j = await r.json();
+        if (j && j.service === 'librera-smart-ai-admin') {
+          localBackendAvailable = true;
+        }
+      }
+    } catch {}
+  }
+
+  async function fetchCloudPool() {
+    $('stSync').textContent = 'Загрузка...';
+    const res = await fetch(`${OTA_API_URL}?t=${Date.now()}`, {
+      headers: { 'Accept': 'application/vnd.github+json' },
+      cache: 'no-store'
+    });
+    if (!res.ok) throw new Error(`GitHub API HTTP ${res.status}`);
+    const rel = await res.json();
+    const dec = await decryptLbr1Envelope(rel.body || '');
+    state = {
+      ...state,
+      ...dec,
+      googleKeys: Array.isArray(dec.googleKeys) ? dec.googleKeys : [],
+      zaiKeys: Array.isArray(dec.zaiKeys) ? dec.zaiKeys : [],
+      disabledKeys: Array.isArray(dec.disabledKeys) ? dec.disabledKeys : []
+    };
+    await encryptCurrentPoolToLbr1();
+    render();
+    $('stSync').innerHTML = `<span class="pill ok">Синхронизировано</span><div style="font-size:11px;color:var(--muted);margin-top:4px">${state.updatedAt ? new Date(state.updatedAt).toLocaleString('ru-RU') : 'Активно'}</div>`;
+  }
+
+  async function publishPoolChanges() {
+    const { lbr, payload } = await encryptCurrentPoolToLbr1();
+    state.updatedAt = payload.updatedAt;
+
+    // 1. Если задан GitHub PAT в браузере — пишем напрямую в GitHub Release API за 0.2 сек!
+    const pat = ($('ghWriteToken').value || '').trim();
+    if (pat) {
+      await saveGithubTokenEncrypted(pat);
+      const headers = {
+        'Accept': 'application/vnd.github+json',
+        'Authorization': `Bearer ${pat}`,
+        'Content-Type': 'application/json'
+      };
+      const getRes = await fetch(OTA_API_URL, { headers, cache: 'no-store' });
+      let writeRes;
+      if (getRes.ok) {
+        const rel = await getRes.json();
+        writeRes = await fetch(`https://api.github.com/repos/${REPO}/releases/${rel.id}`, {
+          method: 'PATCH',
+          headers,
+          body: JSON.stringify({
+            name: 'Librera Encrypted Smart AI Pool (OTA)',
+            body: lbr
+          })
+        });
+      } else {
+        writeRes = await fetch(`https://api.github.com/repos/${REPO}/releases`, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            tag_name: RELEASE_TAG,
+            name: 'Librera Encrypted Smart AI Pool (OTA)',
+            prerelease: true,
+            body: lbr
+          })
+        });
+      }
+      if (!writeRes.ok) {
+        const errTxt = await writeRes.text();
+        throw new Error(`Ошибка записи GitHub API (${writeRes.status}): проверьте права Contents Read & Write у токена. Детали: ${errTxt.slice(0, 120)}`);
+      }
+      render();
+      $('stSync').innerHTML = `<span class="pill ok">Опубликовано в APK!</span><div style="font-size:11px;color:var(--muted);margin-top:4px">${new Date().toLocaleTimeString('ru-RU')}</div>`;
+      showToast('Зашифрованный пул обновлён в GitHub — все APK получат его автоматически!');
+      return;
+    }
+
+    // 2. Если токен не введён — копируем LBR1 в буфер и подсказываем 1-клик запуск через GitHub Actions
+    render();
+    try { await navigator.clipboard.writeText(lbr); } catch {}
+    $('stSync').innerHTML = `<span class="pill warn">Готов к отправке</span><div style="font-size:11px;color:var(--muted);margin-top:4px">Пакет LBR1 скопирован</div>`;
+    showToast('Пакет LBR1 зашифрован и скопирован! Введите GitHub-токен в блоке 4 для автосохранения в 1 клик или нажмите «Скопировать и открыть GitHub Actions».');
+  }
+
+  function renderKeyList(container, items, kind) {
+    container.innerHTML = '';
+    if (!items.length) {
+      container.innerHTML = '<div class="sub" style="margin:0">Список пуст</div>';
+      return;
+    }
+    items.forEach((rawKey, idx) => {
+      const enabled = !state.disabledKeys.includes(rawKey);
+      const health = state.keyHealth[rawKey];
+      const div = document.createElement('div');
+      div.className = 'key-item';
+
+      let healthBadge = '';
+      if (health) {
+        healthBadge = `<span class="pill ${health.ok ? 'ok' : 'err'}" style="margin-left:6px">${health.label}</span>`;
+      }
+
+      div.innerHTML = `
+        <div>
+          <span class="mono">#${idx + 1} · ${maskKey(rawKey)}</span>
+          <span class="pill ${enabled ? 'ok' : 'warn'}" style="margin-left:8px">${enabled ? (kind === 'google' ? 'Активен · 30K TPM (26B+31B)' : 'Активен · Резерв GLM') : 'Отключён'}</span>
+          ${healthBadge}
+        </div>
+        <div class="row">
+          <button class="btn sec" data-act="toggle">${enabled ? 'Отключить' : 'Включить'}</button>
+          <button class="btn danger" data-act="del">Удалить</button>
+        </div>
+      `;
+      div.querySelector('[data-act="toggle"]').onclick = async () => {
+        if (enabled) {
+          if (!state.disabledKeys.includes(rawKey)) state.disabledKeys.push(rawKey);
+        } else {
+          state.disabledKeys = state.disabledKeys.filter((x) => x !== rawKey);
+        }
+        try { await publishPoolChanges(); } catch (e) { showToast(e.message); }
+      };
+      div.querySelector('[data-act="del"]').onclick = async () => {
+        const listName = kind === 'google' ? 'googleKeys' : 'zaiKeys';
+        if (state[listName].length <= 1 && kind === 'google') {
+          if (!confirm('Удалить последний ключ Google из пула?')) return;
+        }
+        state[listName] = state[listName].filter((x) => x !== rawKey);
+        state.disabledKeys = state.disabledKeys.filter((x) => x !== rawKey);
+        try { await publishPoolChanges(); } catch (e) { showToast(e.message); }
+      };
+      container.appendChild(div);
+    });
+  }
+
+  function render() {
+    const activeGoogle = state.googleKeys.filter((k) => !state.disabledKeys.includes(k)).length;
+    const activeZai = state.zaiKeys.filter((k) => !state.disabledKeys.includes(k)).length;
+    $('stTotalTpm').textContent = (activeGoogle * 30000).toLocaleString('ru-RU') + ' токен/мин';
+    $('stGoogleCount').textContent = `${activeGoogle} из ${state.googleKeys.length}`;
+    $('stZaiCount').textContent = `${activeZai} из ${state.zaiKeys.length}`;
+    $('routingStrategy').value = state.routingStrategy || '26b_then_31b';
+    $('cfWorkerUrl').value = state.cfWorkerUrl || '';
+    renderKeyList($('googleKeyList'), state.googleKeys, 'google');
+    renderKeyList($('zaiKeyList'), state.zaiKeys, 'zai');
+  }
+
+  async function testAllKeysLive() {
+    $('testKeysBtn').disabled = true;
+    showToast('Проверяем живой отклик Google AI Studio и Z.ai...');
+    try {
+      for (const gk of state.googleKeys) {
+        const t0 = performance.now();
+        try {
+          const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemma-4-26b-a4b-it?key=${encodeURIComponent(gk)}`);
+          const ms = Math.round(performance.now() - t0);
+          state.keyHealth[gk] = r.ok
+            ? { ok: true, label: `26B+31B OK (${ms} мс)` }
+            : { ok: false, label: `HTTP ${r.status}` };
+        } catch {
+          state.keyHealth[gk] = { ok: false, label: 'Ошибка сети' };
+        }
+      }
+      for (const zk of state.zaiKeys) {
+        const t0 = performance.now();
+        try {
+          const r = await fetch('https://api.z.ai/api/paas/v4/chat/completions', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': `Bearer ${zk}`
+            },
+            body: JSON.stringify({
+              model: 'glm-4.6v-flash',
+              max_tokens: 4,
+              thinking: { type: 'disabled' },
+              messages: [{ role: 'user', content: 'ping' }]
+            })
+          });
+          const ms = Math.round(performance.now() - t0);
+          state.keyHealth[zk] = (r.ok || r.status === 429)
+            ? { ok: true, label: r.ok ? `GLM OK (${ms} мс)` : `Лимит 429 (${ms} мс)` }
+            : { ok: false, label: `HTTP ${r.status}` };
+        } catch {
+          state.keyHealth[zk] = { ok: false, label: 'CORS / Сеть' };
+        }
+      }
+      render();
+      showToast('Проверка ключей завершена!');
+    } finally {
+      $('testKeysBtn').disabled = false;
+    }
+  }
+
+  $('loginBtn').onclick = async () => {
+    $('loginErr').classList.add('hidden');
+    $('loginBtn').disabled = true;
+    try {
+      await unlockWithCredentials($('loginUser').value, $('loginPass').value);
+      $('loginBox').classList.add('hidden');
+      $('appBox').classList.remove('hidden');
+      await fetchCloudPool();
+    } catch (e) {
+      $('loginErr').textContent = 'Неверный логин или пароль администратора (ошибка расшифровки AES-256-GCM)';
+      $('loginErr').classList.remove('hidden');
+    } finally {
+      $('loginBtn').disabled = false;
+    }
+  };
+
+  $('loginPass').addEventListener('keydown', (ev) => {
+    if (ev.key === 'Enter') $('loginBtn').click();
+  });
+
+  $('logoutBtn').onclick = () => {
+    sessionStorage.removeItem(SESSION_PASSPHRASE_KEY);
+    poolCryptoKey = null;
+    $('appBox').classList.add('hidden');
+    $('loginBox').classList.remove('hidden');
+  };
+
+  $('reloadBtn').onclick = async () => {
+    try {
+      await fetchCloudPool();
+      showToast('Актуальный пул загружен из GitHub Release!');
+    } catch (e) {
+      showToast(e.message);
+    }
+  };
+
+  $('testKeysBtn').onclick = testAllKeysLive;
+
+  $('addGoogleBtn').onclick = async () => {
+    const lines = $('newGoogleKeys').value.split(/[\r\n,;]+/).map((s) => s.trim()).filter(Boolean);
+    if (!lines.length) return showToast('Введите хотя бы один ключ AIza...');
+    let added = 0;
+    for (const k of lines) {
+      if (!k.startsWith('AIza')) return showToast(`Ключ "${k.slice(0, 10)}..." не начинается с AIza`);
+      if (!state.googleKeys.includes(k)) {
+        state.googleKeys.push(k);
+        added++;
+      }
+      state.disabledKeys = state.disabledKeys.filter((x) => x !== k);
+    }
+    $('newGoogleKeys').value = '';
+    try {
+      await publishPoolChanges();
+      if (added > 0) showToast(`Добавлено ключей Google: ${added} (+${(added * 30000).toLocaleString('ru-RU')} TPM)`);
+    } catch (e) {
+      showToast(e.message);
+    }
+  };
+
+  $('addZaiBtn').onclick = async () => {
+    const lines = $('newZaiKeys').value.split(/[\r\n,;]+/).map((s) => s.trim()).filter(Boolean);
+    if (!lines.length) return showToast('Введите ключ Z.ai');
+    for (const k of lines) {
+      if (k.startsWith('AIza')) return showToast('Ключи AIza добавляйте в блок 1 (Google AI Studio)');
+      if (!state.zaiKeys.includes(k)) state.zaiKeys.push(k);
+      state.disabledKeys = state.disabledKeys.filter((x) => x !== k);
+    }
+    $('newZaiKeys').value = '';
+    try {
+      await publishPoolChanges();
+    } catch (e) {
+      showToast(e.message);
+    }
+  };
+
+  $('saveSettingsBtn').onclick = async () => {
+    state.routingStrategy = $('routingStrategy').value;
+    state.cfWorkerUrl = $('cfWorkerUrl').value.trim().replace(/\/+$/, '');
+    try {
+      await publishPoolChanges();
+    } catch (e) {
+      showToast(e.message);
+    }
+  };
+
+  $('saveTokenBtn').onclick = async () => {
+    await saveGithubTokenEncrypted($('ghWriteToken').value);
+    showToast($('ghWriteToken').value.trim() ? 'Токен зашифрован и сохранён локально в вашем браузере!' : 'Токен удалён из браузера');
+  };
+
+  $('publishDirectBtn').onclick = async () => {
+    try {
+      await publishPoolChanges();
+    } catch (e) {
+      showToast(e.message);
+    }
+  };
+
+  $('copyOnlyBtn').onclick = async () => {
+    const { lbr } = await encryptCurrentPoolToLbr1();
+    await navigator.clipboard.writeText(lbr);
+    showToast('Зашифрованный пакет LBR1 скопирован в буфер обмена!');
+  };
+
+  $('copyAndOpenActionsBtn').onclick = async () => {
+    const { lbr } = await encryptCurrentPoolToLbr1();
+    try { await navigator.clipboard.writeText(lbr); } catch {}
+    showToast('LBR1 скопирован! Открываю GitHub Actions — нажмите Run workflow и вставьте строку.');
+    window.open(WORKFLOW_URL, '_blank', 'noopener');
+  };
+
+  // Автовосстановление сессии при перезагрузке вкладки
+  (async () => {
+    await detectLocalAdminServer();
+    const savedPassphrase = sessionStorage.getItem(SESSION_PASSPHRASE_KEY);
+    if (savedPassphrase && savedPassphrase.includes(':')) {
+      const idx = savedPassphrase.indexOf(':');
+      try {
+        await unlockWithCredentials(savedPassphrase.slice(0, idx), savedPassphrase.slice(idx + 1));
+        $('loginBox').classList.add('hidden');
+        $('appBox').classList.remove('hidden');
+        await fetchCloudPool();
+      } catch {
+        sessionStorage.removeItem(SESSION_PASSPHRASE_KEY);
+      }
+    }
+  })();
+})();
+</script>
+</body>
+</html>

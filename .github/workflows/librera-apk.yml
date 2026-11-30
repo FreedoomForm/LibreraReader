@@ -2,6 +2,9 @@ name: Build Librera APK
 
 on:
   push:
+    paths-ignore:
+      - 'web-admin/**'
+      - '.github/workflows/deploy-admin-pages.yml'
   workflow_dispatch:
 
 permissions:
