@@ -2,6 +2,3 @@ name = "librera-ai-router"
 main = "src/index.js"
 compatibility_date = "2025-01-01"
 workers_dev = true
-
-# Cloudflare KV binding `ROUTER_KV` is automatically provisioned & injected by
-# `.github/workflows/deploy-cloudflare-worker.yml` on first deploy.

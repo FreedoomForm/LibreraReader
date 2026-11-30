@@ -1,10 +1,15 @@
 /**
- * Shared Edge Runtime Engine for Librera Smart AI Router (Vercel Edge + Cloudflare Workers Bridge)
+ * Lightweight Stateless Rate-Limit Tracker & AI Router Engine (No KV / No Page Cache)
+ * Role: Hold per-minute RPM/TPM quotas + 429 cooldowns and route SSE streams cleanly:
+ *   Gemma 4 26B (15K TPM) -> Gemma 4 31B (+15K TPM) -> Z.ai GLM-4.6V-Flash fallback.
  */
 
 export const GEMMA_26B = "gemma-4-26b-a4b-it";
 export const GEMMA_31B = "gemma-4-31b-it";
 export const ZAI_GLM_MODEL = "glm-4.6v-flash";
+
+export const GEMMA_TPM_LIMIT = 14500;
+export const GEMMA_RPM_LIMIT = 28;
 
 export const GOOGLE_STREAM_BASE = "https://generativelanguage.googleapis.com/v1beta/models/";
 export const ZAI_STREAM_URL = "https://api.z.ai/api/paas/v4/chat/completions";
@@ -39,19 +44,14 @@ export function getEnv(name, fallback = "") {
   return fallback;
 }
 
-// Persistent per-isolate memory on Vercel Edge PoP
-if (!globalThis.__LIBRERA_EDGE_STATE) {
-  globalThis.__LIBRERA_EDGE_STATE = {
+if (!globalThis.__LIBRERA_ROUTER) {
+  globalThis.__LIBRERA_ROUTER = {
     pool: null,
     poolLoadedAt: 0,
-    cfBinding: null, // { accountId, kvNamespaceId, apiToken, workerUrl }
     slots: new Map(),
-    pageCache: new Map(),
     rrCursor: 0,
     stats: {
       totalRequests: 0,
-      cacheHits: 0,
-      cfProxied: 0,
       gemma26bServed: 0,
       gemma31bServed: 0,
       glmFallbackServed: 0,
@@ -60,7 +60,7 @@ if (!globalThis.__LIBRERA_EDGE_STATE) {
   };
 }
 
-export const edgeState = globalThis.__LIBRERA_EDGE_STATE;
+export const routerState = globalThis.__LIBRERA_ROUTER;
 
 export function jsonResponse(data, status = 200, extraHeaders = {}) {
   return new Response(JSON.stringify(data), {
@@ -70,10 +70,15 @@ export function jsonResponse(data, status = 200, extraHeaders = {}) {
       "Cache-Control": "no-store",
       "Access-Control-Allow-Origin": "*",
       "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-      "Access-Control-Allow-Headers": "Content-Type, Authorization, X-App-Token, X-Pool-Snapshot",
+      "Access-Control-Allow-Headers": "Content-Type, Authorization, X-App-Token",
       ...extraHeaders
     }
   });
+}
+
+export function maskKey(k) {
+  if (!k || k.length <= 12) return "***";
+  return k.slice(0, 7) + "…" + k.slice(-5);
 }
 
 export function bytesToBase64(bytes) {
@@ -156,13 +161,11 @@ export async function decryptLbr1ToPool(envelope) {
 }
 
 export function buildDefaultPool() {
-  const envGoogle = getEnv("DEFAULT_GOOGLE_KEYS");
-  const envZai = getEnv("DEFAULT_ZAI_KEYS");
-  const gKeys = (envGoogle || decodeXor(BUILTIN_GOOGLE_KEY_XOR))
+  const gKeys = (getEnv("DEFAULT_GOOGLE_KEYS") || decodeXor(BUILTIN_GOOGLE_KEY_XOR))
     .split(/[\r\n,;]+/)
     .map((s) => s.trim())
     .filter(Boolean);
-  const zKeys = (envZai || decodeXor(BUILTIN_ZAI_KEY_XOR))
+  const zKeys = (getEnv("DEFAULT_ZAI_KEYS") || decodeXor(BUILTIN_ZAI_KEY_XOR))
     .split(/[\r\n,;]+/)
     .map((s) => s.trim())
     .filter(Boolean);
@@ -173,132 +176,27 @@ export function buildDefaultPool() {
     cfWorkerUrl: getEnv("CF_WORKER_URL", "").replace(/\/+$/, ""),
     googleKeys: gKeys,
     zaiKeys: zKeys,
-    disabledKeys: [],
-    persistenceSource: "edge-default"
+    disabledKeys: []
   };
-}
-
-function getCfBindingConfig() {
-  if (edgeState.cfBinding && edgeState.cfBinding.apiToken && edgeState.cfBinding.accountId && edgeState.cfBinding.kvNamespaceId) {
-    return edgeState.cfBinding;
-  }
-  const apiToken = getEnv("CLOUDFLARE_API_TOKEN");
-  const accountId = getEnv("CLOUDFLARE_ACCOUNT_ID");
-  const kvNamespaceId = getEnv("CLOUDFLARE_KV_NAMESPACE_ID");
-  const workerUrl = getEnv("CF_WORKER_URL");
-  if (apiToken && accountId && kvNamespaceId) {
-    return { apiToken, accountId, kvNamespaceId, workerUrl };
-  }
-  return null;
-}
-
-export async function readPoolFromCloudflareKv(binding) {
-  if (!binding || !binding.apiToken || !binding.accountId || !binding.kvNamespaceId) return null;
-  try {
-    const r = await fetch(
-      `https://api.cloudflare.com/client/v4/accounts/${binding.accountId}/storage/kv/namespaces/${binding.kvNamespaceId}/values/ota%3Albr1`,
-      { headers: { Authorization: `Bearer ${binding.apiToken}` } }
-    );
-    if (r.ok) {
-      const txt = await r.text();
-      const dec = await decryptLbr1ToPool(txt);
-      if (dec) {
-        dec.persistenceSource = "cloudflare-kv";
-        return dec;
-      }
-    }
-  } catch {}
-  return null;
-}
-
-export async function writePoolToCloudflareKv(binding, pool) {
-  if (!binding || !binding.apiToken || !binding.accountId || !binding.kvNamespaceId) return false;
-  try {
-    const lbr = await encryptPoolToLbr1(pool);
-    // 1. Write encrypted LBR1 OTA envelope
-    await fetch(
-      `https://api.cloudflare.com/client/v4/accounts/${binding.accountId}/storage/kv/namespaces/${binding.kvNamespaceId}/values/ota%3Albr1`,
-      {
-        method: "PUT",
-        headers: { Authorization: `Bearer ${binding.apiToken}`, "Content-Type": "text/plain" },
-        body: lbr
-      }
-    );
-    // 2. Write Worker native router:config:v1 so Cloudflare Worker /v1/route uses identical keys immediately!
-    const cfConfig = {
-      routingStrategy: pool.routingStrategy || "26b_then_31b",
-      tpmSoftLimit: 14500,
-      rpmSoftLimit: 28,
-      rpdSoftLimit: 14200,
-      cooldown429Sec: 45,
-      enableEdgeCache: true,
-      keys: [
-        ...(pool.googleKeys || []).map((k, i) => ({
-          id: "g_" + i + "_" + k.slice(-5),
-          provider: "google",
-          key: k,
-          label: `Google AI Studio #${i + 1}`,
-          enabled: !(pool.disabledKeys || []).includes(k),
-          addedAt: Date.now()
-        })),
-        ...(pool.zaiKeys || []).map((k, i) => ({
-          id: "z_" + i + "_" + k.slice(-5),
-          provider: "zai",
-          key: k,
-          label: `Z.ai GLM Fallback #${i + 1}`,
-          enabled: !(pool.disabledKeys || []).includes(k),
-          addedAt: Date.now()
-        }))
-      ]
-    };
-    const r2 = await fetch(
-      `https://api.cloudflare.com/client/v4/accounts/${binding.accountId}/storage/kv/namespaces/${binding.kvNamespaceId}/values/router%3Aconfig%3Av1`,
-      {
-        method: "PUT",
-        headers: { Authorization: `Bearer ${binding.apiToken}`, "Content-Type": "application/json" },
-        body: JSON.stringify(cfConfig)
-      }
-    );
-    return r2.ok;
-  } catch {
-    return false;
-  }
 }
 
 export async function loadActivePool(forceRefresh = false) {
   const now = Date.now();
-  if (!forceRefresh && edgeState.pool && now - edgeState.poolLoadedAt < 45000) {
-    return edgeState.pool;
+  if (!forceRefresh && routerState.pool && now - routerState.poolLoadedAt < 60000) {
+    return routerState.pool;
   }
-
-  // 1. Check Cloudflare KV if connected
-  const cfBind = getCfBindingConfig();
-  if (cfBind) {
-    const kvPool = await readPoolFromCloudflareKv(cfBind);
-    if (kvPool) {
-      if (cfBind.workerUrl && !kvPool.cfWorkerUrl) kvPool.cfWorkerUrl = cfBind.workerUrl;
-      edgeState.pool = kvPool;
-      edgeState.poolLoadedAt = now;
-      return kvPool;
-    }
-  }
-
-  // 2. If warm isolate already has a newer edited pool in memory, keep it if newer than external
-  const memPool = edgeState.pool;
-
-  // 3. Check GitHub OTA release (`librera-ai-config`)
+  const memPool = routerState.pool;
   try {
     const ghResp = await fetch(`${GITHUB_OTA_URL}?t=${Math.floor(now / 30000)}`, {
-      headers: { Accept: "application/vnd.github+json", "User-Agent": "librera-vercel-edge" }
+      headers: { Accept: "application/vnd.github+json", "User-Agent": "librera-router" }
     });
     if (ghResp.ok) {
       const rel = await ghResp.json();
       const ghPool = await decryptLbr1ToPool(rel.body || "");
       if (ghPool) {
         if (!memPool || !memPool.updatedAt || new Date(ghPool.updatedAt) >= new Date(memPool.updatedAt)) {
-          ghPool.persistenceSource = "github-ota";
-          edgeState.pool = ghPool;
-          edgeState.poolLoadedAt = now;
+          routerState.pool = ghPool;
+          routerState.poolLoadedAt = now;
           return ghPool;
         }
       }
@@ -306,25 +204,13 @@ export async function loadActivePool(forceRefresh = false) {
   } catch {}
 
   if (memPool) {
-    edgeState.poolLoadedAt = now;
+    routerState.poolLoadedAt = now;
     return memPool;
   }
 
-  // 4. Check INITIAL_POOL_LBR1 env var
-  const envLbr = getEnv("INITIAL_POOL_LBR1");
-  if (envLbr) {
-    const dec = await decryptLbr1ToPool(envLbr);
-    if (dec) {
-      dec.persistenceSource = "vercel-env";
-      edgeState.pool = dec;
-      edgeState.poolLoadedAt = now;
-      return dec;
-    }
-  }
-
   const def = buildDefaultPool();
-  edgeState.pool = def;
-  edgeState.poolLoadedAt = now;
+  routerState.pool = def;
+  routerState.poolLoadedAt = now;
   return def;
 }
 
@@ -361,9 +247,7 @@ export async function verifyAdminRequest(request) {
   const { username, password } = getAdminCredentials();
   let tok = "";
   const auth = request.headers.get("Authorization") || "";
-  if (auth.startsWith("Bearer ")) {
-    tok = auth.slice(7).trim();
-  }
+  if (auth.startsWith("Bearer ")) tok = auth.slice(7).trim();
   if (!tok) {
     const cookie = request.headers.get("Cookie") || "";
     const m = cookie.match(/librera_session=([^;]+)/);
@@ -381,15 +265,15 @@ export async function verifyAdminRequest(request) {
   }
 }
 
-// ==================== SMART 15K-TPM ROUTING ENGINE ====================
+// ==================== PURE RATE-LIMIT TRACKER & ROUTER ====================
 
-function getSlot(slotId) {
+export function getSlot(slotId) {
   const now = Date.now();
   const min = Math.floor(now / 60000);
-  let st = edgeState.slots.get(slotId);
+  let st = routerState.slots.get(slotId);
   if (!st) {
     st = { minuteEpoch: min, reqs: 0, tokens: 0, cooldownUntilMs: 0, totalOk: 0, total429: 0, lastErr: "" };
-    edgeState.slots.set(slotId, st);
+    routerState.slots.set(slotId, st);
     return st;
   }
   if (st.minuteEpoch !== min) {
@@ -398,6 +282,57 @@ function getSlot(slotId) {
     st.tokens = 0;
   }
   return st;
+}
+
+export function getLiveSlotsSnapshot(pool) {
+  const now = Date.now();
+  const disabled = pool.disabledKeys || [];
+  const rows = [];
+  (pool.googleKeys || []).forEach((key, idx) => {
+    const enabled = !disabled.includes(key);
+    for (const model of [GEMMA_26B, GEMMA_31B]) {
+      const slotId = `g:${key.slice(-6)}:${model}`;
+      const st = getSlot(slotId);
+      const cooldownSec = st.cooldownUntilMs > now ? Math.ceil((st.cooldownUntilMs - now) / 1000) : 0;
+      rows.push({
+        slotId,
+        keyIndex: idx + 1,
+        keyMasked: maskKey(key),
+        provider: "google",
+        model,
+        enabled,
+        tokensUsed: st.tokens,
+        tokensLimit: 15000,
+        reqsUsed: st.reqs,
+        reqsLimit: 30,
+        cooldownSec,
+        totalOk: st.totalOk,
+        total429: st.total429
+      });
+    }
+  });
+  (pool.zaiKeys || []).forEach((key, idx) => {
+    const enabled = !disabled.includes(key);
+    const slotId = `z:${key.slice(-6)}:${ZAI_GLM_MODEL}`;
+    const st = getSlot(slotId);
+    const cooldownSec = st.cooldownUntilMs > now ? Math.ceil((st.cooldownUntilMs - now) / 1000) : 0;
+    rows.push({
+      slotId,
+      keyIndex: idx + 1,
+      keyMasked: maskKey(key),
+      provider: "zai",
+      model: ZAI_GLM_MODEL,
+      enabled,
+      tokensUsed: st.tokens,
+      tokensLimit: 0,
+      reqsUsed: st.reqs,
+      reqsLimit: 0,
+      cooldownSec,
+      totalOk: st.totalOk,
+      total429: st.total429
+    });
+  });
+  return rows;
 }
 
 export function estimateTokens(reqSpec) {
@@ -421,7 +356,7 @@ export function buildExecutionPlan(pool, estTokens) {
 
   const healthy = [];
   const overflow = [];
-  const rr = gKeys.length > 0 ? (edgeState.rrCursor++ % gKeys.length) : 0;
+  const rr = gKeys.length > 0 ? (routerState.rrCursor++ % gKeys.length) : 0;
   const strat = pool.routingStrategy || "26b_then_31b";
 
   for (let i = 0; i < gKeys.length; i++) {
@@ -430,14 +365,14 @@ export function buildExecutionPlan(pool, estTokens) {
       const slotId = `g:${key.slice(-6)}:${model}`;
       const st = getSlot(slotId);
       if (st.cooldownUntilMs > now) continue;
-      const tpmRatio = st.tokens / 14500;
+      const tpmRatio = st.tokens / GEMMA_TPM_LIMIT;
       let bias = 0;
       if (strat === "31b_then_26b") bias = model === GEMMA_26B ? 0.35 : 0;
       else if (strat === "balanced") bias = model === GEMMA_31B ? 0.02 : 0;
       else bias = model === GEMMA_31B ? 0.35 : 0;
 
       const cand = { slotId, provider: "google", model, key, score: tpmRatio + bias + i * 0.001, st };
-      if (st.reqs < 28 && st.tokens + estTokens <= 14500) healthy.push(cand);
+      if (st.reqs < GEMMA_RPM_LIMIT && st.tokens + estTokens <= GEMMA_TPM_LIMIT) healthy.push(cand);
       else overflow.push(cand);
     }
   }

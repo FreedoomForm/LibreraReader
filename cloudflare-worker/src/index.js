@@ -389,25 +389,6 @@ async function handleRouteStream(request, env, ctx) {
     return jsonResp({ error: "Invalid JSON body" }, 400);
   }
 
-  const cacheKeyStr = cfg.enableEdgeCache && reqSpec.cacheKey ? `edge:page:v2:${reqSpec.cacheKey}` : null;
-  if (cacheKeyStr && env.ROUTER_KV) {
-    try {
-      const cached = await env.ROUTER_KV.get(cacheKeyStr);
-      if (cached) {
-        isolateMetrics.stats.cacheHits++;
-        return new Response(cached, {
-          status: 200,
-          headers: {
-            "Content-Type": "text/event-stream; charset=utf-8",
-            "Cache-Control": "no-store",
-            "X-Routed-Model": "edge-cache",
-            "X-Routed-Provider": "cache",
-          },
-        });
-      }
-    } catch (_) {}
-  }
-
   const estTokens = estimateInputTokens(reqSpec);
   const plan = buildCandidateExecutionPlan(cfg, estTokens);
   if (plan.length === 0) {
@@ -464,21 +445,6 @@ async function handleRouteStream(request, env, ctx) {
         else isolateMetrics.stats.glmFallbackServed++;
 
         if (i > 0) isolateMetrics.stats.failoverEvents++;
-
-        // Stream directly to Android client while optionally capturing into KV edge cache
-        if (cacheKeyStr && env.ROUTER_KV && cand.provider === "google") {
-          const [clientBranch, cacheBranch] = upstreamResp.body.tee();
-          ctx.waitUntil(saveStreamToKvIfValid(env.ROUTER_KV, cacheKeyStr, cacheBranch));
-          return new Response(clientBranch, {
-            status: 200,
-            headers: {
-              "Content-Type": "text/event-stream; charset=utf-8",
-              "Cache-Control": "no-store",
-              "X-Routed-Model": cand.model,
-              "X-Routed-Provider": cand.provider,
-            },
-          });
-        }
 
         return new Response(upstreamResp.body, {
           status: 200,
