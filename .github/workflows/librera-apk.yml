@@ -6,6 +6,8 @@ on:
       - 'web-admin/**'
       - 'vercel-app/**'
       - '.github/workflows/deploy-admin-pages.yml'
+      - '.github/workflows/website-test.yml'
+      - 'scripts/ci/website_live_test.py'
   workflow_dispatch:
 
 permissions:
