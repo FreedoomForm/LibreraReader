@@ -1238,7 +1238,7 @@ public class TtsMarkerAndVoiceFilterTest {
     }
 
     @Test
-    public void zaiGlm47FlashKeyEndpointAndPayload_decodesEmbeddedKeyIgnoresLegacyGoogleKeyAndEmitsZaiSchema() throws Exception {
+    public void zaiKeyFilteringAndKeylessApk_noEmbeddedApiKeysShipInBuild() throws Exception {
         GemmaPageReader.setActiveProvider(com.foobnix.model.AppState.AI_PROVIDER_ZAI);
         try {
             assertEquals("glm-4.6v-flash", GemmaPageReader.MODEL_ID);
@@ -1256,13 +1256,34 @@ public class TtsMarkerAndVoiceFilterTest {
                     GemmaPageReader.shouldCapturePageVision(false,
                             "Корабль вошёл в тихую марсельскую гавань под утренним ветром, и матросы быстро убрали паруса на всех трёх мачтах."));
 
-            // Built-in Z.ai key & legacy Google AIza filtering
-            assertTrue(GemmaPageReader.isUsableZaiKey("0d31d1c7137c459aa577b8bd194ec2ad.M1CtlJzdUXvQ7JVz"));
+            // SECURITY: NO built-in API keys ship inside the APK — only user-provided keys count!
+            assertTrue(GemmaPageReader.isUsableZaiKey("user-supplied-zai-key.secretPart"));
             assertFalse(GemmaPageReader.isUsableZaiKey("AIzaSyLegacyGoogleKeyShouldBeIgnored123"));
             assertFalse(GemmaPageReader.isUsableZaiKey("   "));
             assertFalse(GemmaPageReader.isUsableZaiKey(null));
-            assertEquals("0d31d1c7137c459aa577b8bd194ec2ad.M1CtlJzdUXvQ7JVz",
-                    GemmaPageReader.getEffectiveApiKey());
+            com.foobnix.model.AppState.get().zaiApiKey = "";
+            com.foobnix.model.AppState.get().geminiApiKey = "";
+            assertEquals("Keyless APK must expose NO built-in API keys",
+                    "", GemmaPageReader.getEffectiveApiKey());
+            assertTrue("Keyless APK: no Google keys without user input",
+                    GemmaPageReader.getAllUsableGemmaApiKeys(null).isEmpty());
+            assertTrue("Keyless APK: no Z.ai keys without user input",
+                    GemmaPageReader.getAllUsableZaiApiKeys(null).isEmpty());
+            // OTA pool payloads must NEVER inject API keys into the app either!
+            com.foobnix.model.AppState.get().cfRouterUrl = "";
+            assertTrue(GemmaPageReader.applyRemoteAiPoolJson(
+                    "{\"googleKeys\":[\"AIzaSyOtaInjected123\"],\"zaiKeys\":[\"otaInjected.secret\"],"
+                            + "\"cfWorkerUrl\":\"https://cf-router.example.workers.dev\",\"routingStrategy\":\"balanced\"}"));
+            assertFalse("OTA pool must NEVER inject Google keys into the app",
+                    GemmaPageReader.getAllUsableGemmaApiKeys(null).contains("AIzaSyOtaInjected123"));
+            assertFalse("OTA pool must NEVER inject Z.ai keys into the app",
+                    GemmaPageReader.getAllUsableZaiApiKeys(null).contains("otaInjected.secret"));
+            assertEquals("Pool must still sync the router URL",
+                    "https://cf-router.example.workers.dev",
+                    GemmaPageReader.getEffectiveCloudflareRouterUrl());
+            GemmaPageReader.resetRemoteAiPoolForTests();
+            // User-provided keys (settings) still enable direct model calls in this test
+            com.foobnix.model.AppState.get().zaiApiKey = "test-zai-secret.M1CtlJzdUXvQ7JVz";
 
             // Verify unified Z.ai OpenAI-compatible v4 Chat Completions JSON request schema for glm-4.6v-flash (both text-only & image)
             String defaultProseReq = GemmaPageReader.buildRequestJson(
@@ -1344,6 +1365,9 @@ public class TtsMarkerAndVoiceFilterTest {
         GemmaPageReader.clearCache();
         GemmaPageReader.testRetryDelayOverrideMs = 1L;
         GemmaPageReader.setActiveProvider(com.foobnix.model.AppState.AI_PROVIDER_ZAI);
+        // User-provided Z.ai key (the APK ships with NO built-in API keys!)
+        com.foobnix.model.AppState.get().zaiApiKey = "test-zai-secret.M1CtlJzdUXvQ7JVz";
+        com.foobnix.model.AppState.get().geminiApiKey = "";
         try {
             // 1. Streaming analyzePageStreaming: 6 consecutive non-answers (429, 502, 503, IOException, empty SSE, empty segments)
             //    followed by a valid glm-4.7-flash SSE answer on attempt 7!
@@ -1404,7 +1428,7 @@ public class TtsMarkerAndVoiceFilterTest {
                     null);
 
             assertEquals("Must retry across all 6 non-answers and succeed on attempt 7", 7, streamAttempts.get());
-            assertEquals("Bearer 0d31d1c7137c459aa577b8bd194ec2ad.M1CtlJzdUXvQ7JVz", seenAuthHeaders.get(0));
+            assertEquals("Bearer test-zai-secret.M1CtlJzdUXvQ7JVz", seenAuthHeaders.get(0));
             assertNotNull(streamRes);
             assertEquals(1, streamRes.segments.size());
             assertEquals(1, liveSegments.size());
@@ -1542,8 +1566,9 @@ public class TtsMarkerAndVoiceFilterTest {
     public void glmFiveQualityUpgradesAndGemmaProviderSwitcher_thinkingAnchorsVisionAndDualProviderRouting() throws Exception {
         GemmaPageReader.clearCache();
         GemmaPageReader.testRetryDelayOverrideMs = 1L;
-        com.foobnix.model.AppState.get().zaiApiKey = "";
-        com.foobnix.model.AppState.get().geminiApiKey = "";
+        // User-provided test keys (the APK ships with NO built-in API keys!)
+        com.foobnix.model.AppState.get().zaiApiKey = "test-zai-secret.M1CtlJzdUXvQ7JVz";
+        com.foobnix.model.AppState.get().geminiApiKey = "AIzaTestFakeGemmaKeyForUnitTests123";
         GemmaPageReader.setActiveProvider(com.foobnix.model.AppState.AI_PROVIDER_ZAI);
 
         try {
@@ -1686,12 +1711,12 @@ public class TtsMarkerAndVoiceFilterTest {
             assertEquals(0.12f, zaiVisRes.segments.get(0).box.left, 0.001f);
             assertEquals(0.54f, zaiVisRes.segments.get(0).box.bottom, 0.001f);
 
-            // 4. Switch to Google Gemma 4 (`gemma-4-26b-a4b-it` / `gemma-4-31b-it`) and verify endpoint, embedded AIza key,
+            // 4. Switch to Google Gemma 4 (`gemma-4-26b-a4b-it` / `gemma-4-31b-it`) and verify endpoint, user-provided AIza key,
             //    separate explicit-provider cache tag vs ZAI, inlineData JPEG payload, and Google SSE candidates parser!
             String zaiCacheKey = TtsPageDiskCache.buildGemmaKey("/books/switch.pdf", 0, "hello", "");
             GemmaPageReader.setActiveProvider(com.foobnix.model.AppState.AI_PROVIDER_GEMMA);
             assertTrue(GemmaPageReader.isGemmaProviderActive());
-            assertTrue("Embedded Google key must start with AIza", GemmaPageReader.getEffectiveApiKey().startsWith("AIza"));
+            assertTrue("User-provided Google key must start with AIza", GemmaPageReader.getEffectiveApiKey().startsWith("AIza"));
             String gemmaCacheKey = TtsPageDiskCache.buildGemmaKey("/books/switch.pdf", 0, "hello", "");
             assertFalse("Explicit ZAI and explicit GEMMA cache keys must remain distinct", zaiCacheKey.equals(gemmaCacheKey));
 
@@ -1771,8 +1796,9 @@ public class TtsMarkerAndVoiceFilterTest {
         GemmaPageReader.clearCache();
         GemmaPageReader.testRetryDelayOverrideMs = 1L;
         com.foobnix.model.AppState.get().cfRouterUrl = "https://librera-ai-router.example.workers.dev";
-        com.foobnix.model.AppState.get().geminiApiKey = "";
-        com.foobnix.model.AppState.get().zaiApiKey = "";
+        // User-provided test keys (the APK ships with NO built-in API keys!)
+        com.foobnix.model.AppState.get().geminiApiKey = "AIzaTestFakeGemmaKeyForUnitTests123";
+        com.foobnix.model.AppState.get().zaiApiKey = "test-zai-secret.M1CtlJzdUXvQ7JVz";
         GemmaPageReader.setActiveProvider(com.foobnix.model.AppState.AI_PROVIDER_AUTO);
 
         try {
@@ -1928,17 +1954,22 @@ public class TtsMarkerAndVoiceFilterTest {
             assertEquals("https://librera-ota-router.example.workers.dev",
                     GemmaPageReader.getEffectiveCloudflareRouterUrl());
             List<String> syncedGemmaKeys = GemmaPageReader.getAllUsableGemmaApiKeys(null);
-            assertTrue(syncedGemmaKeys.contains("AIzaSyOtaTestPoolKeyOne111111111111111"));
-            assertTrue(syncedGemmaKeys.contains("AIzaSyOtaTestPoolKeyTwo222222222222222"));
-            assertTrue(GemmaPageReader.getAllUsableZaiApiKeys(null).contains("otaZaiKey999.secretPartAbc"));
+            assertFalse("SECURITY: OTA pool keys must NEVER reach the app",
+                    syncedGemmaKeys.contains("AIzaSyOtaTestPoolKeyOne111111111111111"));
+            assertFalse("SECURITY: OTA pool keys must NEVER reach the app",
+                    syncedGemmaKeys.contains("AIzaSyOtaTestPoolKeyTwo222222222222222"));
+            assertFalse("SECURITY: OTA pool keys must NEVER reach the app",
+                    GemmaPageReader.getAllUsableZaiApiKeys(null).contains("otaZaiKey999.secretPartAbc"));
 
             // Verify byte-for-byte AES-256-GCM interop with Node.js Web Admin Server + GitHub Releases API JSON wrapper!
             String nodeGhApiJson = "{\"tag_name\":\"librera-ai-config\",\"body\":\"LBR1.NF5UwP9kxCHCQ/u1u2Es/3xpwmMU0Qr23N+rpM0tknOrti6lkjWEWm8A0AvwYkAU1CMiBct1exnHGlvFgxRJkwuBo3v4/LPFYE/XY5pYdHsFAuv9RafaXwPnIcKjOPwPl6cCoXY70yOGB6S1/QL01ukSvBKvOObgbHjRCOync8MwaqVEGd7U5JRLv4n69St0ySQMTO7sYp7sdp64BleKOOVP/fyCIXhVH3BNBFqWxk2HJTugLzpdmg5o3dRGBV2CDTqofMd4SEo=\"}";
             String nodeDecrypted = GemmaPageReader.decryptAiPoolPayload(nodeGhApiJson);
             assertTrue("Android Java AES-256-GCM must decrypt Node.js Admin UI envelope inside GitHub API JSON",
-                    GemmaPageReader.applyRemoteAiPoolJson(nodeDecrypted));
-            assertTrue(GemmaPageReader.getAllUsableGemmaApiKeys(null)
-                    .contains("AIzaSyNodeToJavaInteropKey3333333333333"));
+                    nodeDecrypted.contains("AIzaSyNodeToJavaInteropKey3333333333333"));
+            assertTrue(GemmaPageReader.applyRemoteAiPoolJson(nodeDecrypted));
+            assertFalse("SECURITY: decrypted pool keys must NEVER reach the app",
+                    GemmaPageReader.getAllUsableGemmaApiKeys(null)
+                            .contains("AIzaSyNodeToJavaInteropKey3333333333333"));
         } finally {
             GemmaPageReader.resetRemoteAiPoolForTests();
             com.foobnix.model.AppState.get().cfRouterUrl = "";
@@ -1956,6 +1987,10 @@ public class TtsMarkerAndVoiceFilterTest {
         try {
             GemmaPageReader.setActiveProvider(com.foobnix.model.AppState.AI_PROVIDER_AUTO);
             com.foobnix.model.AppState.get().cfRouterUrl = "";
+            GemmaPageReader.testCloudflareRouterUrlOverride = "";
+            // User-provided test keys (the APK ships with NO built-in API keys!)
+            com.foobnix.model.AppState.get().zaiApiKey = "test-zai-secret.M1CtlJzdUXvQ7JVz";
+            com.foobnix.model.AppState.get().geminiApiKey = "AIzaTestFakeGemmaKeyForUnitTests123";
 
             // 1. Reader Persona Prompt change check in local cache:
             String kTesla = TtsPageDiskCache.buildGemmaKey(
@@ -2035,6 +2070,7 @@ public class TtsMarkerAndVoiceFilterTest {
             GemmaPageReader.setActiveProvider(com.foobnix.model.AppState.AI_PROVIDER_AUTO);
             GemmaPageReader.testTransportOverride = null;
             GemmaPageReader.testRetryDelayOverrideMs = -1L;
+            GemmaPageReader.testCloudflareRouterUrlOverride = null;
             GemmaPageReader.clearCache();
         }
     }
@@ -2089,6 +2125,10 @@ public class TtsMarkerAndVoiceFilterTest {
         GemmaPageReader.resetQuotaRouterState();
         GemmaPageReader.testRetryDelayOverrideMs = 1L;
         com.foobnix.model.AppState.get().cfRouterUrl = "";
+        GemmaPageReader.testCloudflareRouterUrlOverride = "";
+        // User-provided test keys (the APK ships with NO built-in API keys!)
+        com.foobnix.model.AppState.get().geminiApiKey = "AIzaTestFakeGemmaKeyForUnitTests123";
+        com.foobnix.model.AppState.get().zaiApiKey = "test-zai-secret.M1CtlJzdUXvQ7JVz";
         GemmaPageReader.setActiveProvider(com.foobnix.model.AppState.AI_PROVIDER_GEMMA);
         try {
             // 503 -> 500 -> IOException -> empty SSE stream -> 200 OK: ALL attempts must stay on gemma-4-26b-a4b-it!
@@ -2144,6 +2184,7 @@ public class TtsMarkerAndVoiceFilterTest {
         } finally {
             GemmaPageReader.testTransportOverride = null;
             GemmaPageReader.testRetryDelayOverrideMs = -1L;
+            GemmaPageReader.testCloudflareRouterUrlOverride = null;
             com.foobnix.model.AppState.get().cfRouterUrl = "";
             GemmaPageReader.setActiveProvider(com.foobnix.model.AppState.AI_PROVIDER_AUTO);
             GemmaPageReader.resetQuotaRouterState();
@@ -2157,6 +2198,10 @@ public class TtsMarkerAndVoiceFilterTest {
         GemmaPageReader.resetQuotaRouterState();
         GemmaPageReader.testRetryDelayOverrideMs = 1L;
         com.foobnix.model.AppState.get().cfRouterUrl = "";
+        GemmaPageReader.testCloudflareRouterUrlOverride = "";
+        // User-provided test keys (the APK ships with NO built-in API keys!)
+        com.foobnix.model.AppState.get().zaiApiKey = "test-zai-secret.M1CtlJzdUXvQ7JVz";
+        com.foobnix.model.AppState.get().geminiApiKey = "AIzaTestFakeGemmaKeyForUnitTests123";
         GemmaPageReader.setActiveProvider(com.foobnix.model.AppState.AI_PROVIDER_AUTO);
         try {
             // IOException -> 502 -> 429 (Z.ai 1302): GLM must be retried in place until a REAL rate limit arrives!
@@ -2216,10 +2261,95 @@ public class TtsMarkerAndVoiceFilterTest {
         } finally {
             GemmaPageReader.testTransportOverride = null;
             GemmaPageReader.testRetryDelayOverrideMs = -1L;
+            GemmaPageReader.testCloudflareRouterUrlOverride = null;
             com.foobnix.model.AppState.get().cfRouterUrl = "";
             GemmaPageReader.setActiveProvider(com.foobnix.model.AppState.AI_PROVIDER_AUTO);
             GemmaPageReader.resetQuotaRouterState();
             GemmaPageReader.clearCache();
         }
+    }
+
+    @Test(timeout = 20_000L)
+    public void dynamicSpeakerVoices_segmentsCarryPerCharacterVoicesForFullImmersion() throws Exception {
+        // 1. Both system prompts must instruct dynamic per-speaker voice switching with a CAST palette
+        String gemmaPrompt = GemmaPageReader.buildGemmaPromptText(
+                false, "Он сказал: «Доброе утро». Она ответила: «Доброе утро!»", null, "", "", "");
+        assertTrue("Gemma prompt must instruct dynamic speaker voices",
+                gemmaPrompt.contains("DYNAMIC SPEAKER VOICES"));
+        assertTrue("Gemma prompt schema must include per-segment voice field",
+                gemmaPrompt.contains("\"voice\":\"..\""));
+        assertTrue(gemmaPrompt.contains("en-US-AndrewMultilingualNeural"));
+        assertTrue(gemmaPrompt.contains("de-DE-SeraphinaMultilingualNeural"));
+        assertTrue("Slim prompt must keep split-at-speaker-boundaries instruction",
+                gemmaPrompt.contains("SPEAKER-CHANGE"));
+        assertFalse("Slim prompt must stay free of DSP schema bloat", gemmaPrompt.contains("bassBoostDb"));
+
+        String[] zaiPrompts = GemmaPageReader.buildZaiSystemAndUserPrompt(
+                false, "Он сказал: «Доброе утро». Она ответила: «Доброе утро!»", null, "", "", "");
+        assertTrue("Z.ai prompt must instruct dynamic speaker voices",
+                zaiPrompts[0].contains("DYNAMIC SPEAKER VOICES"));
+        assertTrue(zaiPrompts[0].contains("\"voice\":\"..\""));
+
+        // Persona/full schema adds per-speaker voiceFilter tuning on top of voice switching
+        String personaPrompt = GemmaPageReader.buildGemmaPromptText(
+                false, "Текст страницы.", null, "", "Читай в образе Альберта Эйнштейна", "");
+        assertTrue("Full persona schema must include per-speaker voiceFilter",
+                personaPrompt.contains("\"voiceFilter\":{\"pitch\":1.0,\"rate\":1.0}"));
+        String[] personaZai = GemmaPageReader.buildZaiSystemAndUserPrompt(
+                false, "Текст страницы.", null, "", "Читай в образе Альберта Эйнштейна", "");
+        assertTrue(personaZai[0].contains("\"voiceFilter\":{\"pitch\":1.0,\"rate\":1.0}"));
+
+        // 2. Sync parser: per-segment voice + voiceFilter must survive into Segment
+        String json = "{\"languageCode\":\"ru\",\"recommendedVoice\":\"ru-RU-DmitryNeural\","
+                + "\"segments\":["
+                + "{\"id\":\"P1\",\"kind\":\"text\",\"text\":\"Он сказал доброе утро.\","
+                + "\"voice\":\"en-US-AndrewMultilingualNeural\",\"voiceFilter\":{\"pitch\":0.9,\"rate\":0.94}},"
+                + "{\"id\":\"P2\",\"kind\":\"text\",\"text\":\"Она ответила доброе утро.\"},"
+                + "{\"id\":\"P3\",\"kind\":\"text\",\"text\":\"Старик развёл руками.\","
+                + "\"voice\":\"de-DE-FlorianMultilingualNeural\"}]}";
+        GemmaPageReader.PageResult res = GemmaPageReader.parseJsonRootObject(json, "");
+        assertNotNull(res);
+        assertEquals(3, res.segments.size());
+        assertEquals("en-US-AndrewMultilingualNeural", res.segments.get(0).voice);
+        assertTrue(res.segments.get(0).hasSpeakerVoice());
+        assertTrue(res.segments.get(0).hasSpeakerVoiceFilter());
+        assertEquals(0.9f, res.segments.get(0).voiceFilter.pitch, 0.001f);
+        assertEquals(0.94f, res.segments.get(0).voiceFilter.rate, 0.001f);
+        assertFalse("Narrator segments keep the page default voice", res.segments.get(1).hasSpeakerVoice());
+        assertFalse(res.segments.get(1).hasSpeakerVoiceFilter());
+        assertEquals("de-DE-FlorianMultilingualNeural", res.segments.get(2).voice);
+        assertTrue(res.segments.get(2).hasSpeakerVoice());
+        assertFalse(res.segments.get(2).hasSpeakerVoiceFilter());
+
+        // 3. Streaming parser: same per-segment voice metadata in real-time SSE mode
+        final List<GemmaPageReader.Segment> streamed = new ArrayList<GemmaPageReader.Segment>();
+        GemmaPageReader.IncrementalPageStreamParser sseParser = new GemmaPageReader.IncrementalPageStreamParser(
+                "",
+                new GemmaPageReader.StreamListener() {
+                    @Override
+                    public void onHeaderReady(String languageCode, String recommendedVoice,
+                                              VoiceFilterEngine.Params voiceFilter, String bgMusic, float bgVolume) {
+                    }
+
+                    @Override
+                    public void onSegmentReady(int index, GemmaPageReader.Segment segment) {
+                        streamed.add(segment);
+                    }
+                });
+        sseParser.feedSseDataLine("data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"{\\\"languageCode\\\":\\\"ru\\\",\\\"recommendedVoice\\\":\\\"ru-RU-SvetlanaNeural\\\",}\"}}]}");
+        sseParser.feedSseDataLine("data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"\\\"segments\\\":[{\\\"kind\\\":\\\"text\\\",\\\"text\\\":\\\"Он сказал доброе утро.\\\",\\\"voice\\\":\\\"en-US-BrianMultilingualNeural\\\",\\\"voiceFilter\\\":{\\\"pitch\\\":0.88}},{\\\"kind\\\":\\\"text\\\",\\\"text\\\":\\\"Она ответила.\\\"}]\"}}]}");
+        sseParser.feedSseDataLine("data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"}\"},\"finish_reason\":\"stop\"}]}");
+        sseParser.feedSseDataLine("data: [DONE]");
+        assertEquals(2, streamed.size());
+        assertEquals("en-US-BrianMultilingualNeural", streamed.get(0).voice);
+        assertTrue(streamed.get(0).hasSpeakerVoiceFilter());
+        assertEquals(0.88f, streamed.get(0).voiceFilter.pitch, 0.001f);
+        assertFalse(streamed.get(1).hasSpeakerVoice());
+
+        // 4. Voice resolution must prefer the segment speaker voice over the page narrator voice
+        assertEquals("en-US-BrianMultilingualNeural",
+                EdgeTtsClient.resolveVoice("", "ru", streamed.get(0).voice, streamed.get(0).text));
+        assertEquals("ru-RU-SvetlanaNeural",
+                EdgeTtsClient.resolveVoice("", "ru", "ru-RU-SvetlanaNeural", "Она ответила."));
     }
 }

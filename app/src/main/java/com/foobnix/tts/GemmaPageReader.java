@@ -341,17 +341,9 @@ public final class GemmaPageReader {
             .build();
 
     private static final byte KEY_MASK = 0x5a;
-    // XOR-0x5a encoded default Z.ai API key
-    private static final byte[] EMBEDDED_ZAI_KEY_BYTES = new byte[]{
-            106, 62, 105, 107, 62, 107, 57, 109, 107, 105, 109, 57, 110, 111, 99, 59,
-            59, 111, 109, 109, 56, 98, 56, 62, 107, 99, 110, 63, 57, 104, 59, 62,
-            116, 23, 107, 25, 46, 54, 16, 32, 62, 15, 2, 44, 11, 109, 16, 12, 32
-    };
-    // XOR-0x5a encoded default Google Gemini/Gemma API key
-    private static final byte[] EMBEDDED_GEMMA_KEY_BYTES = new byte[]{
-            27, 19, 32, 59, 9, 35, 30, 0, 12, 8, 105, 111, 18, 51, 29, 12, 27, 21, 50,
-            19, 24, 31, 9, 5, 48, 49, 48, 46, 42, 20, 14, 0, 41, 18, 59, 53, 0, 55, 49
-    };
+    // SECURITY: NO API keys are ever shipped inside the APK! All AI traffic goes through the
+    // server-side Smart AI Router (https://librera-ai-router.vercel.app) which holds the keys.
+    // Only user-provided keys (settings / sdcard key files) are used for direct model calls.
 
     // XOR-0x5a encoded seed for AES-256-GCM OTA Cloud Key Pool ("LBR1.<base64(iv12+ct+tag16)>")
     private static final byte[] EMBEDDED_POOL_CIPHER_SEED = new byte[]{
@@ -365,16 +357,10 @@ public final class GemmaPageReader {
             "https://api.github.com/repos/FreedoomForm/LibreraReader/releases/tags/librera-ai-config";
     private static final AtomicLong LAST_REMOTE_POOL_SYNC_MS = new AtomicLong(0L);
     private static volatile boolean localPoolCacheLoaded = false;
-    private static volatile List<String> remoteGoogleKeys = Collections.emptyList();
-    private static volatile List<String> remoteZaiKeys = Collections.emptyList();
-    private static volatile Set<String> remoteDisabledKeys = Collections.emptySet();
     private static volatile String remoteCfWorkerUrl = "";
     private static volatile String remoteRoutingStrategy = "26b_then_31b";
 
     static void resetRemoteAiPoolForTests() {
-        remoteGoogleKeys = Collections.emptyList();
-        remoteZaiKeys = Collections.emptyList();
-        remoteDisabledKeys = Collections.emptySet();
         remoteCfWorkerUrl = "";
         remoteRoutingStrategy = "26b_then_31b";
         LAST_REMOTE_POOL_SYNC_MS.set(0L);
@@ -463,30 +449,8 @@ public final class GemmaPageReader {
         if (json == null || json.trim().isEmpty()) return false;
         try {
             JSONObject obj = new JSONObject(json);
-            List<String> gList = new ArrayList<String>();
-            JSONArray gArr = obj.optJSONArray("googleKeys");
-            if (gArr != null) {
-                for (int i = 0; i < gArr.length(); i++) {
-                    String k = gArr.optString(i, "").trim();
-                    if (isUsableGemmaKey(k)) gList.add(k);
-                }
-            }
-            List<String> zList = new ArrayList<String>();
-            JSONArray zArr = obj.optJSONArray("zaiKeys");
-            if (zArr != null) {
-                for (int i = 0; i < zArr.length(); i++) {
-                    String k = zArr.optString(i, "").trim();
-                    if (isUsableZaiKey(k)) zList.add(k);
-                }
-            }
-            Set<String> dis = new HashSet<String>();
-            JSONArray dArr = obj.optJSONArray("disabledKeys");
-            if (dArr != null) {
-                for (int i = 0; i < dArr.length(); i++) {
-                    String k = dArr.optString(i, "").trim();
-                    if (!k.isEmpty()) dis.add(k);
-                }
-            }
+            // SECURITY: API keys from the OTA pool are NEVER imported into the app — keys live
+            // ONLY on the server-side router. The pool only syncs the router URL + routing strategy.
             String cf = trimTrailingSlash(obj.optString("cfWorkerUrl", ""));
             if (!cf.startsWith("https://") && !cf.startsWith("http://")) {
                 cf = "";
@@ -494,9 +458,6 @@ public final class GemmaPageReader {
             String strat = obj.optString("routingStrategy", "26b_then_31b").trim();
             if (strat.isEmpty()) strat = "26b_then_31b";
 
-            remoteGoogleKeys = Collections.unmodifiableList(gList);
-            remoteZaiKeys = Collections.unmodifiableList(zList);
-            remoteDisabledKeys = Collections.unmodifiableSet(dis);
             remoteCfWorkerUrl = cf;
             remoteRoutingStrategy = strat;
             return true;
@@ -628,9 +589,6 @@ public final class GemmaPageReader {
         ensureLocalPoolCacheLoadedOnce();
         LinkedHashSet<String> set = new LinkedHashSet<String>();
         collectKeysInto(set, explicitHint, true);
-        for (String rk : remoteGoogleKeys) {
-            if (isUsableGemmaKey(rk)) set.add(rk);
-        }
         try {
             collectKeysInto(set, AppState.get().geminiApiKey, true);
         } catch (Throwable ignored) {
@@ -643,17 +601,6 @@ public final class GemmaPageReader {
                 "/sdcard/gemini_key.txt",
                 "/storage/emulated/0/gemini_key.txt"
         }), true);
-        String embedded = decodeXorKey(EMBEDDED_GEMMA_KEY_BYTES);
-        if (!remoteDisabledKeys.contains(embedded) || set.isEmpty()) {
-            collectKeysInto(set, embedded, true);
-        }
-        if (set.size() > 1 && !remoteDisabledKeys.isEmpty()) {
-            List<String> filtered = new ArrayList<String>();
-            for (String k : set) {
-                if (!remoteDisabledKeys.contains(k)) filtered.add(k);
-            }
-            if (!filtered.isEmpty()) return filtered;
-        }
         return new ArrayList<String>(set);
     }
 
@@ -661,9 +608,6 @@ public final class GemmaPageReader {
         ensureLocalPoolCacheLoadedOnce();
         LinkedHashSet<String> set = new LinkedHashSet<String>();
         collectKeysInto(set, explicitHint, false);
-        for (String rk : remoteZaiKeys) {
-            if (isUsableZaiKey(rk)) set.add(rk);
-        }
         try {
             collectKeysInto(set, AppState.get().zaiApiKey, false);
             collectKeysInto(set, AppState.get().geminiApiKey, false);
@@ -677,17 +621,6 @@ public final class GemmaPageReader {
                 "/sdcard/zai_key.txt",
                 "/storage/emulated/0/zai_key.txt"
         }), false);
-        String embedded = decodeXorKey(EMBEDDED_ZAI_KEY_BYTES);
-        if (!remoteDisabledKeys.contains(embedded) || set.isEmpty()) {
-            collectKeysInto(set, embedded, false);
-        }
-        if (set.size() > 1 && !remoteDisabledKeys.isEmpty()) {
-            List<String> filtered = new ArrayList<String>();
-            for (String k : set) {
-                if (!remoteDisabledKeys.contains(k)) filtered.add(k);
-            }
-            if (!filtered.isEmpty()) return filtered;
-        }
         return new ArrayList<String>(set);
     }
 
@@ -1207,17 +1140,38 @@ public final class GemmaPageReader {
         public final RectF box;
         public final String bgMusic;
         public final float bgVolume;
+        /** Per-speaker dynamic voice override (Edge neural voice id); empty = page default voice. */
+        public final String voice;
+        /** Per-speaker timbre override; {@link VoiceFilterEngine.Params#NEUTRAL} = page default filter. */
+        public final VoiceFilterEngine.Params voiceFilter;
 
         public Segment(boolean isVisual, String text, RectF box) {
-            this(isVisual, text, box, "", -1f);
+            this(isVisual, text, box, "", -1f, "", null);
         }
 
         public Segment(boolean isVisual, String text, RectF box, String bgMusic, float bgVolume) {
+            this(isVisual, text, box, bgMusic, bgVolume, "", null);
+        }
+
+        public Segment(boolean isVisual, String text, RectF box, String bgMusic, float bgVolume,
+                       String voice, VoiceFilterEngine.Params voiceFilter) {
             this.isVisual = isVisual;
             this.text = text;
             this.box = box;
             this.bgMusic = NarratorMusicCatalog.normalizeTrackId(bgMusic);
             this.bgVolume = bgVolume < 0f ? -1f : NarratorMusicCatalog.clampCueVolume(bgVolume, 0.18f);
+            this.voice = voice == null ? "" : voice.trim();
+            this.voiceFilter = voiceFilter != null ? voiceFilter : VoiceFilterEngine.Params.NEUTRAL;
+        }
+
+        /** True when this segment carries its own speaker voice (dynamic multi-voice cast). */
+        public boolean hasSpeakerVoice() {
+            return voice != null && !voice.isEmpty();
+        }
+
+        /** True when this segment carries its own speaker timbre (dynamic multi-voice cast). */
+        public boolean hasSpeakerVoiceFilter() {
+            return voiceFilter != null && !voiceFilter.isNeutral();
         }
     }
 
@@ -1628,7 +1582,8 @@ public final class GemmaPageReader {
         float vol = out.isEmpty() ? templateSeg.bgVolume : -1f;
 
         if (anchorIdx == -1) {
-            out.add(new Segment(true, trimmed, templateSeg.box, music, vol));
+            out.add(new Segment(true, trimmed, templateSeg.box, music, vol,
+                    templateSeg.voice, templateSeg.voiceFilter));
             return;
         }
         AnchorBlock anchor = textAnchors.get(anchorIdx);
@@ -1649,7 +1604,8 @@ public final class GemmaPageReader {
                 }
             }
         }
-        out.add(new Segment(false, finalSpokenText, exactBox, music, vol));
+        out.add(new Segment(false, finalSpokenText, exactBox, music, vol,
+                templateSeg.voice, templateSeg.voiceFilter));
     }
 
     static boolean hasFormulaOrDecimalUnitSignals(String text) {
@@ -2029,10 +1985,12 @@ public final class GemmaPageReader {
                 String segMusic = NarratorMusicCatalog.normalizeTrackId(s.optString("bgMusic", ""));
                 double rawSegVol = s.optDouble("bgVolume", -1.0);
                 float segVol = rawSegVol < 0.0 ? -1f : NarratorMusicCatalog.clampCueVolume(rawSegVol, headerBgVolume);
+                String segVoice = s.optString("voice", "").trim();
+                VoiceFilterEngine.Params segVf = VoiceFilterEngine.Params.fromJson(s.optJSONObject("voiceFilter"));
                 if (headerBgMusic.isEmpty() && !segMusic.isEmpty()) {
                     headerBgMusic = segMusic;
                 }
-                Segment initial = new Segment(isVisual, text, rect, segMusic, segVol);
+                Segment initial = new Segment(isVisual, text, rect, segMusic, segVol, segVoice, segVf);
                 List<Segment> toEmit = glmModelActive
                         ? repairGlmSegmentIfNeeded(s, initial, anchorBlocks, customPrompt, rawPageText, lockedPlainAnchorIds)
                         : Collections.singletonList(initial);
@@ -2052,7 +2010,9 @@ public final class GemmaPageReader {
                                 candidate.text,
                                 candidate.box,
                                 headerBgMusic,
-                                candidate.bgVolume >= 0f ? candidate.bgVolume : headerBgVolume);
+                                candidate.bgVolume >= 0f ? candidate.bgVolume : headerBgVolume,
+                                candidate.voice,
+                                candidate.voiceFilter);
                     }
                     int idx = acceptedSegments.size();
                     acceptedSegments.add(candidate);
@@ -2897,14 +2857,19 @@ public final class GemmaPageReader {
         } else if (hasAnchors) {
             sys.append("   - Set exact `\"id\"` (`\"P1\"`, `\"FIG1\"`) on every segment; do NOT invent `box` numbers.\n");
         }
+        sys.append("5. DYNAMIC SPEAKER VOICES (full immersion for novels/history/plays): split `text` segments at SPEAKER-CHANGE boundaries so EACH segment has exactly ONE speaker. Narrator keeps `recommendedVoice`; for every speaking character add `\"voice\":\"<CAST voice>\"`");
+        if (hasCustomPrompt) {
+            sys.append(" + per-speaker `\"voiceFilter\"` (`pitch` 0.86..0.92 elder, 1.10..1.18 youth; `rate` 0.90..0.96 solemn)");
+        }
+        sys.append(" and ALWAYS reuse the SAME voice for the same character. CAST (each speaks any language): \"en-US-AndrewMultilingualNeural\" male warm, \"en-US-BrianMultilingualNeural\" male clear, \"de-DE-FlorianMultilingualNeural\" male deep/elder, \"en-US-EmmaMultilingualNeural\" female warm, \"de-DE-SeraphinaMultilingualNeural\" female young, \"ru-RU-DmitryNeural\" russian male, \"ru-RU-SvetlanaNeural\" russian female. NEVER change spoken words — only split segments & attach voice metadata.\n");
         sys.append(NarratorMusicCatalog.buildGemmaPromptSection());
         sys.append("Schema (`segments` LAST): ");
         if (hasCustomPrompt) {
-            sys.append("{\"languageCode\":\"..\",\"recommendedVoice\":\"..\",\"bgMusic\":\"..\",\"bgVolume\":0.18,\"voiceFilter\":{\"pitch\":1.0,\"rate\":1.0,\"formantScale\":1.0,\"bassDb\":0,\"midWarmthDb\":0,\"presenceDb\":0,\"trebleDb\":0,\"warmthDrive\":0,\"breathiness\":0,\"vibratoDepth\":0,\"vibratoHz\":5.0,\"roomMix\":0,\"presetLabel\":\"..\"},\"segments\":[{\"id\":\"P1\",\"kind\":\"text\"|\"visual\",\"text\":\"..\"")
+            sys.append("{\"languageCode\":\"..\",\"recommendedVoice\":\"..\",\"bgMusic\":\"..\",\"bgVolume\":0.18,\"voiceFilter\":{\"pitch\":1.0,\"rate\":1.0,\"formantScale\":1.0,\"bassDb\":0,\"midWarmthDb\":0,\"presenceDb\":0,\"trebleDb\":0,\"warmthDrive\":0,\"breathiness\":0,\"vibratoDepth\":0,\"vibratoHz\":5.0,\"roomMix\":0,\"presetLabel\":\"..\"},\"segments\":[{\"id\":\"P1\",\"kind\":\"text\"|\"visual\",\"text\":\"..\",\"voice\":\"..\",\"voiceFilter\":{\"pitch\":1.0,\"rate\":1.0}")
                     .append(hasVisionImage || !hasAnchors ? ",\"box\":[ymin,xmin,ymax,xmax]" : "")
                     .append("}]}");
         } else {
-            sys.append("{\"languageCode\":\"..\",\"recommendedVoice\":\"..\",\"bgMusic\":\"..\",\"bgVolume\":0.18,\"segments\":[{\"id\":\"P1\",\"kind\":\"text\"|\"visual\",\"text\":\"..\"")
+            sys.append("{\"languageCode\":\"..\",\"recommendedVoice\":\"..\",\"bgMusic\":\"..\",\"bgVolume\":0.18,\"segments\":[{\"id\":\"P1\",\"kind\":\"text\"|\"visual\",\"text\":\"..\",\"voice\":\"..\"")
                     .append(hasVisionImage || !hasAnchors ? ",\"box\":[ymin,xmin,ymax,xmax]" : "")
                     .append("}]}");
         }
@@ -3000,13 +2965,18 @@ public final class GemmaPageReader {
         if (hasCustomPrompt) {
             p.append("   - PERSONA (highest priority): \"\"\"").append(customPrompt.trim()).append("\"\"\" (keep `kind:\"text\"` verbatim; emit analogies/explanations as `kind:\"visual\"`).\n");
         }
+        p.append("   - DYNAMIC SPEAKER VOICES (novels/history/plays immersion): split `text` segments at SPEAKER-CHANGE boundaries so EACH segment has ONE speaker. Narrator = `recommendedVoice`; per speaking character set `\"voice\":\"<CAST voice>\"`");
+        if (hasCustomPrompt) {
+            p.append(" + per-speaker `\"voiceFilter\"` (`pitch` 0.86..0.92 elder, 1.10..1.18 youth; `rate` 0.90..0.96 solemn)");
+        }
+        p.append(", SAME voice per character. CAST: \"en-US-AndrewMultilingualNeural\" male warm, \"en-US-BrianMultilingualNeural\" male clear, \"de-DE-FlorianMultilingualNeural\" male deep/elder, \"en-US-EmmaMultilingualNeural\" female warm, \"de-DE-SeraphinaMultilingualNeural\" female young, \"ru-RU-DmitryNeural\" russian male, \"ru-RU-SvetlanaNeural\" russian female. NEVER change spoken words — only split & tag voices.\n");
         p.append(NarratorMusicCatalog.buildGemmaPromptSection());
         if (hasCustomPrompt) {
-            p.append("JSON: {\"languageCode\":\"..\",\"recommendedVoice\":\"..\",\"bgMusic\":\"..\",\"bgVolume\":0.18,\"voiceFilter\":{\"pitch\":1.0,\"rate\":1.0,\"formantScale\":1.0,\"bassDb\":0,\"midWarmthDb\":0,\"presenceDb\":0,\"trebleDb\":0,\"warmthDrive\":0,\"breathiness\":0,\"vibratoDepth\":0,\"vibratoHz\":5.0,\"roomMix\":0,\"presetLabel\":\"..\"},\"segments\":[{\"id\":\"P1\",\"kind\":\"text\"|\"visual\",\"text\":\"..\"")
+            p.append("JSON: {\"languageCode\":\"..\",\"recommendedVoice\":\"..\",\"bgMusic\":\"..\",\"bgVolume\":0.18,\"voiceFilter\":{\"pitch\":1.0,\"rate\":1.0,\"formantScale\":1.0,\"bassDb\":0,\"midWarmthDb\":0,\"presenceDb\":0,\"trebleDb\":0,\"warmthDrive\":0,\"breathiness\":0,\"vibratoDepth\":0,\"vibratoHz\":5.0,\"roomMix\":0,\"presetLabel\":\"..\"},\"segments\":[{\"id\":\"P1\",\"kind\":\"text\"|\"visual\",\"text\":\"..\",\"voice\":\"..\",\"voiceFilter\":{\"pitch\":1.0,\"rate\":1.0}")
                     .append(hasVisionImage || !hasAnchors ? ",\"box\":[ymin,xmin,ymax,xmax]" : "")
                     .append(",\"bgMusic\":\"..\",\"bgVolume\":0.18}]}\n\n");
         } else {
-            p.append("JSON: {\"languageCode\":\"..\",\"recommendedVoice\":\"..\",\"bgMusic\":\"..\",\"bgVolume\":0.18,\"segments\":[{\"id\":\"P1\",\"kind\":\"text\"|\"visual\",\"text\":\"..\"")
+            p.append("JSON: {\"languageCode\":\"..\",\"recommendedVoice\":\"..\",\"bgMusic\":\"..\",\"bgVolume\":0.18,\"segments\":[{\"id\":\"P1\",\"kind\":\"text\"|\"visual\",\"text\":\"..\",\"voice\":\"..\"")
                     .append(hasVisionImage || !hasAnchors ? ",\"box\":[ymin,xmin,ymax,xmax]" : "")
                     .append(",\"bgMusic\":\"..\",\"bgVolume\":0.18}]}\n\n");
         }
@@ -3206,10 +3176,12 @@ public final class GemmaPageReader {
                     String segMusic = NarratorMusicCatalog.normalizeTrackId(s.optString("bgMusic", ""));
                     double rawSegVol = s.optDouble("bgVolume", -1.0);
                     float segVol = rawSegVol < 0.0 ? -1f : NarratorMusicCatalog.clampCueVolume(rawSegVol, pageBgVolume);
+                    String segVoice = s.optString("voice", "").trim();
+                    VoiceFilterEngine.Params segVf = VoiceFilterEngine.Params.fromJson(s.optJSONObject("voiceFilter"));
                     if (pageBgMusic.isEmpty() && !segMusic.isEmpty()) {
                         pageBgMusic = segMusic;
                     }
-                    Segment initial = new Segment(isVisual, text, rect, segMusic, segVol);
+                    Segment initial = new Segment(isVisual, text, rect, segMusic, segVol, segVoice, segVf);
                     if (glmMode) {
                         segments.addAll(repairGlmSegmentIfNeeded(
                                 s, initial, anchorBlocks, customPrompt, rawPageText, lockedPlainAnchorIds));
@@ -3226,7 +3198,9 @@ public final class GemmaPageReader {
                         firstSeg.text,
                         firstSeg.box,
                         pageBgMusic,
-                        firstSeg.bgVolume >= 0f ? firstSeg.bgVolume : pageBgVolume));
+                        firstSeg.bgVolume >= 0f ? firstSeg.bgVolume : pageBgVolume,
+                        firstSeg.voice,
+                        firstSeg.voiceFilter));
             }
             return new PageResult(lang, voice, filterParams, pageBgMusic, pageBgVolume, segments);
         } catch (Throwable t) {

@@ -1359,8 +1359,11 @@ import java.util.concurrent.Future;
                                 continue;
                             }
                             String nextVoice = EdgeTtsClient.resolveVoice(
-                                    AppState.get().ttsEdgeVoice, detectedLang, gemmaVoice, seg.text);
-                            VoiceFilterEngine.Params f = nextFilter != null ? nextFilter : VoiceFilterEngine.Params.NEUTRAL;
+                                    AppState.get().ttsEdgeVoice, detectedLang,
+                                    seg.hasSpeakerVoice() ? seg.voice : gemmaVoice, seg.text);
+                            VoiceFilterEngine.Params f = seg.hasSpeakerVoiceFilter()
+                                    ? seg.voiceFilter
+                                    : (nextFilter != null ? nextFilter : VoiceFilterEngine.Params.NEUTRAL);
                             float effSpeed = Math.max(0.25f, Math.min(2.5f, AppState.get().ttsSpeed * f.rate));
                             float effPitch = Math.max(0.5f, Math.min(2.0f, AppState.get().ttsPitch * f.pitch));
                             File prefetchTmp = new File(getCacheDir(), "edge_tts/prefetch_p" + nextPage + "_s" + si + ".mp3");
@@ -2272,10 +2275,12 @@ import java.util.concurrent.Future;
                                             segVoice = EdgeTtsClient.resolveVoice(
                                                     AppState.get().ttsEdgeVoice,
                                                     segLang,
-                                                    headerVoiceHolder[0],
+                                                    segment.hasSpeakerVoice() ? segment.voice : headerVoiceHolder[0],
                                                     segment.text);
-                                            VoiceFilterEngine.Params vf = filterHolder[0] != null
-                                                    ? filterHolder[0] : VoiceFilterEngine.Params.NEUTRAL;
+                                            VoiceFilterEngine.Params vf = segment.hasSpeakerVoiceFilter()
+                                                    ? segment.voiceFilter
+                                                    : (filterHolder[0] != null
+                                                            ? filterHolder[0] : VoiceFilterEngine.Params.NEUTRAL);
                                             segSpeed = Math.max(0.25f, Math.min(2.5f, AppState.get().ttsSpeed * vf.rate));
                                             segPitch = Math.max(0.5f, Math.min(2.0f, AppState.get().ttsPitch * vf.pitch));
                                             NarratorContextTracker.get().onSegmentlistExpanded(
@@ -2539,12 +2544,24 @@ import java.util.concurrent.Future;
                                         @Override
                                         public EdgeTtsClient.SynthesisResult call() throws Exception {
                                             File out = new File(cacheDir, "seg_" + sessionToken + "_" + batchIdx + ".mp3");
+                                            String bVoice = bSeg.hasSpeakerVoice()
+                                                    ? EdgeTtsClient.resolveVoice(
+                                                            AppState.get().ttsEdgeVoice, synthLang, bSeg.voice, bSeg.text)
+                                                    : voice;
+                                            float bSpeed = effectiveEdgeSpeed;
+                                            float bPitch = effectiveEdgePitch;
+                                            if (bSeg.hasSpeakerVoiceFilter()) {
+                                                bSpeed = Math.max(0.25f, Math.min(2.5f,
+                                                        AppState.get().ttsSpeed * bSeg.voiceFilter.rate));
+                                                bPitch = Math.max(0.5f, Math.min(2.0f,
+                                                        AppState.get().ttsPitch * bSeg.voiceFilter.pitch));
+                                            }
                                             return EdgeTtsClient.synthesize(
                                                     bSeg.text,
-                                                    voice,
+                                                    bVoice,
                                                     synthLang,
-                                                    effectiveEdgeSpeed,
-                                                    effectiveEdgePitch,
+                                                    bSpeed,
+                                                    bPitch,
                                                     out,
                                                     false,
                                                     cancel);
@@ -2629,12 +2646,24 @@ import java.util.concurrent.Future;
                             currentAudio = batchFut.get();
                         } else {
                             File out = new File(cacheDir, "seg_" + sessionToken + "_" + i + "_r" + playAttempt + ".mp3");
+                            String pVoice = seg.hasSpeakerVoice()
+                                    ? EdgeTtsClient.resolveVoice(
+                                            AppState.get().ttsEdgeVoice, synthLang, seg.voice, seg.text)
+                                    : voice;
+                            float pSpeed = effectiveEdgeSpeed;
+                            float pPitch = effectiveEdgePitch;
+                            if (seg.hasSpeakerVoiceFilter()) {
+                                pSpeed = Math.max(0.25f, Math.min(2.5f,
+                                        AppState.get().ttsSpeed * seg.voiceFilter.rate));
+                                pPitch = Math.max(0.5f, Math.min(2.0f,
+                                        AppState.get().ttsPitch * seg.voiceFilter.pitch));
+                            }
                             currentAudio = EdgeTtsClient.synthesize(
                                     seg.text,
-                                    voice,
+                                    pVoice,
                                     synthLang,
-                                    effectiveEdgeSpeed,
-                                    effectiveEdgePitch,
+                                    pSpeed,
+                                    pPitch,
                                     out,
                                     playAttempt > 1,
                                     cancel);

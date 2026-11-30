@@ -812,8 +812,10 @@ public final class Mp3BookExporter {
                                     return;
                                 }
                                 String v = EdgeTtsClient.resolveVoice(
-                                        options.voiceId, liveLang[0], liveVoice[0], seg.text);
-                                VoiceFilterEngine.Params segVf = livePageVf[0];
+                                        options.voiceId, liveLang[0],
+                                        seg.hasSpeakerVoice() ? seg.voice : liveVoice[0], seg.text);
+                                VoiceFilterEngine.Params segVf = seg.hasSpeakerVoiceFilter()
+                                        ? seg.voiceFilter : livePageVf[0];
                                 float rate = Math.max(0.25f, Math.min(2.5f,
                                         options.speed * (segVf != null ? segVf.rate : 1.0f)));
                                 float pitch = Math.max(0.5f, Math.min(2.0f,
@@ -845,15 +847,17 @@ public final class Mp3BookExporter {
                     for (GemmaPageReader.Segment seg : res.segments) {
                         if (seg == null || TxtUtils.isEmpty(seg.text)) continue;
                         String v = EdgeTtsClient.resolveVoice(
-                                options.voiceId, res.languageCode, res.recommendedVoice, seg.text);
+                                options.voiceId, res.languageCode,
+                                seg.hasSpeakerVoice() ? seg.voice : res.recommendedVoice, seg.text);
+                        VoiceFilterEngine.Params effVf = seg.hasSpeakerVoiceFilter() ? seg.voiceFilter : pageVf;
                         float rate = Math.max(0.25f, Math.min(2.5f,
-                                options.speed * (pageVf != null ? pageVf.rate : 1.0f)));
+                                options.speed * (effVf != null ? effVf.rate : 1.0f)));
                         float pitch = Math.max(0.5f, Math.min(2.0f,
-                                options.pitch * (pageVf != null ? pageVf.pitch : 1.0f)));
+                                options.pitch * (effVf != null ? effVf.pitch : 1.0f)));
                         String bgTrack = TxtUtils.isNotEmpty(seg.bgMusic) ? seg.bgMusic : res.bgMusic;
                         float bgVol = seg.bgVolume > 0f ? seg.bgVolume
                                 : (res.bgVolume > 0f ? res.bgVolume : 0.22f);
-                        prepared.add(new PreparedSegment(seg.text, v, rate, pitch, pageVf, bgTrack, bgVol));
+                        prepared.add(new PreparedSegment(seg.text, v, rate, pitch, effVf, bgTrack, bgVol));
                     }
                 }
             } catch (Throwable gErr) {

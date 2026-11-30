@@ -114,14 +114,13 @@ async function getPoolAesKey() {
 export async function encryptPoolToLbr1(poolObj) {
   const key = await getPoolAesKey();
   const iv = crypto.getRandomValues(new Uint8Array(12));
+  // SECURITY: API keys are NEVER sent to the app! The pool only syncs the router URL
+  // and routing strategy — all key material stays server-side inside the router pool.
   const payload = {
-    version: 1,
+    version: 2,
     updatedAt: poolObj.updatedAt || new Date().toISOString(),
     routingStrategy: poolObj.routingStrategy || "26b_then_31b",
-    cfWorkerUrl: (poolObj.cfWorkerUrl || "").trim().replace(/\/+$/, ""),
-    googleKeys: Array.isArray(poolObj.googleKeys) ? poolObj.googleKeys : [],
-    zaiKeys: Array.isArray(poolObj.zaiKeys) ? poolObj.zaiKeys : [],
-    disabledKeys: Array.isArray(poolObj.disabledKeys) ? poolObj.disabledKeys : []
+    cfWorkerUrl: (poolObj.cfWorkerUrl || "").trim().replace(/\/+$/, "")
   };
   const ctBuf = await crypto.subtle.encrypt(
     { name: "AES-GCM", iv },

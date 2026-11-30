@@ -192,7 +192,9 @@ public final class TtsPageDiskCache {
                 }
                 String segBgMusic = s.optString("bgMusic", "");
                 float segBgVolume = (float) s.optDouble("bgVolume", -1.0);
-                segments.add(new GemmaPageReader.Segment(isVisual, text, box, segBgMusic, segBgVolume));
+                String segVoice = s.optString("voice", "").trim();
+                VoiceFilterEngine.Params segVf = VoiceFilterEngine.Params.fromJson(s.optJSONObject("voiceFilter"));
+                segments.add(new GemmaPageReader.Segment(isVisual, text, box, segBgMusic, segBgVolume, segVoice, segVf));
             }
             if (segments.isEmpty()) {
                 return null;
@@ -243,6 +245,12 @@ public final class TtsPageDiskCache {
                 }
                 if (s.bgVolume >= 0f) {
                     so.put("bgVolume", s.bgVolume);
+                }
+                if (s.voice != null && !s.voice.isEmpty()) {
+                    so.put("voice", s.voice);
+                }
+                if (s.voiceFilter != null && !s.voiceFilter.isNeutral()) {
+                    so.put("voiceFilter", s.voiceFilter.toJson());
                 }
                 if (s.box != null) {
                     JSONArray b = new JSONArray();
