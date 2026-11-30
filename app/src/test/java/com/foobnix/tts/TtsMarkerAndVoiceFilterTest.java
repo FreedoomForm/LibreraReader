@@ -2193,6 +2193,69 @@ public class TtsMarkerAndVoiceFilterTest {
     }
 
     @Test(timeout = 20_000L)
+    public void ttftBudgetExceeded_rotatesToNextModel_andCyclesUntilOneAnswersInTime() throws Exception {
+        GemmaPageReader.clearCache();
+        GemmaPageReader.resetQuotaRouterState();
+        GemmaPageReader.testRetryDelayOverrideMs = 1L;
+        com.foobnix.model.AppState.get().cfRouterUrl = "";
+        GemmaPageReader.testCloudflareRouterUrlOverride = "";
+        com.foobnix.model.AppState.get().geminiApiKey = "AIzaTestFakeGemmaKeyForUnitTests123";
+        com.foobnix.model.AppState.get().zaiApiKey = "";
+        GemmaPageReader.setActiveProvider(com.foobnix.model.AppState.AI_PROVIDER_GEMMA);
+        try {
+            final java.util.concurrent.atomic.AtomicInteger attempts =
+                    new java.util.concurrent.atomic.AtomicInteger(0);
+            final List<String> seenUrls = Collections.synchronizedList(new ArrayList<String>());
+            GemmaPageReader.testTransportOverride = new GemmaPageReader.TestHttpTransport() {
+                @Override
+                public GemmaPageReader.MockHttpResponse execute(String url, String authHeader, String requestJson, boolean stream) throws java.io.IOException {
+                    seenUrls.add(url);
+                    int n = attempts.incrementAndGet();
+                    if (n == 1 || n == 2) {
+                        // Model opens the SSE stream but emits NO token at all -> TTFT budget exceeded -> rotate
+                        return new GemmaPageReader.MockHttpResponse(200, "", null, "", true);
+                    }
+                    String googleSse = "data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"{\\\"languageCode\\\":\\\"ru\\\",\\\"recommendedVoice\\\":\\\"ru-RU-DmitryNeural\\\",\\\"segments\\\":[{\\\"id\\\":\\\"P1\\\",\\\"kind\\\":\\\"text\\\",\\\"text\\\":\\\"Первая модель ответила вовремя.\\\"}]}\"}]}}]}\n";
+                    return new GemmaPageReader.MockHttpResponse(200, googleSse, null);
+                }
+            };
+
+            GemmaPageReader.PageResult res = GemmaPageReader.analyzePageStreaming(
+                    "",
+                    "/books/ttft_rotation_waiting.pdf",
+                    0,
+                    null,
+                    "Первая модель ответила вовремя.",
+                    null,
+                    "",
+                    "",
+                    "",
+                    null,
+                    null);
+
+            assertNotNull(res);
+            assertEquals("26B silent -> 31B silent -> wave-2 26B answers = exactly 3 attempts", 3, attempts.get());
+            assertTrue("Attempt 1 must start on gemma-4-26b but was: " + seenUrls.get(0),
+                    seenUrls.get(0).contains("gemma-4-26b"));
+            assertTrue("Attempt 2 must ROTATE to gemma-4-31b but was: " + seenUrls.get(1),
+                    seenUrls.get(1).contains("gemma-4-31b"));
+            assertTrue("Attempt 3 must CYCLE back (по кругу) to gemma-4-26b but was: " + seenUrls.get(2),
+                    seenUrls.get(2).contains("gemma-4-26b"));
+            assertEquals("Первая модель ответила вовремя.", res.segments.get(0).text);
+        } finally {
+            GemmaPageReader.testTransportOverride = null;
+            GemmaPageReader.testRetryDelayOverrideMs = -1L;
+            GemmaPageReader.testCloudflareRouterUrlOverride = null;
+            com.foobnix.model.AppState.get().cfRouterUrl = "";
+            com.foobnix.model.AppState.get().geminiApiKey = "";
+            com.foobnix.model.AppState.get().zaiApiKey = "";
+            GemmaPageReader.setActiveProvider(com.foobnix.model.AppState.AI_PROVIDER_AUTO);
+            GemmaPageReader.resetQuotaRouterState();
+            GemmaPageReader.clearCache();
+        }
+    }
+
+    @Test(timeout = 20_000L)
     public void mp3ExportRetriesSameGlmOnTransientErrors_fallsBackToGemma26bOnlyOn429() throws Exception {
         GemmaPageReader.clearCache();
         GemmaPageReader.resetQuotaRouterState();

@@ -15,6 +15,10 @@ import {
 
 export const config = { runtime: "edge" };
 
+// Time-to-first-token budget: if a model emits NO token within this window the request
+// rotates to the NEXT model and keeps cycling until one answers on time.
+const TTFT_BUDGET_MS = parseInt(process.env.TTFT_BUDGET_MS || "15000", 10);
+
 export default async function handler(request) {
   if (request.method === "OPTIONS") return jsonResponse({ ok: true });
   if (request.method !== "POST") {
@@ -73,6 +77,7 @@ export default async function handler(request) {
 
   let lastStatus = 503;
   let lastErr = "All upstream candidates exhausted";
+  let slowRotations = 0;
 
   for (let wave = 0; wave < 2; wave++) {
     if (wave > 0) {
@@ -112,6 +117,51 @@ export default async function handler(request) {
         try {
           const resp = await fetch(url, { method: "POST", headers, body: payload });
           if (resp.ok && resp.body) {
+            // TTFT gate: wait for the model's FIRST token before committing to it —
+            // if it stays silent past the budget, rotate to the next model ("по кругу").
+            let upReader = null;
+            let firstChunk = null;
+            let ttftTimedOut = false;
+            try {
+              upReader = resp.body.getReader();
+              const startTs = Date.now();
+              while (true) {
+                const remaining = TTFT_BUDGET_MS - (Date.now() - startTs);
+                if (remaining <= 0) {
+                  ttftTimedOut = true;
+                  break;
+                }
+                const readP = upReader.read();
+                readP.then(() => {}, () => {});
+                const res = await Promise.race([
+                  readP,
+                  new Promise((r) => setTimeout(() => r({ timeout: true }), remaining)),
+                ]);
+                if (res && res.timeout) {
+                  ttftTimedOut = true;
+                  break;
+                }
+                if (res.done) break;
+                if (res.value && res.value.length) {
+                  firstChunk = res.value;
+                  break;
+                }
+              }
+            } catch (e) {
+              ttftTimedOut = true;
+            }
+            if (ttftTimedOut || !firstChunk) {
+              try {
+                if (upReader) await upReader.cancel();
+              } catch (e) {}
+              st.reqs = Math.max(0, st.reqs - 1);
+              st.tokens = Math.max(0, st.tokens - estTokens);
+              lastStatus = 503;
+              lastErr = `TTFT > ${TTFT_BUDGET_MS}ms (no first token) on ${cand.model}`;
+              st.lastErr = lastErr;
+              slowRotations++;
+              break; // rotate to the NEXT model
+            }
             st.totalOk++;
             st.lastErr = "";
             if (cand.model === GEMMA_26B) routerState.stats.gemma26bServed++;
@@ -119,7 +169,25 @@ export default async function handler(request) {
             else routerState.stats.glmFallbackServed++;
             if (i > 0 || wave > 0) routerState.stats.failoverEvents++;
 
-            return new Response(resp.body, {
+            const upstream = upReader;
+            const stream = new ReadableStream({
+              async start(controller) {
+                controller.enqueue(firstChunk);
+                try {
+                  while (true) {
+                    const { done, value } = await upstream.read();
+                    if (done) break;
+                    controller.enqueue(value);
+                  }
+                } catch (e) {
+                  /* client or upstream aborted mid-stream */
+                }
+                try {
+                  controller.close();
+                } catch (e) {}
+              },
+            });
+            return new Response(stream, {
               status: 200,
               headers: {
                 "Content-Type": "text/event-stream; charset=utf-8",
@@ -162,10 +230,18 @@ export default async function handler(request) {
       // If non-rate-limit transient outage persisted across quick Edge retries, return non-429 to client
       // so the Android app keeps retrying the priority model infinitely without triggering fallback!
       if (!switchedByRateLimit) {
+        if (slowRotations > 0) {
+          // Slow model (no first token in time) — keep rotating across the remaining models.
+          continue;
+        }
         return jsonResponse({ error: lastErr, retryable: true, rateLimited: false }, lastStatus === 200 ? 503 : lastStatus);
       }
     }
   }
 
+  if (slowRotations > 0) {
+    // Every model was slow this round — let the client re-request (rotation continues "по кругу").
+    return jsonResponse({ error: lastErr, retryable: true, rateLimited: false }, 503);
+  }
   return jsonResponse({ error: lastErr, retryable: true, rateLimited: true }, lastStatus === 200 ? 429 : lastStatus);
 }

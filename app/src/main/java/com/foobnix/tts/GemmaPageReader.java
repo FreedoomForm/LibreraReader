@@ -27,6 +27,7 @@ import java.util.PriorityQueue;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
@@ -313,21 +314,37 @@ public final class GemmaPageReader {
         final String bodyOrSseLines;
         final String retryAfterHeader;
         final String routedModelHeader;
+        final boolean simulateTtftTimeout;
 
         MockHttpResponse(int statusCode, String bodyOrSseLines, String retryAfterHeader) {
             this(statusCode, bodyOrSseLines, retryAfterHeader, "");
         }
 
         MockHttpResponse(int statusCode, String bodyOrSseLines, String retryAfterHeader, String routedModelHeader) {
+            this(statusCode, bodyOrSseLines, retryAfterHeader, routedModelHeader, false);
+        }
+
+        MockHttpResponse(int statusCode, String bodyOrSseLines, String retryAfterHeader, String routedModelHeader, boolean simulateTtftTimeout) {
             this.statusCode = statusCode;
             this.bodyOrSseLines = bodyOrSseLines == null ? "" : bodyOrSseLines;
             this.retryAfterHeader = retryAfterHeader;
             this.routedModelHeader = routedModelHeader == null ? "" : routedModelHeader;
+            this.simulateTtftTimeout = simulateTtftTimeout;
         }
     }
 
     static volatile TestHttpTransport testTransportOverride = null;
     static volatile long testRetryDelayOverrideMs = -1L;
+    static volatile long testTtftBudgetOverrideMs = -1L;
+
+    /** Time-to-first-token budget: if a model emits NO token within this window, the request
+     * rotates to the NEXT model and cycles until one answers on time. */
+    static final long TTFT_TIMEOUT_MS = 15_000L;
+
+    static long ttftBudgetMs() {
+        long ov = testTtftBudgetOverrideMs;
+        return ov >= 0 ? ov : TTFT_TIMEOUT_MS;
+    }
     static volatile String testCloudflareRouterUrlOverride = null;
 
     public static OkHttpClient getSharedHttpClient() {
@@ -2343,6 +2360,8 @@ public final class GemmaPageReader {
                     }
 
                     final AtomicReference<Call> callRef = new AtomicReference<Call>();
+                    final AtomicBoolean firstTokenSeen = new AtomicBoolean(false);
+                    final AtomicBoolean ttftTimedOut = new AtomicBoolean(false);
                     final IncrementalPageStreamParser streamParser = new IncrementalPageStreamParser(
                             safePrompt, safeText, listener, anchorMap, anchorBlocks, hasPageImage, isZai);
 
@@ -2375,11 +2394,16 @@ public final class GemmaPageReader {
                                     streamParser.setGlmModelActive(true);
                                 }
                             }
-                            if (statusCode >= 200 && statusCode < 300) {
+                            if (mockResp.simulateTtftTimeout) {
+                                ttftTimedOut.set(true);
+                            } else if (statusCode >= 200 && statusCode < 300) {
                                 String[] lines = mockResp.bodyOrSseLines.split("\n");
                                 for (String line : lines) {
                                     if (cancel != null && cancel.isCancelled()) {
                                         throw new CancelledException();
+                                    }
+                                    if (line.startsWith("data:") && line.length() > 5) {
+                                        firstTokenSeen.set(true);
                                     }
                                     streamParser.feedSseDataLine(line);
                                 }
@@ -2428,6 +2452,36 @@ public final class GemmaPageReader {
                                 watcher.start();
                             }
 
+                            final long ttftBudget = ttftBudgetMs();
+                            Thread ttftWatch = new Thread(new Runnable() {
+                                @Override
+                                public void run() {
+                                    long deadline = System.currentTimeMillis() + ttftBudget;
+                                    while (!callFinished[0]) {
+                                        if (firstTokenSeen.get()) {
+                                            return;
+                                        }
+                                        if (System.currentTimeMillis() >= deadline) {
+                                            if (!firstTokenSeen.get()) {
+                                                ttftTimedOut.set(true);
+                                                Call c = callRef.get();
+                                                if (c != null) {
+                                                    c.cancel();
+                                                }
+                                            }
+                                            return;
+                                        }
+                                        try {
+                                            Thread.sleep(50L);
+                                        } catch (InterruptedException ignored) {
+                                            return;
+                                        }
+                                    }
+                                }
+                            }, "ai-ttft-watch");
+                            ttftWatch.setDaemon(true);
+                            ttftWatch.start();
+
                             try (Response resp = call.execute()) {
                                 statusCode = resp.code();
                                 retryAfterHeader = resp.header("Retry-After");
@@ -2446,6 +2500,9 @@ public final class GemmaPageReader {
                                         }
                                         String line = source.readUtf8Line();
                                         if (line != null) {
+                                            if (line.startsWith("data:") && line.length() > 5) {
+                                                firstTokenSeen.set(true);
+                                            }
                                             streamParser.feedSseDataLine(line);
                                         }
                                     }
@@ -2458,7 +2515,13 @@ public final class GemmaPageReader {
                         }
 
                         lastRetryAfter = retryAfterHeader;
-                        if (statusCode >= 200 && statusCode < 300) {
+                        if (ttftTimedOut.get()) {
+                            cand.quota.rollbackDispatch(estTokens);
+                            diagLog("tts ai ttft-timeout: model=" + cand.modelId + " page=" + pageNumber
+                                    + " budgetMs=" + ttftBudgetMs() + " firstToken=none -> rotate to next model");
+                            safeLogD("GemmaPageReader TTFT budget exceeded, rotating model", cand.modelId,
+                                    "budgetMs=" + ttftBudgetMs());
+                        } else if (statusCode >= 200 && statusCode < 300) {
                             PageResult parsed = streamParser.buildFinalResult();
                             if (parsed != null && !parsed.segments.isEmpty()) {
                                 diagLog("tts ai stream complete: provider=" + cand.provider + " model=" + routedModel
@@ -2510,13 +2573,21 @@ public final class GemmaPageReader {
                             myCall.error = ce;
                             throw ce;
                         }
-                        cand.quota.rollbackDispatch(estTokens);
-                        if (!isCf || cIdx + 1 >= candidates.size()) {
-                            retrySameCandidate = true;
+                        if (ttftTimedOut.get()) {
+                            cand.quota.rollbackDispatch(estTokens);
+                            diagLog("tts ai ttft-timeout: model=" + cand.modelId + " page=" + pageNumber
+                                    + " budgetMs=" + ttftBudgetMs() + " firstToken=none -> rotate to next model");
+                            safeLogD("GemmaPageReader TTFT budget exceeded, rotating model", cand.modelId,
+                                    "budgetMs=" + ttftBudgetMs());
                         } else {
-                            markSlotRateLimited(cand, 503, null);
+                            cand.quota.rollbackDispatch(estTokens);
+                            if (!isCf || cIdx + 1 >= candidates.size()) {
+                                retrySameCandidate = true;
+                            } else {
+                                markSlotRateLimited(cand, 503, null);
+                            }
+                            safeLogD("GemmaPageReader SSE network error on", cand.modelId, ioe.getMessage());
                         }
-                        safeLogD("GemmaPageReader SSE network error on", cand.modelId, ioe.getMessage());
                     } finally {
                         releaseZaiSlot();
                     }
