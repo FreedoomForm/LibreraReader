@@ -1909,6 +1909,7 @@ public class TtsMarkerAndVoiceFilterTest {
             assertTrue(expandedMath.contains("е равно эм це в квадрате"));
 
             // 5. Verify AES-256-GCM OTA Cloud Key Pool round-trip & dynamic multi-key / Cloudflare URL sync!
+            com.foobnix.model.AppState.get().cfRouterUrl = "";
             org.json.JSONObject poolPayload = new org.json.JSONObject()
                     .put("version", 1)
                     .put("routingStrategy", "balanced")
