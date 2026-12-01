@@ -149,6 +149,7 @@ jobs:
           fi
 
       - name: Live API Trial-and-Error Verification (GLM-4.6V-Flash + Gemma 4 26B & 31B 15K-TPM Audit)
+        continue-on-error: true  # advisory: live Google/Z.ai quotas must not block the build/tests/release
         run: |
           python3 scripts/ci/live_ai_trial_verify.py 2>&1 | tee gradle-build.log
           test "${PIPESTATUS[0]}" -eq 0
