@@ -930,11 +930,11 @@ public class TtsMarkerAndVoiceFilterTest {
                 priorSpoken,
                 true);
         assertTrue("Prompts must include vector/matrix & continuity rules",
-                reqGemma.contains("MATH/VECTORS") && reqZai.contains("VECTORS, MATRICES & MATHEMATICAL CONTINUITY RULE"));
+                reqGemma.contains("VECTORS, MATRICES") && reqZai.contains("VECTORS, MATRICES & MATHEMATICAL CONTINUITY RULE"));
         assertTrue("Prompts must forbid robotic tuple readout and teach natural vector phrasing",
-                reqGemma.contains("(1,-1,1)") && reqZai.contains("(1, -1, 1)") && reqZai.contains("предыдущий вектор"));
+                reqGemma.contains("(1, -1, 1)") && reqZai.contains("(1, -1, 1)") && reqZai.contains("предыдущий вектор"));
         assertTrue("Prompts must inject prior spoken narration context for cross-page continuity",
-                reqGemma.contains("PREV PAGE TAIL") && reqGemma.contains("базисный вектор скорости")
+                reqGemma.contains("PREVIOUS SPOKEN NARRATION CONTEXT") && reqGemma.contains("базисный вектор скорости")
                         && reqZai.contains("PREVIOUS SPOKEN NARRATION CONTEXT") && reqZai.contains("базисный вектор скорости"));
 
         // Verify live conversation prompt also enforces natural vector/matrix explanation
@@ -1806,13 +1806,14 @@ public class TtsMarkerAndVoiceFilterTest {
             assertEquals("Default provider must be AI_PROVIDER_AUTO under the hood",
                     com.foobnix.model.AppState.AI_PROVIDER_AUTO, GemmaPageReader.getActiveProvider());
 
-            // 1. 15,000 TPM Token Budget Guard: standard 1,200-char prose page must stay well under 750 input tokens!
+            // 1. Token Budget Guard: the restored narrative prompt trades compression for quality,
+            //    but the page must still stay within a sane input window (< 2100 tokens).
             String prevBg = com.foobnix.model.AppState.get().ttsBgMusicMode;
             com.foobnix.model.AppState.get().ttsBgMusicMode = NarratorMusicCatalog.MODE_OFF;
             String sampleProse = "Двадцать четвёртого февраля тысяча восемьсот пятнадцатого года дозорный Нотр-Дам-де-ла-Гард подал сигнал о приближении трёхмачтового корабля Фараон, идущего из Смирны, Триеста и Неаполя.";
             int proseTokens = GemmaPageReader.estimatePageTokens(null, sampleProse, "");
-            assertTrue("15K-TPM Optimizer: plain prose page must use < 600 input tokens (got " + proseTokens + ")",
-                    proseTokens < 600);
+            assertTrue("Restored narrative prompt: plain prose page must use < 2100 input tokens (got " + proseTokens + ")",
+                    proseTokens < 2100);
             int visualTokens = GemmaPageReader.estimatePageTokens(new byte[]{1, 2, 3}, sampleProse, "");
             assertEquals("Single-tile <=768px vision image adds strictly 258 tokens", proseTokens + 258, visualTokens);
             com.foobnix.model.AppState.get().ttsBgMusicMode = prevBg;
