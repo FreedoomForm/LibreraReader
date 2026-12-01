@@ -520,6 +520,62 @@ def _run_trials(report: dict):
     ota_json = json.loads(urllib.request.urlopen(urllib.request.Request(vercel_base + "/api/ota-pool", headers={"User-Agent": "librera-ci"}), timeout=20).read().decode("utf-8"))
     assert str(ota_json.get("body", "")).startswith("LBR1."), f"Expected encrypted LBR1 OTA pool on /api/ota-pool"
 
+    # 3b. DIRECT vs ROUTED timing on the SAME prompt — does real-time streaming
+    # survive the site, or does the router path add a huge delay?
+    direct_elapsed = next((r.get("elapsedSec") for r in report.get("gemmaTrials", []) if r.get("status") == "ok"), None)
+    cmp_stats = {"directElapsedSec": direct_elapsed}
+    try:
+        tc0 = time.time()
+        cmp_req = urllib.request.Request(
+            vercel_base + "/v1/route",
+            data=json.dumps({
+                "mode": "page",
+                "gemmaPrompt": gemma_prose_prompt,
+                "gemmaTemperature": 0.15,
+                "zaiSystemPrompt": "Return STRICT JSON ONLY.",
+                "zaiUserPrompt": gemma_prose_prompt,
+                "zaiTemperature": 0.15,
+                "zaiEnableThinking": False,
+            }).encode("utf-8"),
+            headers={"Content-Type": "application/json", "Accept": "text/event-stream", "User-Agent": "librera-ci"},
+            method="POST",
+        )
+        paced = []
+        ttfb_c = None
+        with urllib.request.urlopen(cmp_req, timeout=150) as r_cmp:
+            for raw_line in r_cmp:
+                line = raw_line.decode("utf-8", errors="replace").strip()
+                if not line:
+                    continue
+                if ttfb_c is None:
+                    ttfb_c = time.time() - tc0
+                if not line.startswith("data:"):
+                    continue
+                body = line[5:].strip()
+                if not body or body == "[DONE]":
+                    continue
+                paced.append((time.time() - tc0, len(body)))
+        total_c = time.time() - tc0
+        total_b = sum(b for _, b in paced) or 1
+        run_b = 0
+        t50_c = paced[-1][0] if paced else -1.0
+        for ts, b in paced:
+            run_b += b
+            if run_b >= total_b * 0.5:
+                t50_c = ts
+                break
+        cmp_stats.update({
+            "routedTtfbSec": round(ttfb_c or -1.0, 2),
+            "routedP50BytesSec": round(t50_c, 2),
+            "routedTotalSec": round(total_c, 2),
+            "routedDataEvents": len(paced),
+            "pacingVerdict": "BURST/BUFFERED" if paced and t50_c > total_c * 0.6 else "even streaming",
+        })
+    except Exception as e:
+        cmp_stats["error"] = str(e)[:250]
+    report["directVsRouted"] = cmp_stats
+    print("Direct vs Routed (same prompt):", json.dumps(cmp_stats, ensure_ascii=False))
+
     routed_model = ""
     sse_body = ""
     sse_transient = ""

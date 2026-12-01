@@ -68,7 +68,7 @@ def http(method, url, payload=None, headers=None, want_stream=False):
         raise RuntimeError(f"HTTP {e.code} from {url}: {body}") from None
 
 
-def sse_collect(url, payload, label, max_seconds=240):
+def sse_collect(url, payload, label, max_seconds=240, pacing=None):
     """POST a /v1/route payload and collect the SSE stream like the app does.
 
     Returns (routed_model, assembled_content, ttfb_s, total_s, saw_done).
@@ -113,6 +113,8 @@ def sse_collect(url, payload, label, max_seconds=240):
             data = line[5:].strip()
             if not data:
                 continue
+            if pacing is not None:
+                pacing.append((time.time() - t0, len(data)))
             if data == "[DONE]":
                 saw_done = True
                 break
@@ -504,6 +506,34 @@ def main():
                 )
             except Exception as e:
                 record(f"A/B {vlabel} round{r}", False, str(e)[:400], hard=False)
+
+    # 8. SSE pacing probe — does the stream arrive in real time through the site?
+    try:
+        pace = []
+        model, content, ttfb, total, saw_done, raw, t_seg = sse_collect(
+            route_url, page_payload, "pacing probe", max_seconds=240, pacing=pace)
+        if pace:
+            total_bytes = sum(b for _, b in pace)
+            def t_at(frac):
+                run = 0
+                for ts, b in pace:
+                    run += b
+                    if run >= total_bytes * frac:
+                        return ts
+                return pace[-1][0]
+            t50, t90 = t_at(0.5), t_at(0.9)
+            verdict = "BURST/BUFFERED delivery" if t50 > total * 0.6 else "even real-time streaming"
+            record(
+                "SSE pacing through site (bytes arrival spread)",
+                True,
+                f"firstData={pace[0][0]:.1f}s t50%bytes={t50:.1f}s t90%bytes={t90:.1f}s total={total:.1f}s "
+                f"firstSegment={t_seg:.1f}s dataLines={len(pace)} bytes={total_bytes} -> {verdict}",
+                hard=False,
+            )
+        else:
+            record("SSE pacing through site (bytes arrival spread)", False, "no data lines captured", hard=False)
+    except Exception as e:
+        record("SSE pacing through site (bytes arrival spread)", False, str(e)[:300], hard=False)
 
     # ---- summary ----
     hard_fail = any((not ok) and hard for (_, ok, hard, _) in RESULTS)
