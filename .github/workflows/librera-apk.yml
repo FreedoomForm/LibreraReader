@@ -318,7 +318,7 @@ jobs:
               data = json.dumps(payload).encode() if payload is not None else None
               return json.load(urllib.request.urlopen(urllib.request.Request(f"https://api.github.com/repos/{repo}{path}", data=data, headers=H, method=method)))
           manifest = {}
-          for p in sorted(glob.glob("ui-proof/*.png")) + ["ui-proof/ui.xml", "ui-proof/ui-reader.xml", "ui-proof/logcat.txt", "ui-proof/logcat-tts.txt"]:
+          for p in sorted(glob.glob("ui-proof/*.png")) + ["ui-proof/ui.xml", "ui-proof/ui-reader.xml", "ui-proof/logcat.txt", "ui-proof/logcat-tts.txt", "ui-proof/script_trace.txt"]:
               if not os.path.isfile(p): continue
               b64 = base64.b64encode(open(p, "rb").read()).decode()
               blob = api("POST", "/git/blobs", {"content": b64, "encoding": "base64"})
