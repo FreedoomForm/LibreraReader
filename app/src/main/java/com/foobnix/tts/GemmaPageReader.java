@@ -408,7 +408,11 @@ public final class GemmaPageReader {
         String lv = level == null ? "" : level.toLowerCase(java.util.Locale.ROOT);
         if ("full".equals(lv) || lv.isEmpty()) return null;
         if (!isThinkingLevel(lv)) return null;
-        return new JSONObject().put("thinkingLevel", lv);
+        try {
+            return new JSONObject().put("thinkingLevel", lv);
+        } catch (Throwable t) {
+            return null;
+        }
     }
 
     static long ttftBudgetMs() {
