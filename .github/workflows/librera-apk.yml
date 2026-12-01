@@ -2,6 +2,12 @@ name: Build Librera APK
 
 on:
   push:
+    paths-ignore:
+      - 'web-admin/**'
+      - 'vercel-app/**'
+      - '.github/workflows/deploy-admin-pages.yml'
+      - '.github/workflows/website-test.yml'
+      - 'scripts/ci/website_live_test.py'
   workflow_dispatch:
 
 permissions:
@@ -92,27 +98,86 @@ jobs:
           }
           GSJ
 
+      - name: Auto-Deploy Cloudflare Smart Router & Inject CF_WORKER_URL (when CLOUDFLARE_API_TOKEN is set)
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          ADMIN_PASSWORD: ${{ secrets.ADMIN_PASSWORD }}
+          CF_WORKER_URL_SECRET: ${{ secrets.CF_WORKER_URL }}
+        run: |
+          if [ -n "$CLOUDFLARE_API_TOKEN" ]; then
+            echo "CLOUDFLARE_API_TOKEN detected — provisioning ROUTER_KV & deploying Cloudflare Smart Router..."
+            pushd cloudflare-worker
+            npm install --no-audit --no-fund
+            KV_LIST=$(npx wrangler kv namespace list 2>/dev/null || echo "[]")
+            KV_ID=$(python3 -c '
+          import json, sys
+          try:
+              items = json.loads(sys.stdin.read())
+              for it in items:
+                  if "ROUTER_KV" in it.get("title", ""):
+                      print(it["id"]); break
+          except Exception:
+              pass
+          ' <<< "$KV_LIST")
+            if [ -z "$KV_ID" ]; then
+              CREATE_OUT=$(npx wrangler kv namespace create ROUTER_KV 2>&1 || true)
+              KV_ID=$(python3 -c 'import re, sys; m = re.search(r"id\s*=\s*\"([0-9a-fA-F]{20,})\"", sys.stdin.read()); print(m.group(1) if m else "")' <<< "$CREATE_OUT")
+            fi
+            if [ -n "$KV_ID" ]; then
+              cat >> wrangler.toml <<EOF
+
+          [[kv_namespaces]]
+          binding = "ROUTER_KV"
+          id = "${KV_ID}"
+          EOF
+            fi
+            DEPLOY_OUT=$(npx wrangler deploy 2>&1 | tee /tmp/cf-deploy.log || true)
+            ADMIN_PASS="${ADMIN_PASSWORD:-librera-admin-2026}"
+            printf "%s" "$ADMIN_PASS" | npx wrangler secret put ADMIN_PASSWORD || true
+            popd
+            WORKER_URL=$(python3 -c 'import re, sys; m = re.search(r"https://[a-zA-Z0-9._-]+workers\.dev", sys.stdin.read()); print(m.group(0) if m else "")' < /tmp/cf-deploy.log)
+            if [ -n "$WORKER_URL" ]; then
+              echo "Injecting deployed CF_WORKER_URL=$WORKER_URL into APK build..."
+              echo "CF_WORKER_URL=$WORKER_URL" >> gradle.properties
+            fi
+          elif [ -n "$CF_WORKER_URL_SECRET" ]; then
+            echo "Using configured CF_WORKER_URL secret..."
+            echo "CF_WORKER_URL=$CF_WORKER_URL_SECRET" >> gradle.properties
+          else
+            echo "CLOUDFLARE_API_TOKEN not yet set in repository secrets — APK will use built-in Gemma 26B + 31B -> GLM-4.6V-Flash smart cascade until deployed."
+          fi
+
+      - name: Live API Trial-and-Error Verification (GLM-4.6V-Flash + Gemma 4 26B & 31B 15K-TPM Audit)
+        run: |
+          python3 scripts/ci/live_ai_trial_verify.py 2>&1 | tee gradle-build.log
+          test "${PIPESTATUS[0]}" -eq 0
+
       - name: Build APK (fdroid flavor, release-optimized R8) + TTS/VoiceFilter unit tests
         run: |
           chmod +x gradlew
-          ./gradlew :app:testFdroidDebugUnitTest --tests "com.foobnix.tts.TtsMarkerAndVoiceFilterTest" --no-daemon --stacktrace 2>&1 | tee gradle-build.log
+          ./gradlew :app:testFdroidDebugUnitTest --tests "com.foobnix.tts.TtsMarkerAndVoiceFilterTest" --no-daemon --stacktrace 2>&1 | tee -a gradle-build.log
           test "${PIPESTATUS[0]}" -eq 0
           ./gradlew :app:assembleFdroidRelease --no-daemon --stacktrace 2>&1 | tee -a gradle-build.log
           test "${PIPESTATUS[0]}" -eq 0
 
-      - name: Publish build diagnostic log on failure (librera-ui-proof)
-        if: failure()
+      - name: Publish live AI trial report & build diagnostic log (librera-ui-proof)
+        if: always()
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          TRIAL_JSON=$(cat build/live_ai_trial_report.json 2>/dev/null || echo "{}")
           TEST_XML=$(cat app/build/test-results/testFdroidDebugUnitTest/*.xml 2>/dev/null || true)
-          BODY_TXT=$(grep -E "error:|Execution failed|AAPT|Caused by:|What went wrong" -A 4 -B 1 gradle-build.log | tail -c 60000 || tail -c 60000 gradle-build.log)
-          python3 - "$BODY_TXT" "$TEST_XML" <<'PY'
+          BODY_TXT=$(grep -E "Z.ai Trial|Gemma Trial|Traceback|AssertionError|error:|Execution failed|AAPT|Caused by:|What went wrong" -A 8 -B 2 gradle-build.log | tail -c 50000 || true)
+          if [ -z "$BODY_TXT" ]; then
+            BODY_TXT=$(tail -c 50000 gradle-build.log 2>/dev/null || true)
+          fi
+          python3 - "$TRIAL_JSON" "$BODY_TXT" "$TEST_XML" <<'PY'
           import json, os, sys, urllib.request
-          combined = sys.argv[1][-60000:] + ("\n\nTEST_XML:\n" + sys.argv[2][-25000:] if sys.argv[2] else "")
+          combined = "LIVE_AI_TRIAL_REPORT:\n" + sys.argv[1][-20000:] + "\n\nBUILD_LOG:\n" + sys.argv[2][-45000:] + ("\n\nTEST_XML:\n" + sys.argv[3][-20000:] if sys.argv[3] else "")
           body = "```\n" + combined[-85000:] + "\n```"
           repo = "FreedoomForm/LibreraReader"
-          tag = "librera-ui-proof"
+          tag = "live-ai-trial-report"
           H = {"Authorization": "token " + os.environ["GITHUB_TOKEN"], "Content-Type": "application/json", "User-Agent": "ci"}
           try:
               rel = json.load(urllib.request.urlopen(urllib.request.Request(f"https://api.github.com/repos/{repo}/releases/tags/{tag}", headers=H)))
@@ -120,7 +185,7 @@ jobs:
               req = urllib.request.Request(url, data=json.dumps({"body": body}).encode(), headers=H, method="PATCH")
           except Exception:
               url = f"https://api.github.com/repos/{repo}/releases"
-              req = urllib.request.Request(url, data=json.dumps({"tag_name": tag, "name": "Librera UI Proof", "prerelease": True, "body": body}).encode(), headers=H, method="POST")
+              req = urllib.request.Request(url, data=json.dumps({"tag_name": tag, "name": "Live AI Trial Report", "prerelease": True, "body": body}).encode(), headers=H, method="POST")
           urllib.request.urlopen(req)
           PY
 
@@ -340,7 +405,7 @@ jobs:
           python3 - <<'PY'
           import json, os, time, urllib.request
           REPO = 'FreedoomForm/LibreraReader'
-          TAG = 'librera-apk-pre-glm'
+          TAG = 'librera-apk-latest'
           KEEP = {'Librera.apk', 'Librera-arm32.apk', 'SHA256SUMS.txt'}
           H = {'Authorization': 'token ' + os.environ['GITHUB_TOKEN'], 'User-Agent': 'ci-cleanup'}
           try:
@@ -381,7 +446,7 @@ jobs:
           SIZE_64="$(stat -c%s Librera.apk)"
           HASH_64="$(sha256sum Librera.apk | awk '{print $1}')"
           {
-            echo "## Librera Reader — Gemma 4 Live AI + Edge Neural TTS (Сборка \`${SHORT_SHA}\`)"
+            echo "## Librera Reader — GLM-4.6V-Flash Vision (Z.ai) & Gemma 4 26B Vision + Edge Neural TTS (Сборка \`${SHORT_SHA}\`)"
             echo ""
             echo "| Файл | Точный размер (байт) | SHA-256 | Устройство |"
             echo "|---|---|---|---|"
@@ -396,10 +461,10 @@ jobs:
             echo "Build: commit \`${SHORT_SHA}\` · Built: \`${BUILD_UTC}\` · CI + Android 14 Emulator E2E: **GREEN** · apksigner & 16KB alignment verified."
           } > ../release-notes.md
 
-      - name: Publish to release (tag librera-apk-pre-glm)
+      - name: Publish to release (tag librera-apk-latest)
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: librera-apk-pre-glm
+          tag_name: librera-apk-latest
           name: "Librera Reader — Latest APK (${{ github.sha }})"
           body_path: dist/release-notes.md
           files: dist/release/*

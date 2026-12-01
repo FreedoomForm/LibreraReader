@@ -126,15 +126,18 @@ tap_text() {
 import os, re, subprocess, sys
 txt = sys.argv[1]
 xml = open('uidump.xml', errors='ignore').read() if os.path.exists('uidump.xml') else ''
-for node in re.findall(r'<node [^>]+>', xml):
-    if f'text="{txt}"' in node:
-        m = re.search(r'bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', node)
-        if m:
-            x = (int(m.group(1)) + int(m.group(3))) // 2
-            y = (int(m.group(2)) + int(m.group(4))) // 2
-            print(f'Tapping text "{txt}" at ({x}, {y})')
-            subprocess.run(['adb', 'shell', 'input', 'tap', str(x), str(y)])
-            sys.exit(0)
+nodes = re.findall(r'<node [^>]+>', xml)
+for exact in (True, False):
+    for node in nodes:
+        matched = (f'text="{txt}"' in node) if exact else bool(re.search(r'text="[^"]*' + re.escape(txt) + r'[^"]*"', node))
+        if matched:
+            m = re.search(r'bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', node)
+            if m:
+                x = (int(m.group(1)) + int(m.group(3))) // 2
+                y = (int(m.group(2)) + int(m.group(4))) // 2
+                print(f'Tapping text "{txt}" (exact={exact}) at ({x}, {y})')
+                subprocess.run(['adb', 'shell', 'input', 'tap', str(x), str(y)])
+                sys.exit(0)
 print(f'Text not found: {txt}')
 PY
 }
@@ -316,7 +319,7 @@ adb shell am start-foreground-service -n "$PKG/com.foobnix.tts.TTSService" \
   --es EXTRA_PATH /storage/emulated/0/Android/data/$PKG/files/Monte_Cristo_Chapter_1.txt \
   --ei EXTRA_W 1080 --ei EXTRA_H 2400 || true
 
-for w in $(seq 1 30); do
+for w in $(seq 1 90); do
   if adb logcat -d 2>/dev/null | grep -q "tts word DRAW"; then
     echo "Active TTS word DRAW detected after ${w}s!"
     sleep 2
@@ -528,15 +531,27 @@ fi
 tap_desc "Close modal"
 sleep 1
 
-# 14: ElevenLabs "Select a voice" Deck 1 (Explore, Trending voices, Design your own narrator, Voice Collections)
+# 14: ElevenLabs "Select a voice" Deck 1 (Verify GLM/Gemma model switcher pills are HIDDEN under the hood!)
 tap_id "ttsPersonaPill"
 sleep 2
 snap "14_voice_selector_explore"
+if grep -q "GLM-4.6V-Flash" uidump.xml || grep -q "Gemma 4 26B" uidump.xml; then
+  echo "::error::GLM / GEMMA MODEL SWITCHER PILLS MUST BE HIDDEN UNDER THE HOOD IN VOICE SELECTOR UI"
+  exit 1
+fi
+if ! grep -qi "Smart AI\|Умный ИИ" uidump.xml; then
+  echo "::error::SMART AI AUTO-VOICE BADGE NOT RENDERED IN VOICE SELECTOR"
+  exit 1
+fi
 
-# 14b: Expand "Design your own narrator" (Gemma Persona Studio)
+# 14b: Expand "Design your own narrator" (AI Persona Studio)
 tap_text "Design your own narrator"
 sleep 2
 snap "14b_voice_selector_gemma_studio"
+if grep -q "Z.ai" uidump.xml || grep -q "Google Gemini" uidump.xml; then
+  echo "::error::PROVIDER API KEY / MODEL LABELS MUST BE HIDDEN UNDER THE HOOD"
+  exit 1
+fi
 tap_text "Design your own narrator"
 sleep 1
 
@@ -647,6 +662,17 @@ STEP_ELEMS=$(grep -c "tts step element:" logcat-tts.txt || true)
 echo "Transport inner element step events: ${STEP_ELEMS:-0}"
 if [ "${STEP_ELEMS:-0}" = "0" ]; then
   echo "::error::INNER TRANSPORT BUTTONS (ttsPrev / ttsNext) DID NOT STEP PARAGRAPH/IMAGE POINTER"
+  exit 1
+fi
+AI_STREAM_OK=$(grep -cE "tts ai (stream )?complete:" logcat-tts.txt || true)
+echo "Live Smart Router AI page narrations completed: ${AI_STREAM_OK:-0}"
+grep -m 6 -E "tts ai (stream )?complete:" logcat-tts.txt || true
+if [ "${AI_STREAM_OK:-0}" = "0" ]; then
+  echo "::error::LIVE SMART AI ROUTER NARRATION DID NOT COMPLETE DURING EMULATOR TTS TEST"
+  exit 1
+fi
+if grep -q "model=glm-4.7-flash" logcat-tts.txt; then
+  echo "::error::UNEXPECTED glm-4.7-flash MODEL SWITCH DETECTED IN LOGCAT (MUST USE UNIFIED glm-4.6v-flash)"
   exit 1
 fi
 ULE=$(grep -c "UnsatisfiedLinkError" logcat-tts.txt || true)

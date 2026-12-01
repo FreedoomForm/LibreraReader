@@ -1227,7 +1227,8 @@ import java.util.concurrent.Future;
             }
         };
 
-        for (int delta = 1; delta <= 2; delta++) {
+        // 15K-TPM Optimization: prefetch strictly N+1 (1 page ahead) instead of bursting N+1 & N+2 at once!
+        for (int delta = 1; delta <= 1; delta++) {
             final int nextPage = currentPage + delta;
             if (nextPage < 0 || nextPage >= totalPages) {
                 continue;
@@ -1243,11 +1244,13 @@ import java.util.concurrent.Future;
                         final boolean useGemma = AppState.get().ttsUseGemma;
                         final String customPrompt = AppState.get().ttsGemmaPrompt;
                         final String apiKey = useGemma ? GemmaPageReader.getEffectiveApiKey() : "";
-                        final boolean hasGeminiKey = TxtUtils.isNotEmpty(apiKey);
+                        final boolean hasGeminiKey = TxtUtils.isNotEmpty(apiKey)
+                                || GemmaPageReader.hasAiAccess();
 
                         String nextRawText = "";
                         String nextCleanedText = "";
                         byte[] nextJpeg = null;
+                        List<GemmaPageReader.AnchorBlock> nextAnchors = null;
 
                         CodecDocument dc = getDC();
                         if (dc == null || prefetchCancel.isCancelled()) {
@@ -1269,7 +1272,30 @@ import java.util.concurrent.Future;
                                 boolean alreadyCached = useGemma && GemmaPageReader.isPageCachedOnDisk(
                                         bookPath, nextPage, nextRawText, customPrompt);
                                 if (useGemma && hasGeminiKey && !alreadyCached) {
-                                    nextJpeg = capturePageJpeg(np);
+                                    List<TextWord> nextFlat = new ArrayList<TextWord>();
+                                    try {
+                                        TextWord[][] w2d = np.getText();
+                                        if (w2d != null) {
+                                            for (TextWord[] ln : w2d) {
+                                                if (ln == null) continue;
+                                                for (TextWord w : ln) {
+                                                    if (w != null && TxtUtils.isNotEmpty(w.getWord())) {
+                                                        nextFlat.add(w);
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        if (AppState.get().ttsCleanText) {
+                                            TtsTextCleaner.dropUnspokenWords(nextFlat, nextCleanedText);
+                                        }
+                                    } catch (Throwable ignored) {
+                                    }
+                                    List<RectF> nextVisualGaps = TtsPageElementNavigator.detectVisualFigureGaps(np, nextFlat);
+                                    nextAnchors = TtsPageElementNavigator.buildAnchorBlocksForAi(nextFlat, nextVisualGaps);
+                                    boolean needsVision = TtsPageElementNavigator.pageLikelyNeedsVision(nextRawText, nextVisualGaps);
+                                    if (GemmaPageReader.shouldCapturePageVision(needsVision, nextRawText)) {
+                                        nextJpeg = capturePageJpeg(np);
+                                    }
                                 }
                             } finally {
                                 np.recycle();
@@ -1297,6 +1323,7 @@ import java.util.concurrent.Future;
                                     nextPage,
                                     nextJpeg,
                                     nextRawText,
+                                    nextAnchors,
                                     AppState.get().ttsEdgeVoice,
                                     customPrompt,
                                     prevSummaryHint,
@@ -1333,8 +1360,11 @@ import java.util.concurrent.Future;
                                 continue;
                             }
                             String nextVoice = EdgeTtsClient.resolveVoice(
-                                    AppState.get().ttsEdgeVoice, detectedLang, gemmaVoice, seg.text);
-                            VoiceFilterEngine.Params f = nextFilter != null ? nextFilter : VoiceFilterEngine.Params.NEUTRAL;
+                                    AppState.get().ttsEdgeVoice, detectedLang,
+                                    seg.hasSpeakerVoice() ? seg.voice : gemmaVoice, seg.text);
+                            VoiceFilterEngine.Params f = seg.hasSpeakerVoiceFilter()
+                                    ? seg.voiceFilter
+                                    : (nextFilter != null ? nextFilter : VoiceFilterEngine.Params.NEUTRAL);
                             float effSpeed = Math.max(0.25f, Math.min(2.5f, AppState.get().ttsSpeed * f.rate));
                             float effPitch = Math.max(0.5f, Math.min(2.0f, AppState.get().ttsPitch * f.pitch));
                             File prefetchTmp = new File(getCacheDir(), "edge_tts/prefetch_p" + nextPage + "_s" + si + ".mp3");
@@ -1637,7 +1667,7 @@ import java.util.concurrent.Future;
             if (pw <= 0 || ph <= 0) {
                 return null;
             }
-            Bitmap bmp = page.renderThumbnail(768);
+            Bitmap bmp = page.renderThumbnail(540);
             if (bmp == null) {
                 return null;
             }
@@ -1645,8 +1675,9 @@ import java.util.concurrent.Future;
             try {
                 int w = bmp.getWidth();
                 int h = bmp.getHeight();
-                if (Math.max(w, h) > 1024) {
-                    float scale = 1024f / Math.max(w, h);
+                // Keep max dimension <= 768px so Gemma Vision always uses a single 258-token tile!
+                if (Math.max(w, h) > 768) {
+                    float scale = 768f / Math.max(w, h);
                     scaled = Bitmap.createScaledBitmap(
                             bmp,
                             Math.max(1, Math.round(w * scale)),
@@ -1654,7 +1685,7 @@ import java.util.concurrent.Future;
                             true);
                 }
                 ByteArrayOutputStream baos = new ByteArrayOutputStream(65536);
-                scaled.compress(Bitmap.CompressFormat.JPEG, 72, baos);
+                scaled.compress(Bitmap.CompressFormat.JPEG, 76, baos);
                 return baos.toByteArray();
             } finally {
                 if (scaled != null && scaled != bmp) {
@@ -1748,11 +1779,13 @@ import java.util.concurrent.Future;
             String rawPageText;
             String pageHTML;
             List<TextWord> capturedFlat = null;
+            List<GemmaPageReader.AnchorBlock> pageAnchors = null;
             byte[] pageJpegBytes = null;
             final boolean wantEdgeAi = AppState.get().ttsUseEdgeAi && !AppState.get().isEnableAccessibility;
             final boolean wantGemma = wantEdgeAi && AppState.get().ttsUseGemma;
             final String apiKey = wantGemma ? GemmaPageReader.getEffectiveApiKey() : "";
-            final boolean hasGeminiKey = TxtUtils.isNotEmpty(apiKey);
+            final boolean hasGeminiKey = TxtUtils.isNotEmpty(apiKey)
+                    || GemmaPageReader.hasAiAccess();
             boolean gemmaCachedOnDisk = false;
 
             if (wantEdgeAi) {
@@ -1823,11 +1856,16 @@ import java.util.concurrent.Future;
                         TTSEngine.get().setTTSSourceWords(null, 0, 0);
                     }
 
-                    // Capture full-page JPEG before any anchor slicing so Gemma sees the complete page layout
+                    // Build real paragraph/figure anchors and capture JPEG when Gemma 4 or Z.ai glm-4.6v-flash needs vision
                     gemmaCachedOnDisk = wantGemma && GemmaPageReader.isPageCachedOnDisk(
                             AppSP.get().lastBookPath, pageNumber, rawPageText, AppState.get().ttsGemmaPrompt);
                     if (wantGemma && hasGeminiKey && !gemmaCachedOnDisk) {
-                        pageJpegBytes = capturePageJpeg(page);
+                        List<RectF> visualGaps = TtsPageElementNavigator.detectVisualFigureGaps(page, capturedFlat);
+                        pageAnchors = TtsPageElementNavigator.buildAnchorBlocksForAi(capturedFlat, visualGaps);
+                        boolean needsVision = TtsPageElementNavigator.pageLikelyNeedsVision(rawPageText, visualGaps);
+                        if (GemmaPageReader.shouldCapturePageVision(needsVision, rawPageText)) {
+                            pageJpegBytes = capturePageJpeg(page);
+                        }
                     }
                 } finally {
                     page.recycle();
@@ -1900,7 +1938,8 @@ import java.util.concurrent.Future;
 
             LOG.d(TAG, pageHTML);
 
-            if (TxtUtils.isEmpty(pageHTML) && !(wantGemma && (gemmaCachedOnDisk || (hasGeminiKey && pageJpegBytes != null)))) {
+            if (TxtUtils.isEmpty(pageHTML) && !(wantGemma && (gemmaCachedOnDisk
+                    || (hasGeminiKey && GemmaPageReader.isVisionSupported() && pageJpegBytes != null)))) {
                 LOG.d("empty page play next one", emptyPageCount);
                 emptyPageCount++;
                 if (emptyPageCount < 3) {
@@ -1913,7 +1952,7 @@ import java.util.concurrent.Future;
             }
             emptyPageCount = 0;
 
-            if (wantEdgeAi && playPageWithEdgeAi(totalPageCount, pageNumber, preText, rawPageText, pageHTML, pageJpegBytes, resumeWordIdx)) {
+            if (wantEdgeAi && playPageWithEdgeAi(totalPageCount, pageNumber, preText, rawPageText, pageHTML, pageJpegBytes, pageAnchors, resumeWordIdx)) {
                 return;
             }
             if (TxtUtils.isEmpty(pageHTML)) {
@@ -2105,6 +2144,7 @@ import java.util.concurrent.Future;
             final String rawPageText,
             final String cleanedPageText,
             final byte[] pageJpegBytes,
+            final List<GemmaPageReader.AnchorBlock> pageAnchors,
             final int resumeWordIdx) {
         final long sessionToken = TTSEngine.get().beginEdgeSession();
         final EdgeTtsClient.CancelCheck cancel = new EdgeTtsClient.CancelCheck() {
@@ -2152,6 +2192,7 @@ import java.util.concurrent.Future;
                 : "";
         final String apiKey = useGemma ? GemmaPageReader.getEffectiveApiKey() : "";
         final boolean canStreamGemma = useGemma && (TxtUtils.isNotEmpty(apiKey)
+                || GemmaPageReader.hasAiAccess()
                 || GemmaPageReader.isPageCachedOnDisk(bookPath, pageNumber, rawPageText, customPrompt));
 
         final File cacheDir = new File(getCacheDir(), "edge_tts");
@@ -2190,6 +2231,7 @@ import java.util.concurrent.Future;
                                 pageNumber,
                                 pageJpegBytes,
                                 rawPageText,
+                                pageAnchors,
                                 AppState.get().ttsEdgeVoice,
                                 customPrompt,
                                 prevContext,
@@ -2236,10 +2278,12 @@ import java.util.concurrent.Future;
                                             segVoice = EdgeTtsClient.resolveVoice(
                                                     AppState.get().ttsEdgeVoice,
                                                     segLang,
-                                                    headerVoiceHolder[0],
+                                                    segment.hasSpeakerVoice() ? segment.voice : headerVoiceHolder[0],
                                                     segment.text);
-                                            VoiceFilterEngine.Params vf = filterHolder[0] != null
-                                                    ? filterHolder[0] : VoiceFilterEngine.Params.NEUTRAL;
+                                            VoiceFilterEngine.Params vf = segment.hasSpeakerVoiceFilter()
+                                                    ? segment.voiceFilter
+                                                    : (filterHolder[0] != null
+                                                            ? filterHolder[0] : VoiceFilterEngine.Params.NEUTRAL);
                                             segSpeed = Math.max(0.25f, Math.min(2.5f, AppState.get().ttsSpeed * vf.rate));
                                             segPitch = Math.max(0.5f, Math.min(2.0f, AppState.get().ttsPitch * vf.pitch));
                                             NarratorContextTracker.get().onSegmentlistExpanded(
@@ -2503,12 +2547,24 @@ import java.util.concurrent.Future;
                                         @Override
                                         public EdgeTtsClient.SynthesisResult call() throws Exception {
                                             File out = new File(cacheDir, "seg_" + sessionToken + "_" + batchIdx + ".mp3");
+                                            String bVoice = bSeg.hasSpeakerVoice()
+                                                    ? EdgeTtsClient.resolveVoice(
+                                                            AppState.get().ttsEdgeVoice, synthLang, bSeg.voice, bSeg.text)
+                                                    : voice;
+                                            float bSpeed = effectiveEdgeSpeed;
+                                            float bPitch = effectiveEdgePitch;
+                                            if (bSeg.hasSpeakerVoiceFilter()) {
+                                                bSpeed = Math.max(0.25f, Math.min(2.5f,
+                                                        AppState.get().ttsSpeed * bSeg.voiceFilter.rate));
+                                                bPitch = Math.max(0.5f, Math.min(2.0f,
+                                                        AppState.get().ttsPitch * bSeg.voiceFilter.pitch));
+                                            }
                                             return EdgeTtsClient.synthesize(
                                                     bSeg.text,
-                                                    voice,
+                                                    bVoice,
                                                     synthLang,
-                                                    effectiveEdgeSpeed,
-                                                    effectiveEdgePitch,
+                                                    bSpeed,
+                                                    bPitch,
                                                     out,
                                                     false,
                                                     cancel);
@@ -2593,12 +2649,24 @@ import java.util.concurrent.Future;
                             currentAudio = batchFut.get();
                         } else {
                             File out = new File(cacheDir, "seg_" + sessionToken + "_" + i + "_r" + playAttempt + ".mp3");
+                            String pVoice = seg.hasSpeakerVoice()
+                                    ? EdgeTtsClient.resolveVoice(
+                                            AppState.get().ttsEdgeVoice, synthLang, seg.voice, seg.text)
+                                    : voice;
+                            float pSpeed = effectiveEdgeSpeed;
+                            float pPitch = effectiveEdgePitch;
+                            if (seg.hasSpeakerVoiceFilter()) {
+                                pSpeed = Math.max(0.25f, Math.min(2.5f,
+                                        AppState.get().ttsSpeed * seg.voiceFilter.rate));
+                                pPitch = Math.max(0.5f, Math.min(2.0f,
+                                        AppState.get().ttsPitch * seg.voiceFilter.pitch));
+                            }
                             currentAudio = EdgeTtsClient.synthesize(
                                     seg.text,
-                                    voice,
+                                    pVoice,
                                     synthLang,
-                                    effectiveEdgeSpeed,
-                                    effectiveEdgePitch,
+                                    pSpeed,
+                                    pPitch,
                                     out,
                                     playAttempt > 1,
                                     cancel);

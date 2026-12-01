@@ -76,7 +76,7 @@ public final class GemmaVoicePersona {
         this.collectionId = nonNull(collectionId);
         this.genderHint = nonNull(genderHint).isEmpty() ? "Neutral" : nonNull(genderHint);
         this.ageHint = nonNull(ageHint).isEmpty() ? "Middle-aged" : nonNull(ageHint);
-        this.categoryTagEn = nonNull(categoryTagEn).isEmpty() ? "Gemma Persona" : nonNull(categoryTagEn);
+        this.categoryTagEn = nonNull(categoryTagEn).isEmpty() ? "AI Persona" : nonNull(categoryTagEn);
         this.categoryTagRu = nonNull(categoryTagRu).isEmpty() ? this.categoryTagEn : nonNull(categoryTagRu);
         this.avatarInitials = computeInitials(avatarInitials, this.nameEn);
         this.orbColorStart = orbColorStart;
@@ -197,8 +197,8 @@ public final class GemmaVoicePersona {
                 COL_GREAT_MINDS,
                 "Great Minds & Thinkers",
                 "Великие умы и мыслители",
-                "Einstein, Feynman, Sagan & Socrates — Gemma chooses their timbre and adds vivid thought experiments.",
-                "Эйнштейн, Фейнман, Саган и Сократ — Gemma сама подбирает их тембр и поясняет идеи мысленными экспериментами.",
+                "Einstein, Feynman, Sagan & Socrates — Smart AI chooses their timbre and adds vivid thought experiments.",
+                "Эйнштейн, Фейнман, Саган и Сократ — Умный ИИ сам подбирает их тембр и поясняет идеи мысленными экспериментами.",
                 0xFFF5E9EC, 0xFFB46973, 0xFF8C4A54));
         cols.add(new VoiceCollection(
                 COL_LITERARY_THEATER,
@@ -238,13 +238,13 @@ public final class GemmaVoicePersona {
     public static List<GemmaVoicePersona> getBuiltInPersonas() {
         List<GemmaVoicePersona> list = new ArrayList<GemmaVoicePersona>();
 
-        // 0. Pure Classic Narrator (no extra persona commentary, Gemma picks clearest natural voice for book language)
+        // 0. Pure Classic Narrator (no extra persona commentary, AI picks clearest natural voice for book language)
         list.add(new GemmaVoicePersona(
                 ID_CLASSIC_BOOK,
                 "Natural Book Narrator",
                 "Классический диктор книги",
-                "Clean, natural studio voice chosen automatically by Gemma for the book's language & illustrations",
-                "Чистый естественный голос книги — Gemma сама подбирает идеальный голос под язык страницы и описывает иллюстрации",
+                "Clean, natural studio voice chosen automatically by Smart AI for the book's language & illustrations",
+                "Чистый естественный голос книги — Умный ИИ подбирает голос под язык страницы и описывает иллюстрации",
                 "",
                 "",
                 COL_LITERARY_THEATER,
@@ -742,10 +742,43 @@ public final class GemmaVoicePersona {
             updated.add(0, saved);
         }
         AppState.get().ttsCustomPersonasJson = serializeCustomPersonasJson(updated);
+        // If the edited persona is currently active, synchronize ttsGemmaPrompt and invalidate caches immediately!
+        if (id.equals(AppState.get().ttsActivePersonaId)) {
+            AppState.get().ttsGemmaPrompt = cleanPrompt;
+            GemmaPageReader.clearCache();
+            TTSService.clearEdgeResumeStateStatic();
+        }
         if (context != null) {
             AppState.get().save(context);
         }
         return saved;
+    }
+
+    /**
+     * Resolves the authoritative reader persona prompt, ensuring that if an active custom persona's
+     * prompt was edited, the updated prompt text is always returned and reflected in cache keys.
+     */
+    public static String resolveEffectivePromptForCache(String explicitPrompt) {
+        String p = explicitPrompt == null ? "" : explicitPrompt.trim();
+        try {
+            AppState st = AppState.get();
+            if (st != null) {
+                String activeId = st.ttsActivePersonaId != null ? st.ttsActivePersonaId.trim() : "";
+                if (!activeId.isEmpty() && activeId.startsWith("custom_")) {
+                    for (GemmaVoicePersona cp : getCustomPersonas()) {
+                        if (activeId.equals(cp.id)) {
+                            // If caller passed AppState's prompt (or empty), ensure it matches the latest saved custom persona prompt
+                            if (p.isEmpty() || p.equals(st.ttsGemmaPrompt != null ? st.ttsGemmaPrompt.trim() : "")) {
+                                return cp.promptRu != null ? cp.promptRu.trim() : p;
+                            }
+                            break;
+                        }
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return p;
     }
 
     public static boolean deleteCustomPersona(Context context, String personaId) {

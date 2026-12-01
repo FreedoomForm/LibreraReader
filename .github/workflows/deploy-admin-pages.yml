@@ -1,0 +1,125 @@
+name: Deploy Smart AI Admin Panel (GitHub Pages) & Update Encrypted Pool
+
+on:
+  push:
+    branches:
+      - master
+      - main
+      - 'arena/**'
+    paths:
+      - 'web-admin/**'
+      - '.github/workflows/deploy-admin-pages.yml'
+  workflow_dispatch:
+    inputs:
+      encrypted_pool_lbr1:
+        description: 'Необязательно: вставьте зашифрованный пакет LBR1.... из веб-панели для мгновенного обновления облака APK'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: 'pages-smart-ai-admin'
+  cancel-in-progress: false
+
+jobs:
+  update-ota-pool:
+    name: Update Encrypted OTA Pool (if LBR1 provided)
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.encrypted_pool_lbr1 != '' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Validate & publish LBR1 AES-256-GCM envelope to librera-ai-config
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          LBR_PAYLOAD: ${{ inputs.encrypted_pool_lbr1 }}
+        run: |
+          python3 - <<'PY'
+          import json, os, sys, urllib.request
+
+          lbr = os.environ.get("LBR_PAYLOAD", "").strip()
+          if not lbr.startswith("LBR1.") or len(lbr) < 40:
+              print("ERROR: Payload must start with 'LBR1.'", file=sys.stderr)
+              sys.exit(1)
+          if "AIza" in lbr:
+              print("ERROR: Refusing unencrypted key!", file=sys.stderr)
+              sys.exit(1)
+
+          repo = os.environ["GITHUB_REPOSITORY"]
+          tag = "librera-ai-config"
+          headers = {
+              "Authorization": f"Bearer {os.environ['GITHUB_TOKEN']}",
+              "Accept": "application/vnd.github+json",
+              "Content-Type": "application/json",
+              "User-Agent": "librera-ota-updater"
+          }
+          try:
+              req = urllib.request.Request(f"https://api.github.com/repos/{repo}/releases/tags/{tag}", headers=headers)
+              rel = json.load(urllib.request.urlopen(req))
+              patch_req = urllib.request.Request(
+                  f"https://api.github.com/repos/{repo}/releases/{rel['id']}",
+                  data=json.dumps({"name": "Librera Encrypted Smart AI Pool (OTA)", "body": lbr}).encode(),
+                  headers=headers,
+                  method="PATCH"
+              )
+              urllib.request.urlopen(patch_req)
+              print(f"Successfully updated {tag} release #{rel['id']}!")
+          except Exception:
+              post_req = urllib.request.Request(
+                  f"https://api.github.com/repos/{repo}/releases",
+                  data=json.dumps({
+                      "tag_name": tag,
+                      "name": "Librera Encrypted Smart AI Pool (OTA)",
+                      "prerelease": True,
+                      "body": lbr
+                  }).encode(),
+                  headers=headers,
+                  method="POST"
+              )
+              urllib.request.urlopen(post_req)
+              print(f"Successfully created {tag} release!")
+          PY
+
+  check-pages:
+    name: Check GitHub Pages Status
+    runs-on: ubuntu-latest
+    outputs:
+      enabled: ${{ steps.probe.outputs.enabled }}
+    steps:
+      - id: probe
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if gh api "repos/${GITHUB_REPOSITORY}/pages" >/dev/null 2>&1; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+            echo "GitHub Pages is enabled — proceeding to deploy!"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "::notice title=Enable GitHub Pages once::Open https://github.com/${GITHUB_REPOSITORY}/settings/pages and select Source: 'GitHub Actions' to activate https://freedoomform.github.io/LibreraReader/"
+          fi
+
+  deploy-pages:
+    name: Deploy Admin Website to GitHub Pages
+    needs: check-pages
+    if: ${{ needs.check-pages.outputs.enabled == 'true' }}
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Checkout web-admin
+        uses: actions/checkout@v4
+
+      - name: Setup GitHub Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload GitHub Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: 'web-admin'
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
