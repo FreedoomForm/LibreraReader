@@ -729,7 +729,7 @@ adb shell am start -n "$PKG/org.ebookdroid.ui.viewer.VerticalViewActivity" \
   -a android.intent.action.VIEW \
   -d "file:///storage/emulated/0/Android/data/$PKG/files/A4_Dynamic_Frame_Test.pdf" \
   -t "application/pdf" || exit 1
-sleep 8
+sleep 10
 
 dump_ui
 if ! grep -q "editorialReaderHeader" uidump.xml 2>/dev/null; then
@@ -739,7 +739,8 @@ if ! grep -q "editorialReaderHeader" uidump.xml 2>/dev/null; then
 fi
 
 # Verify top bar bottom == documentView top AND documentView bottom == ttsActive top AND height matches A4!
-python3 - <<'PY' || exit 1
+# (poll up to 5 attempts: first PDF render on slow emulators can take 15+ s)
+cat > a4_check.py <<'PY'
 import re, sys
 xml = open("uidump.xml", errors="ignore").read()
 def bounds(rid):
@@ -768,6 +769,18 @@ if abs(doc_h - expected_a4_h) > 14:
     print(f"::error::Dynamic bars did not adapt to A4 page height: got {doc_h}, expected ~{expected_a4_h}")
     sys.exit(1)
 PY
+
+A4_OK=""
+for attempt in 1 2 3 4 5; do
+  if python3 a4_check.py; then A4_OK=1; break; fi
+  echo "A4 layout not ready yet (attempt $attempt) - waiting for PDF render..."
+  sleep 6
+  dump_ui
+done
+if [ -z "$A4_OK" ]; then
+  echo "::error::A4 PDF DYNAMIC BARS CHECK FAILED AFTER 5 ATTEMPTS"
+  exit 1
+fi
 
 # Swipe horizontally inside center viewport (away from Android 14 edge-back gesture zone!)
 # to confirm page stays 100% horizontally locked, then capture screenshot!
