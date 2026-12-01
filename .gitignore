@@ -37,3 +37,7 @@ google-services.*
 .github
 
 .cache/
+
+# Python bytecode from CI helper scripts (never commit)
+__pycache__/
+*.pyc
