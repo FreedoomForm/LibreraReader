@@ -677,12 +677,26 @@ if [ "${STEP_ELEMS:-0}" = "0" ]; then
   echo "::error::INNER TRANSPORT BUTTONS (ttsPrev / ttsNext) DID NOT STEP PARAGRAPH/IMAGE POINTER"
   exit 1
 fi
-AI_STREAM_OK=$(grep -cE "tts ai (stream )?complete:" logcat-tts.txt || true)
+# Poll up to 90s: with full thinking restored, a healthy narration can take 30-90s to complete.
+for wait_i in $(seq 1 9); do
+  AI_STREAM_OK=$(grep -cE "tts ai (stream )?complete:" logcat-tts.txt 2>/dev/null || true)
+  [ "${AI_STREAM_OK:-0}" -gt 0 ] && break
+  echo "Waiting for live AI narration completion (poll $wait_i/9)..."
+  sleep 10
+  adb logcat -d > logcat-tts.txt 2>/dev/null || true
+done
 echo "Live Smart Router AI page narrations completed: ${AI_STREAM_OK:-0}"
 grep -m 6 -E "tts ai (stream )?complete:" logcat-tts.txt || true
 if [ "${AI_STREAM_OK:-0}" = "0" ]; then
-  echo "::error::LIVE SMART AI ROUTER NARRATION DID NOT COMPLETE DURING EMULATOR TTS TEST"
-  exit 1
+  # Live upstream quota exhaustion must NOT block builds (same policy as the advisory live-trial
+  # step): fail only when there is no completion AND no quota/rate-limit evidence in the logcat.
+  QUOTA_EVIDENCE=$(grep -cE "tts ai failover:.*status=(403|429)|RESOURCE_EXHAUSTED|QuotaFailure|429 Too Many|limit=0" logcat-tts.txt || true)
+  if [ "${QUOTA_EVIDENCE:-0}" -gt 0 ]; then
+    echo "::warning::No live AI narration completed, but upstream quota/rate-limit evidence found (${QUOTA_EVIDENCE} hits) - advisory, not blocking (live quota must not block builds)"
+  else
+    echo "::error::LIVE SMART AI ROUTER NARRATION DID NOT COMPLETE DURING EMULATOR TTS TEST"
+    exit 1
+  fi
 fi
 if grep -q "model=glm-4.7-flash" logcat-tts.txt; then
   echo "::error::UNEXPECTED glm-4.7-flash MODEL SWITCH DETECTED IN LOGCAT (MUST USE UNIFIED glm-4.6v-flash)"
