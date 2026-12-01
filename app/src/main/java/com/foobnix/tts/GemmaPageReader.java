@@ -3010,7 +3010,9 @@ public final class GemmaPageReader {
                 messages.put(new JSONObject().put("role", "user").put("content", prompts[1]));
             }
 
-            boolean enableThinking = hasVisionImage || hasCustomPrompt || hasFormulaOrDecimalUnitSignals(rawText);
+            boolean enableThinking = true; // GLM reliably emits strict JSON only with thinking on;
+                                            // with thinking disabled it returns prose and the reader
+                                            // gets zero segments (live probe: 3.4s, segments=0).
             JSONObject root = new JSONObject();
             root.put("model", ZAI_MODEL_ID);
             root.put("messages", messages);

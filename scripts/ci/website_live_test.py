@@ -380,7 +380,7 @@ def main():
         "zaiSystemPrompt": ZAI_SYSTEM,
         "zaiUserPrompt": ZAI_USER,
         "zaiTemperature": 0.15,
-        "zaiEnableThinking": False,
+        "zaiEnableThinking": True,
     }
     try:
         model, content, ttfb, total, saw_done, raw, t_seg = sse_collect(route_url, page_payload, "mode=page")
@@ -441,7 +441,7 @@ def main():
             "/v1/route mode=mp3_export (GLM priority)",
             len(segs) > 0,
             f"X-Routed-Model={model!r} glmFirst={glm_first} ttfb={ttfb:.1f}s firstSegment={t_seg:.1f}s "
-            f"total={total:.1f}s segments={len(segs)}",
+            f"total={total:.1f}s segments={len(segs)} contentPreview={(content or '')[:160]!r}",
         )
         if not glm_first:
             record("mp3_export GLM-first", False, f"routed to {model!r} instead of glm-4.6v-flash", hard=False)
@@ -490,7 +490,7 @@ def main():
                 "zaiSystemPrompt": zsys,
                 "zaiUserPrompt": ZAI_USER,
                 "zaiTemperature": 0.15,
-                "zaiEnableThinking": False,
+                "zaiEnableThinking": True,
             }
             try:
                 model, content, ttfb, total, saw_done, raw, t_seg = sse_collect(

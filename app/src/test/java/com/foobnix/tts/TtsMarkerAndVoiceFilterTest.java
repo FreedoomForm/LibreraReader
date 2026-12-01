@@ -1288,7 +1288,8 @@ public class TtsMarkerAndVoiceFilterTest {
             // Verify unified Z.ai OpenAI-compatible v4 Chat Completions JSON request schema for glm-4.6v-flash (both text-only & image)
             String defaultProseReq = GemmaPageReader.buildRequestJson(
                     null, "Глава первая. Марсельский порт.", "ru-RU-DmitryNeural", "", "", true);
-            assertEquals("disabled", new org.json.JSONObject(defaultProseReq).getJSONObject("thinking").getString("type"));
+            // GLM structured output always runs with thinking enabled (disabled thinking -> prose, 0 segments)
+            assertEquals("enabled", new org.json.JSONObject(defaultProseReq).getJSONObject("thinking").getString("type"));
 
             String streamReq = GemmaPageReader.buildRequestJson(
                     null, "Глава первая. Марсельский порт.", "ru-RU-DmitryNeural", "Читай тепло", "", true);
@@ -1637,7 +1638,7 @@ public class TtsMarkerAndVoiceFilterTest {
             JSONObject stdReq = new JSONObject(capturedRequests.get(0));
             assertEquals("glm-4.6v-flash", stdReq.getString("model"));
             assertTrue(stdReq.getBoolean("stream"));
-            assertEquals("disabled", stdReq.getJSONObject("thinking").getString("type"));
+            assertEquals("enabled", stdReq.getJSONObject("thinking").getString("type")); // thinking always on for GLM JSON output
             assertEquals(8192, stdReq.getInt("max_tokens"));
             assertEquals(0.15, stdReq.getDouble("temperature"), 0.001);
             String stdPrompt = stdReq.getJSONArray("messages").getJSONObject(0).getString("content");
