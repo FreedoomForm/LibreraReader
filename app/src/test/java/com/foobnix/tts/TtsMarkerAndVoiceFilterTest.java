@@ -2251,13 +2251,51 @@ public class TtsMarkerAndVoiceFilterTest {
             assertFalse("full tuning omits thinkingConfig entirely (0880170 behaviour)",
                     reqFull.contains("thinkingConfig"));
 
+            // NEW (2026-12-01): full thinking ladder - medium/low/high map to thinkingConfig.thinkingLevel
+            org.json.JSONObject med = new org.json.JSONObject();
+            med.put("thinkingLevel", "medium");
+            med.put("liveTalkThinkingLevel", "high");
+            GemmaPageReader.applyTuningFromJson(med);
+            assertEquals("medium", GemmaPageReader.tuningThinkingLevel);
+            assertEquals("high", GemmaPageReader.tuningLiveTalkThinkingLevel);
+            String reqMedium = GemmaPageReader.buildGemmaRequestJson(
+                    null, prose, null, "ru-RU-DmitryNeural", "", "");
+            assertTrue("medium tuning must send thinkingLevel medium",
+                    reqMedium.contains("\"thinkingLevel\":\"medium\""));
+            // The site level also controls the GLM fallback switch: non-minimal forces thinking on
+            String routeMedium = GemmaPageReader.buildCloudflarePageRouteJson(
+                    "k", 100, null, prose, null, "ru-RU-DmitryNeural", "", "");
+            assertTrue("non-minimal level forces GLM thinking on even on plain prose",
+                    new org.json.JSONObject(routeMedium).getBoolean("zaiEnableThinking"));
+            org.json.JSONObject low = new org.json.JSONObject();
+            low.put("thinkingLevel", "low");
+            GemmaPageReader.applyTuningFromJson(low);
+            String reqLow = GemmaPageReader.buildGemmaRequestJson(
+                    null, prose, null, "ru-RU-DmitryNeural", "", "");
+            assertTrue("low tuning must send thinkingLevel low",
+                    reqLow.contains("\"thinkingLevel\":\"low\""));
+            // minimal on plain prose keeps the JSON-safety heuristic (thinking off) - see GLM 0-segments bug
+            org.json.JSONObject min = new org.json.JSONObject();
+            min.put("thinkingLevel", "minimal");
+            GemmaPageReader.applyTuningFromJson(min);
+            String routeMinimal = GemmaPageReader.buildCloudflarePageRouteJson(
+                    "k", 100, null, prose, null, "ru-RU-DmitryNeural", "", "");
+            assertFalse("minimal on plain prose leaves GLM thinking to the safety heuristic",
+                    new org.json.JSONObject(routeMinimal).getBoolean("zaiEnableThinking"));
+            // restore "full" for the invalid-input checks below
+            org.json.JSONObject backToFull = new org.json.JSONObject();
+            backToFull.put("thinkingLevel", "full");
+            GemmaPageReader.applyTuningFromJson(backToFull);
+
             // Out-of-range values are ignored (clamped)
             org.json.JSONObject bad = new org.json.JSONObject();
             bad.put("thinkingLevel", "nonsense");
+            bad.put("liveTalkThinkingLevel", "ultra");
             bad.put("ttftBudgetMs", 10);
             bad.put("imageQuality", 999);
             GemmaPageReader.applyTuningFromJson(bad);
             assertEquals("full", GemmaPageReader.tuningThinkingLevel);
+            assertEquals("high", GemmaPageReader.tuningLiveTalkThinkingLevel);
             assertEquals(30_000L, GemmaPageReader.ttftBudgetMs());
             assertEquals(60, GemmaPageReader.tuningImageQuality);
         } finally {

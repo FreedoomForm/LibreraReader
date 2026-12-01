@@ -349,7 +349,13 @@ public final class GemmaPageReader {
     // ==================== SITE-CONTROLLED READER TUNING (realtime via OTA pool) ====================
     // Defaults = the validated pre-GLM quality baseline (0880170) + the 60s TTFT fix.
     // Synced from the router admin panel through applyRemoteAiPoolJson("tuning").
-    static volatile String tuningThinkingLevel = "full";       // "full" | "minimal"
+    // Google/Gemma thinking ladder: "full" = no thinkingConfig (unbounded deliberation, the
+    // 0880170 quality baseline) | "high" | "medium" | "low" | "minimal" = thinkingConfig.thinkingLevel
+    // (the documented Gemini 3.x enum: minimal|low|medium|high). GLM-4.6 has only on/off:
+    // "minimal" disables where the JSON-safety heuristic allows, higher rungs force thinking on.
+    static volatile String tuningThinkingLevel = "full";
+    // Live Talk keeps its own dial - default "minimal" for conversational responsiveness.
+    static volatile String tuningLiveTalkThinkingLevel = "minimal";
     static volatile long tuningTtftBudgetMs = -1L;             // -1 = TTFT_TIMEOUT_MS
     static volatile String tuningVisionMode = "always";        // "always" | "smart"
     static volatile int tuningImageThumb = 768;
@@ -362,7 +368,9 @@ public final class GemmaPageReader {
         if (t == null) return;
         try {
             String tl = t.optString("thinkingLevel", "").toLowerCase(java.util.Locale.ROOT);
-            if ("full".equals(tl) || "minimal".equals(tl)) tuningThinkingLevel = tl;
+            if (isThinkingLevel(tl)) tuningThinkingLevel = tl;
+            String tlt = t.optString("liveTalkThinkingLevel", "").toLowerCase(java.util.Locale.ROOT);
+            if (isThinkingLevel(tlt)) tuningLiveTalkThinkingLevel = tlt;
             String vm = t.optString("visionMode", "").toLowerCase(java.util.Locale.ROOT);
             if ("always".equals(vm) || "smart".equals(vm)) tuningVisionMode = vm;
             long ttft = t.optLong("tuningTtftBudgetMs", -1L);
@@ -388,6 +396,19 @@ public final class GemmaPageReader {
             }
         } catch (Throwable ignored) {
         }
+    }
+
+    static boolean isThinkingLevel(String lv) {
+        return "full".equals(lv) || "high".equals(lv) || "medium".equals(lv)
+                || "low".equals(lv) || "minimal".equals(lv);
+    }
+
+    /** thinkingConfig for the Google/Gemma request; null = omit entirely ("full" rung). */
+    static JSONObject thinkingConfigForLevel(String level) {
+        String lv = level == null ? "" : level.toLowerCase(java.util.Locale.ROOT);
+        if ("full".equals(lv) || lv.isEmpty()) return null;
+        if (!isThinkingLevel(lv)) return null;
+        return new JSONObject().put("thinkingLevel", lv);
     }
 
     static long ttftBudgetMs() {
@@ -433,6 +454,7 @@ public final class GemmaPageReader {
         remoteRoutingStrategy = "26b_then_31b";
         LAST_REMOTE_POOL_SYNC_MS.set(0L);
         tuningThinkingLevel = "full";
+        tuningLiveTalkThinkingLevel = "minimal";
         tuningTtftBudgetMs = -1L;
         tuningVisionMode = "always";
         tuningImageThumb = 768;
@@ -2978,7 +3000,10 @@ public final class GemmaPageReader {
             root.put("zaiSystemPrompt", zaiPrompts[0]);
             root.put("zaiUserPrompt", zaiPrompts[1]);
             root.put("zaiTemperature", hasCustomPrompt ? 0.28 : 0.15);
-            root.put("zaiEnableThinking", hasImage || hasCustomPrompt || hasFormulaOrDecimalUnitSignals(rawText));
+            // GLM-4.6 has only on/off: "minimal" keeps the JSON-safety heuristic as-is,
+            // every higher rung (low|medium|high|full) forces thinking on.
+            root.put("zaiEnableThinking", hasImage || hasCustomPrompt || hasFormulaOrDecimalUnitSignals(rawText)
+                    || !"minimal".equals(tuningThinkingLevel));
             return root.toString();
         } catch (Exception e) {
             throw new IllegalStateException(e);
@@ -3256,10 +3281,11 @@ StringBuilder prompt = new StringBuilder(8192);
             JSONObject genCfg = new JSONObject();
             genCfg.put("temperature", hasCustomPrompt ? tuningCustomTemperature : tuningTemperature);
             genCfg.put("responseMimeType", "application/json");
-            // Site tuning: "minimal" adds thinkingConfig; "full" omits it entirely (the
-            // pre-GLM quality reader 0880170 behaviour - full deliberation).
-            if ("minimal".equals(tuningThinkingLevel)) {
-                genCfg.put("thinkingConfig", new JSONObject().put("thinkingLevel", "minimal"));
+            // Site tuning ladder: minimal|low|medium|high add thinkingConfig.thinkingLevel;
+            // "full" omits it entirely (the pre-GLM quality reader 0880170 behaviour).
+            JSONObject thinkCfg = thinkingConfigForLevel(tuningThinkingLevel);
+            if (thinkCfg != null) {
+                genCfg.put("thinkingConfig", thinkCfg);
             }
 
             JSONObject root = new JSONObject();

@@ -219,15 +219,26 @@
       <h2>Настройки озвучки читателя (realtime)</h2>
       <p class="sub">Изменения применяются к приложению без пересборки: приложение подхватывает их при следующей синхронизации пула (запуск / начало прослушивания).</p>
       <div class="row" style="margin-bottom:10px">
-        <select id="tunThinking" style="flex:1;min-width:220px">
-          <option value="full">Размышления: Полные (макс. качество, как в эталонном АПК)</option>
-          <option value="minimal">Размышления: Минимальные (быстрее, чуть проще)</option>
+        <select id="tunThinking" style="flex:1;min-width:250px">
+          <option value="full">Мышление чтения: Полное (макс. качество, эталон)</option>
+          <option value="high">Мышление чтения: Высокое</option>
+          <option value="medium">Мышление чтения: Среднее</option>
+          <option value="low">Мышление чтения: Низкое</option>
+          <option value="minimal">Мышление чтения: Минимальное (быстрее)</option>
+        </select>
+        <select id="tunThinkingLive" style="flex:1;min-width:250px">
+          <option value="minimal">Мышление Live Talk: Минимальное (быстрые ответы)</option>
+          <option value="low">Мышление Live Talk: Низкое</option>
+          <option value="medium">Мышление Live Talk: Среднее</option>
+          <option value="high">Мышление Live Talk: Высокое</option>
+          <option value="full">Мышление Live Talk: Полное</option>
         </select>
         <select id="tunVision" style="flex:1;min-width:200px">
           <option value="always">Картинка страницы: Всегда (эталонное качество)</option>
           <option value="smart">Картинка страницы: Только схемы/формулы (экономия)</option>
         </select>
       </div>
+      <p class="sub" style="margin:-4px 0 10px">Шкала мышления Google/Gemma: минимальное → низкое → среднее → высокое → полное (без ограничений). Резервный GLM-4.6 понимает только вкл/выкл: «минимальное» выключает размышления, когда это безопасно для JSON, все остальные уровни держат их включёнными.</p>
       <div class="row" style="margin-bottom:10px">
         <label class="sub" style="margin:0;flex:1;min-width:150px">TTFT-бюджет, сек (ротация при «тишине»)
           <input id="tunTtft" type="number" min="5" max="300" step="5" style="width:100%" />
@@ -418,7 +429,9 @@
     $('selStrategy').value = state.routingStrategy || '26b_then_31b';
     $('inCfUrl').value = state.cfWorkerUrl || '';
     const t = state.tuning || {};
-    $('tunThinking').value = t.thinkingLevel === 'minimal' ? 'minimal' : 'full';
+    const tlVals = ['minimal', 'low', 'medium', 'high', 'full'];
+    $('tunThinking').value = tlVals.includes(t.thinkingLevel) ? t.thinkingLevel : 'full';
+    $('tunThinkingLive').value = tlVals.includes(t.liveTalkThinkingLevel) ? t.liveTalkThinkingLevel : 'minimal';
     $('tunVision').value = t.visionMode === 'smart' ? 'smart' : 'always';
     $('tunTtft').value = Math.round((t.ttftBudgetMs || 60000) / 1000);
     $('tunThumb').value = String(t.imageThumb || 768);
@@ -502,6 +515,7 @@
     try {
       const tuning = {
         thinkingLevel: $('tunThinking').value,
+        liveTalkThinkingLevel: $('tunThinkingLive').value,
         visionMode: $('tunVision').value,
         ttftBudgetMs: Math.round(Number($('tunTtft').value) * 1000),
         imageThumb: Number($('tunThumb').value),

@@ -262,6 +262,15 @@ function buildCandidateExecutionPlan(cfg, estTokens, preferGlm = false) {
   return [...healthyGemma, ...overflowGemma, ...zaiHealthy, ...zaiCooled, ...cooledGemma];
 }
 
+const THINKING_LEVELS = ["minimal", "low", "medium", "high", "full"];
+
+/** null = omit thinkingConfig -> full deliberation ("full" rung / 0880170 baseline). */
+function thinkingConfigForLevel(tLevel) {
+  const lv = String(tLevel || "").toLowerCase();
+  if (lv === "full" || lv === "") return null;
+  return THINKING_LEVELS.includes(lv) ? { thinkingLevel: lv } : null;
+}
+
 function buildGoogleRequestJson(reqSpec) {
   if (reqSpec.gemmaRawJson) {
     return typeof reqSpec.gemmaRawJson === "string"
@@ -270,9 +279,9 @@ function buildGoogleRequestJson(reqSpec) {
   }
   const mode = reqSpec.mode || "page";
   const imgB64 = reqSpec.imageBase64 || "";
-  // Site-controlled realtime tuning: "full" = no thinkingConfig (model deliberates fully -
-  // the pre-GLM quality baseline); "minimal" = thinkingLevel:"minimal" (faster, shallower).
-  // Live Talk defaults to minimal for responsiveness; page narration defaults to full.
+  // Site-controlled realtime thinking ladder: "full" = no thinkingConfig (unbounded
+  // deliberation, the 0880170 quality baseline) | "high" | "medium" | "low" | "minimal" =
+  // thinkingConfig.thinkingLevel. Live Talk defaults to minimal; page narration to full.
   const tLevel = String(reqSpec.thinkingLevel || (mode === "live_talk" ? "minimal" : "full")).toLowerCase();
 
   if (mode === "live_talk") {
@@ -302,8 +311,9 @@ function buildGoogleRequestJson(reqSpec) {
     root.generationConfig = {
       temperature: Number(reqSpec.temperature) || 0.55,
     };
-    if (tLevel === "minimal") {
-      root.generationConfig.thinkingConfig = { thinkingLevel: "minimal" };
+    const liveCfg = thinkingConfigForLevel(tLevel);
+    if (liveCfg) {
+      root.generationConfig.thinkingConfig = liveCfg;
     }
     return JSON.stringify(root);
   }
@@ -318,8 +328,9 @@ function buildGoogleRequestJson(reqSpec) {
     temperature: Number(reqSpec.gemmaTemperature) || 0.15,
     responseMimeType: "application/json",
   };
-  if (tLevel === "minimal") {
-    pageGenCfg.thinkingConfig = { thinkingLevel: "minimal" };
+  const pageCfg = thinkingConfigForLevel(tLevel);
+  if (pageCfg) {
+    pageGenCfg.thinkingConfig = pageCfg;
   }
   return JSON.stringify({
     contents: [{ role: "user", parts }],
@@ -362,7 +373,11 @@ function buildZaiRequestJson(reqSpec) {
     messages.push({ role: "user", content: userText });
   }
 
-  const enableThinking = Boolean(reqSpec.zaiEnableThinking);
+  // GLM-4.6 exposes only thinking on/off (reasoning_effort is GLM-5.2+). Site ladder maps:
+  // "minimal" = disabled where the app's JSON-safety heuristic allows; low|medium|high|full
+  // force thinking on.
+  const zaiLevel = String(reqSpec.thinkingLevel || "").toLowerCase();
+  const enableThinking = Boolean(reqSpec.zaiEnableThinking) || (zaiLevel !== "" && zaiLevel !== "minimal");
   return JSON.stringify({
     model: ZAI_GLM_MODEL,
     messages,

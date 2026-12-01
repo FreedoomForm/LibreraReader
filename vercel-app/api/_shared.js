@@ -162,7 +162,13 @@ export async function decryptLbr1ToPool(envelope) {
 // ==================== READER TUNING (site-controlled, realtime via OTA pool) ====================
 // Defaults = the validated pre-GLM quality baseline (0880170) + the 60s TTFT fix.
 export const DEFAULT_TUNING = {
-  thinkingLevel: "full",      // "full" = no thinkingConfig (full deliberation) | "minimal"
+  // Google/Gemma thinking ladder: "full" = no thinkingConfig (unbounded deliberation, the
+  // 0880170 quality baseline) | "high" | "medium" | "low" | "minimal" = thinkingConfig.thinkingLevel
+  // (the documented Gemini 3.x enum). GLM-4.6 has only on/off: "minimal" disables where safe,
+  // every higher rung keeps thinking enabled.
+  thinkingLevel: "full",
+  // Live Talk keeps its own dial (default "minimal" for conversational responsiveness).
+  liveTalkThinkingLevel: "minimal",
   ttftBudgetMs: 60000,        // rotate only if NO token for this long (5000..300000)
   visionMode: "always",       // "always" = always attach page screenshot | "smart" = only figures/formulas
   imageThumb: 768,            // renderThumbnail px (320..1440)
@@ -172,12 +178,23 @@ export const DEFAULT_TUNING = {
   customTemperature: 0.35     // temperature when a custom prompt is used (0..1)
 };
 
+export const THINKING_LEVELS = ["minimal", "low", "medium", "high", "full"];
+
+/** Maps a tuning level to Google generationConfig.thinkingConfig (null = omit -> full deliberation). */
+export function thinkingConfigForLevel(tLevel) {
+  const lv = String(tLevel || "").toLowerCase();
+  if (lv === "full" || lv === "") return null;
+  return THINKING_LEVELS.includes(lv) ? { thinkingLevel: lv } : null;
+}
+
 export function normalizeTuning(t) {
   const d = DEFAULT_TUNING;
   const out = { ...d };
   if (t && typeof t === "object") {
     const tl = String(t.thinkingLevel || "").toLowerCase();
-    if (tl === "full" || tl === "minimal") out.thinkingLevel = tl;
+    if (THINKING_LEVELS.includes(tl)) out.thinkingLevel = tl;
+    const tlt = String(t.liveTalkThinkingLevel || "").toLowerCase();
+    if (THINKING_LEVELS.includes(tlt)) out.liveTalkThinkingLevel = tlt;
     const num = (v, lo, hi, def) => {
       const n = Number(v);
       return Number.isFinite(n) && n >= lo && n <= hi ? n : def;
@@ -491,7 +508,8 @@ export function buildGooglePayload(reqSpec) {
     contents.push({ role: "user", parts: userParts });
     root.contents = contents;
     root.generationConfig = { temperature: Number(reqSpec.temperature) || 0.55 };
-    if (tLevel === "minimal") root.generationConfig.thinkingConfig = { thinkingLevel: "minimal" };
+    const liveCfg = thinkingConfigForLevel(tLevel);
+    if (liveCfg) root.generationConfig.thinkingConfig = liveCfg;
     return JSON.stringify(root);
   }
   const parts = [];
@@ -500,10 +518,11 @@ export function buildGooglePayload(reqSpec) {
   const pageGenCfg = {
     temperature: Number(reqSpec.gemmaTemperature) || 0.15,
     responseMimeType: "application/json"
-    // thinkingConfig only when the site tuning asks for "minimal"; "full" omits it entirely
-    // (the pre-GLM quality reader 0880170 behaviour).
+    // thinkingConfig mirrors the site thinking ladder (minimal|low|medium|high);
+    // "full" omits it entirely (the pre-GLM quality reader 0880170 behaviour).
   };
-  if (tLevel === "minimal") pageGenCfg.thinkingConfig = { thinkingLevel: "minimal" };
+  const pageCfg = thinkingConfigForLevel(tLevel);
+  if (pageCfg) pageGenCfg.thinkingConfig = pageCfg;
   return JSON.stringify({
     contents: [{ role: "user", parts }],
     generationConfig: pageGenCfg
@@ -537,11 +556,16 @@ export function buildZaiPayload(reqSpec) {
   } else {
     messages.push({ role: "user", content: userText });
   }
+  // GLM-4.6 exposes only thinking on/off (reasoning_effort exists on GLM-5.2+). The site
+  // ladder maps honestly: "minimal" = disabled where the app's JSON-safety heuristic allows,
+  // every higher rung (low|medium|high|full) forces thinking on.
+  const zaiLevel = String(reqSpec.thinkingLevel || "").toLowerCase();
+  const enableZaiThinking = Boolean(reqSpec.zaiEnableThinking) || (zaiLevel !== "" && zaiLevel !== "minimal");
   return JSON.stringify({
     model: ZAI_GLM_MODEL,
     messages,
     stream: true,
-    thinking: { type: reqSpec.zaiEnableThinking ? "enabled" : "disabled" },
+    thinking: { type: enableZaiThinking ? "enabled" : "disabled" },
     temperature: Number(reqSpec.zaiTemperature) || (mode === "live_talk" ? 0.65 : 0.2),
     max_tokens: 8192
   });

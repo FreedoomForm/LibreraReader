@@ -1784,7 +1784,11 @@ public final class GemmaLiveTalkController {
                         cfRoot.put("userPrompt", contextualUserMessage);
                         cfRoot.put("temperature", 0.55);
                         cfRoot.put("zaiTemperature", 0.45);
-                        cfRoot.put("zaiEnableThinking", enableThinking);
+                        // Site dial for Live Talk thinking (default "minimal" for responsiveness);
+                        // the router maps it onto thinkingConfig.thinkingLevel / GLM on-off.
+                        cfRoot.put("thinkingLevel", GemmaPageReader.tuningLiveTalkThinkingLevel);
+                        cfRoot.put("zaiEnableThinking", enableThinking
+                                || !"minimal".equals(GemmaPageReader.tuningLiveTalkThinkingLevel));
                         JSONArray histArr = new JSONArray();
                         // Keep recent 6 turns in history to protect 15K TPM budget
                         int hStart = Math.max(0, historySnapshot.size() - 6);
@@ -1838,14 +1842,20 @@ public final class GemmaLiveTalkController {
 
                         JSONObject genCfg = new JSONObject();
                         genCfg.put("temperature", 0.55);
-                        genCfg.put("thinkingConfig", new JSONObject().put("thinkingLevel", "minimal"));
+                        JSONObject liveThinkCfg = GemmaPageReader.thinkingConfigForLevel(
+                                GemmaPageReader.tuningLiveTalkThinkingLevel);
+                        if (liveThinkCfg != null) {
+                            genCfg.put("thinkingConfig", liveThinkCfg);
+                        }
                         reqRoot.put("generationConfig", genCfg);
                         reqPayloadJson = reqRoot.toString();
                     } else {
                         JSONObject reqRoot = new JSONObject();
                         reqRoot.put("model", GemmaPageReader.ZAI_MODEL_ID);
                         reqRoot.put("stream", true);
-                        reqRoot.put("thinking", new JSONObject().put("type", enableThinking ? "enabled" : "disabled"));
+                        boolean liveZaiThinking = enableThinking
+                                || !"minimal".equals(GemmaPageReader.tuningLiveTalkThinkingLevel);
+                        reqRoot.put("thinking", new JSONObject().put("type", liveZaiThinking ? "enabled" : "disabled"));
                         reqRoot.put("temperature", 0.45);
                         reqRoot.put("max_tokens", 8192);
 
