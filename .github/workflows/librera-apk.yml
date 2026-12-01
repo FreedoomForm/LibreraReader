@@ -177,7 +177,7 @@ jobs:
           combined = "LIVE_AI_TRIAL_REPORT:\n" + sys.argv[1][-20000:] + "\n\nBUILD_LOG:\n" + sys.argv[2][-45000:] + ("\n\nTEST_XML:\n" + sys.argv[3][-20000:] if sys.argv[3] else "")
           body = "```\n" + combined[-85000:] + "\n```"
           repo = "FreedoomForm/LibreraReader"
-          tag = "librera-ui-proof"
+          tag = "live-ai-trial-report"
           H = {"Authorization": "token " + os.environ["GITHUB_TOKEN"], "Content-Type": "application/json", "User-Agent": "ci"}
           try:
               rel = json.load(urllib.request.urlopen(urllib.request.Request(f"https://api.github.com/repos/{repo}/releases/tags/{tag}", headers=H)))
@@ -185,7 +185,7 @@ jobs:
               req = urllib.request.Request(url, data=json.dumps({"body": body}).encode(), headers=H, method="PATCH")
           except Exception:
               url = f"https://api.github.com/repos/{repo}/releases"
-              req = urllib.request.Request(url, data=json.dumps({"tag_name": tag, "name": "Librera UI Proof", "prerelease": True, "body": body}).encode(), headers=H, method="POST")
+              req = urllib.request.Request(url, data=json.dumps({"tag_name": tag, "name": "Live AI Trial Report", "prerelease": True, "body": body}).encode(), headers=H, method="POST")
           urllib.request.urlopen(req)
           PY
 
