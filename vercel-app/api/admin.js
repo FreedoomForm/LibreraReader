@@ -2,22 +2,53 @@ import { CLOUDFLARE_WORKER_SCRIPT } from "./_cf_worker_source.js";
 import {
   GEMMA_26B,
   GEMMA_31B,
+  GITHUB_OTA_URL,
   GOOGLE_STREAM_BASE,
   ZAI_GLM_MODEL,
   ZAI_STREAM_URL,
   decryptLbr1ToPool,
   encryptPoolToLbr1,
   getAdminCredentials,
+  getEnv,
   getLiveSlotsSnapshot,
   issueAdminToken,
   jsonResponse,
   loadActivePool,
   maskKey,
+  normalizeTuning,
   routerState,
-  verifyAdminRequest
+  verifyAdminRequest,
 } from "./_shared.js";
 
 export const config = { runtime: "edge" };
+
+// ==================== OTA PUBLISH (persists pool+tuning to the GitHub release the app reads) ====================
+async function publishPoolToOta(pool, uiToken) {
+  const token = String(uiToken || getEnv("OTA_GITHUB_TOKEN") || getEnv("GITHUB_TOKEN") || "").trim();
+  if (!token) {
+    return { ok: false, reason: "no-token" };
+  }
+  try {
+    const envelope = await encryptPoolToLbr1(pool);
+    const H = {
+      Authorization: `Bearer ${token}`,
+      Accept: "application/vnd.github+json",
+      "Content-Type": "application/json",
+      "User-Agent": "librera-admin"
+    };
+    const relResp = await fetch(GITHUB_OTA_URL, { headers: H });
+    if (!relResp.ok) return { ok: false, reason: `release lookup HTTP ${relResp.status}` };
+    const rel = await relResp.json();
+    const patch = await fetch(`https://api.github.com/repos/FreedoomForm/LibreraReader/releases/${rel.id}`, {
+      method: "PATCH",
+      headers: H,
+      body: JSON.stringify({ body: envelope })
+    });
+    return patch.ok ? { ok: true } : { ok: false, reason: `patch HTTP ${patch.status}` };
+  } catch (e) {
+    return { ok: false, reason: e && e.message ? e.message : String(e) };
+  }
+}
 
 async function formatStateForClient(pool) {
   const disabled = pool.disabledKeys || [];
@@ -29,6 +60,7 @@ async function formatStateForClient(pool) {
     updatedAt: pool.updatedAt || new Date().toISOString(),
     routingStrategy: pool.routingStrategy || "26b_then_31b",
     cfWorkerUrl: pool.cfWorkerUrl || "",
+    tuning: normalizeTuning(pool.tuning),
     totalGemmaTpm: activeGoogle * 30000,
     activeGoogleCount: activeGoogle,
     activeZaiCount: activeZai,
@@ -54,6 +86,14 @@ function savePoolInMemory(pool) {
   pool.updatedAt = new Date().toISOString();
   routerState.pool = pool;
   routerState.poolLoadedAt = Date.now();
+}
+
+// Every mutation persists to the OTA release (GitHub) so the app + router pick changes up
+// in realtime. Publish requires a GitHub token: env OTA_GITHUB_TOKEN/GITHUB_TOKEN on the
+// server, or the admin UI's "OTA token" field (sent as body.ghOtaToken).
+async function persistMutation(pool, uiToken) {
+  savePoolInMemory(pool);
+  return await publishPoolToOta(pool, uiToken);
 }
 
 /**
@@ -228,8 +268,8 @@ export default async function handler(request) {
       }
       pool.disabledKeys = (pool.disabledKeys || []).filter((x) => x !== k);
     }
-    savePoolInMemory(pool);
-    return jsonResponse({ ok: true, added, state: await formatStateForClient(pool) });
+    const ota = await persistMutation(pool, body.ghOtaToken);
+    return jsonResponse({ ok: true, added, ota, state: await formatStateForClient(pool) });
   }
 
   if (action === "toggle_key") {
@@ -238,8 +278,8 @@ export default async function handler(request) {
     pool.disabledKeys = pool.disabledKeys || [];
     if (enable) pool.disabledKeys = pool.disabledKeys.filter((x) => x !== key);
     else if (!pool.disabledKeys.includes(key)) pool.disabledKeys.push(key);
-    savePoolInMemory(pool);
-    return jsonResponse({ ok: true, state: await formatStateForClient(pool) });
+    const ota = await persistMutation(pool, body.ghOtaToken);
+    return jsonResponse({ ok: true, ota, state: await formatStateForClient(pool) });
   }
 
   if (action === "delete_key") {
@@ -247,8 +287,19 @@ export default async function handler(request) {
     pool.googleKeys = (pool.googleKeys || []).filter((x) => x !== key);
     pool.zaiKeys = (pool.zaiKeys || []).filter((x) => x !== key);
     pool.disabledKeys = (pool.disabledKeys || []).filter((x) => x !== key);
-    savePoolInMemory(pool);
-    return jsonResponse({ ok: true, state: await formatStateForClient(pool) });
+    const ota = await persistMutation(pool, body.ghOtaToken);
+    return jsonResponse({ ok: true, ota, state: await formatStateForClient(pool) });
+  }
+
+  if (action === "update_tuning") {
+    pool.tuning = normalizeTuning({ ...(pool.tuning || {}), ...(body.tuning || {}) });
+    const ota = await persistMutation(pool, body.ghOtaToken);
+    return jsonResponse({ ok: true, ota, tuning: pool.tuning, state: await formatStateForClient(pool) });
+  }
+
+  if (action === "publish_ota") {
+    const ota = await publishPoolToOta(pool, body.ghOtaToken);
+    return jsonResponse({ ok: ota.ok, ota, state: await formatStateForClient(pool) });
   }
 
   if (action === "update_settings") {
@@ -256,8 +307,8 @@ export default async function handler(request) {
     if (typeof body.cfWorkerUrl === "string") {
       pool.cfWorkerUrl = body.cfWorkerUrl.trim().replace(/\/+$/, "");
     }
-    savePoolInMemory(pool);
-    return jsonResponse({ ok: true, state: await formatStateForClient(pool) });
+    const ota = await persistMutation(pool, body.ghOtaToken);
+    return jsonResponse({ ok: true, ota, state: await formatStateForClient(pool) });
   }
 
   if (action === "test_keys") {

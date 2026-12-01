@@ -270,6 +270,10 @@ function buildGoogleRequestJson(reqSpec) {
   }
   const mode = reqSpec.mode || "page";
   const imgB64 = reqSpec.imageBase64 || "";
+  // Site-controlled realtime tuning: "full" = no thinkingConfig (model deliberates fully -
+  // the pre-GLM quality baseline); "minimal" = thinkingLevel:"minimal" (faster, shallower).
+  // Live Talk defaults to minimal for responsiveness; page narration defaults to full.
+  const tLevel = String(reqSpec.thinkingLevel || (mode === "live_talk" ? "minimal" : "full")).toLowerCase();
 
   if (mode === "live_talk") {
     const root = {};
@@ -297,8 +301,10 @@ function buildGoogleRequestJson(reqSpec) {
     root.contents = contents;
     root.generationConfig = {
       temperature: Number(reqSpec.temperature) || 0.55,
-      thinkingConfig: { thinkingLevel: "minimal" },
     };
+    if (tLevel === "minimal") {
+      root.generationConfig.thinkingConfig = { thinkingLevel: "minimal" };
+    }
     return JSON.stringify(root);
   }
 
@@ -308,12 +314,16 @@ function buildGoogleRequestJson(reqSpec) {
     parts.push({ inlineData: { mimeType: "image/jpeg", data: imgB64 } });
   }
   parts.push({ text: String(reqSpec.gemmaPrompt || reqSpec.userPrompt || "") });
+  const pageGenCfg = {
+    temperature: Number(reqSpec.gemmaTemperature) || 0.15,
+    responseMimeType: "application/json",
+  };
+  if (tLevel === "minimal") {
+    pageGenCfg.thinkingConfig = { thinkingLevel: "minimal" };
+  }
   return JSON.stringify({
     contents: [{ role: "user", parts }],
-    generationConfig: {
-      temperature: Number(reqSpec.gemmaTemperature) || 0.15,
-      responseMimeType: "application/json",
-    },
+    generationConfig: pageGenCfg,
   });
 }
 

@@ -159,6 +159,41 @@ export async function decryptLbr1ToPool(envelope) {
   return null;
 }
 
+// ==================== READER TUNING (site-controlled, realtime via OTA pool) ====================
+// Defaults = the validated pre-GLM quality baseline (0880170) + the 60s TTFT fix.
+export const DEFAULT_TUNING = {
+  thinkingLevel: "full",      // "full" = no thinkingConfig (full deliberation) | "minimal"
+  ttftBudgetMs: 60000,        // rotate only if NO token for this long (5000..300000)
+  visionMode: "always",       // "always" = always attach page screenshot | "smart" = only figures/formulas
+  imageThumb: 768,            // renderThumbnail px (320..1440)
+  imageMaxDim: 1024,          // downscale cap px (512..2048)
+  imageQuality: 72,           // JPEG quality (40..95)
+  temperature: 0.15,          // page narration temperature (0..1)
+  customTemperature: 0.35     // temperature when a custom prompt is used (0..1)
+};
+
+export function normalizeTuning(t) {
+  const d = DEFAULT_TUNING;
+  const out = { ...d };
+  if (t && typeof t === "object") {
+    const tl = String(t.thinkingLevel || "").toLowerCase();
+    if (tl === "full" || tl === "minimal") out.thinkingLevel = tl;
+    const num = (v, lo, hi, def) => {
+      const n = Number(v);
+      return Number.isFinite(n) && n >= lo && n <= hi ? n : def;
+    };
+    out.ttftBudgetMs = num(t.ttftBudgetMs, 5000, 300000, d.ttftBudgetMs);
+    const vm = String(t.visionMode || "").toLowerCase();
+    if (vm === "always" || vm === "smart") out.visionMode = vm;
+    out.imageThumb = Math.round(num(t.imageThumb, 320, 1440, d.imageThumb));
+    out.imageMaxDim = Math.round(num(t.imageMaxDim, 512, 2048, d.imageMaxDim));
+    out.imageQuality = Math.round(num(t.imageQuality, 40, 95, d.imageQuality));
+    out.temperature = num(t.temperature, 0, 1, d.temperature);
+    out.customTemperature = num(t.customTemperature, 0, 1, d.customTemperature);
+  }
+  return out;
+}
+
 export function buildDefaultPool() {
   const gKeys = (getEnv("DEFAULT_GOOGLE_KEYS") || decodeXor(BUILTIN_GOOGLE_KEY_XOR))
     .split(/[\r\n,;]+/)
@@ -175,12 +210,17 @@ export function buildDefaultPool() {
     cfWorkerUrl: getEnv("CF_WORKER_URL", "").replace(/\/+$/, ""),
     googleKeys: gKeys,
     zaiKeys: zKeys,
-    disabledKeys: []
+    disabledKeys: [],
+    tuning: { ...DEFAULT_TUNING }
   };
 }
 
 export async function loadActivePool(forceRefresh = false) {
   const now = Date.now();
+  const finish = (pool) => {
+    pool.tuning = normalizeTuning(pool.tuning);
+    return pool;
+  };
   if (!forceRefresh && routerState.pool && now - routerState.poolLoadedAt < 60000) {
     return routerState.pool;
   }
@@ -196,7 +236,7 @@ export async function loadActivePool(forceRefresh = false) {
         if (!memPool || !memPool.updatedAt || new Date(ghPool.updatedAt) >= new Date(memPool.updatedAt)) {
           routerState.pool = ghPool;
           routerState.poolLoadedAt = now;
-          return ghPool;
+          return finish(ghPool);
         }
       }
     }
@@ -204,13 +244,13 @@ export async function loadActivePool(forceRefresh = false) {
 
   if (memPool) {
     routerState.poolLoadedAt = now;
-    return memPool;
+    return finish(memPool);
   }
 
   const def = buildDefaultPool();
   routerState.pool = def;
   routerState.poolLoadedAt = now;
-  return def;
+  return finish(def);
 }
 
 // ==================== HMAC ADMIN AUTH ====================
@@ -429,6 +469,9 @@ export function buildGooglePayload(reqSpec) {
   }
   const mode = reqSpec.mode || "page";
   const imgB64 = reqSpec.imageBase64 || "";
+  // Site-controlled realtime tuning (see DEFAULT_TUNING): page defaults to full deliberation
+  // (the pre-GLM quality baseline), live_talk defaults to minimal for responsiveness.
+  const tLevel = String(reqSpec.thinkingLevel || (mode === "live_talk" ? "minimal" : "full")).toLowerCase();
   if (mode === "live_talk") {
     const root = {};
     if (reqSpec.systemPrompt) root.systemInstruction = { parts: [{ text: String(reqSpec.systemPrompt) }] };
@@ -447,20 +490,23 @@ export function buildGooglePayload(reqSpec) {
     userParts.push({ text: String(reqSpec.userPrompt || "") });
     contents.push({ role: "user", parts: userParts });
     root.contents = contents;
-    root.generationConfig = { temperature: Number(reqSpec.temperature) || 0.55, thinkingConfig: { thinkingLevel: "minimal" } };
+    root.generationConfig = { temperature: Number(reqSpec.temperature) || 0.55 };
+    if (tLevel === "minimal") root.generationConfig.thinkingConfig = { thinkingLevel: "minimal" };
     return JSON.stringify(root);
   }
   const parts = [];
   if (imgB64) parts.push({ inlineData: { mimeType: "image/jpeg", data: imgB64 } });
   parts.push({ text: String(reqSpec.gemmaPrompt || reqSpec.userPrompt || "") });
+  const pageGenCfg = {
+    temperature: Number(reqSpec.gemmaTemperature) || 0.15,
+    responseMimeType: "application/json"
+    // thinkingConfig only when the site tuning asks for "minimal"; "full" omits it entirely
+    // (the pre-GLM quality reader 0880170 behaviour).
+  };
+  if (tLevel === "minimal") pageGenCfg.thinkingConfig = { thinkingLevel: "minimal" };
   return JSON.stringify({
     contents: [{ role: "user", parts }],
-    generationConfig: {
-      temperature: Number(reqSpec.gemmaTemperature) || 0.15,
-      responseMimeType: "application/json"
-      // No thinkingConfig here: full thinking matches the pre-GLM quality reader
-      // (0880170). Live Talk sets thinkingLevel:"minimal" in its own branch above.
-    }
+    generationConfig: pageGenCfg
   });
 }
 

@@ -19,7 +19,13 @@ export const config = { runtime: "edge" };
 // rotates to the NEXT model and keeps cycling until one answers on time.
 // 60s default: full-thinking models (the quality reader) emit no token for 15-45s while
 // deliberating; a 15s budget rotated models on every healthy request.
-const TTFT_BUDGET_MS = parseInt(process.env.TTFT_BUDGET_MS || "60000", 10);
+// The app/site may override per-request via reqSpec.ttftBudgetMs (clamped 5s..300s).
+const TTFT_BUDGET_DEFAULT_MS = parseInt(process.env.TTFT_BUDGET_MS || "60000", 10);
+function resolveTtftBudget(reqSpec) {
+  const v = Number(reqSpec && reqSpec.ttftBudgetMs);
+  if (Number.isFinite(v) && v >= 5000 && v <= 300000) return Math.round(v);
+  return TTFT_BUDGET_DEFAULT_MS;
+}
 
 export default async function handler(request) {
   if (request.method === "OPTIONS") return jsonResponse({ ok: true });
@@ -71,6 +77,7 @@ export default async function handler(request) {
   // Non-rate-limit errors (5xx / transient network) retry the SAME priority model without switching to fallback;
   // fallback triggers ONLY when rate limits / quotas (429 / RESOURCE_EXHAUSTED / 1302..1305) are crossed!
   const estTokens = estimateTokens(reqSpec);
+  const ttftBudgetMs = resolveTtftBudget(reqSpec);
   const preferGlm = Boolean(reqSpec && (reqSpec.preferGlm || reqSpec.mode === "mp3_export"));
   const plan = buildExecutionPlan(pool, estTokens, preferGlm);
   if (plan.length === 0) {
@@ -114,11 +121,11 @@ export default async function handler(request) {
         if (sameTry > 0) {
           await new Promise((resolve) => setTimeout(resolve, 1200 * sameTry));
         }
-        if (Date.now() - candStartTs >= TTFT_BUDGET_MS) {
+        if (Date.now() - candStartTs >= ttftBudgetMs) {
           // The model hasn't answered within the TTFT budget even across quick retries —
           // stop hammering it and rotate to the next model.
           lastStatus = 503;
-          lastErr = `TTFT > ${TTFT_BUDGET_MS}ms (no answer) on ${cand.model}`;
+          lastErr = `TTFT > ${ttftBudgetMs}ms (no answer) on ${cand.model}`;
           st.lastErr = lastErr;
           slowRotations++;
           break;
@@ -138,7 +145,7 @@ export default async function handler(request) {
               upReader = resp.body.getReader();
               const startTs = Date.now();
               while (true) {
-                const remaining = TTFT_BUDGET_MS - (Date.now() - startTs);
+                const remaining = ttftBudgetMs - (Date.now() - startTs);
                 if (remaining <= 0) {
                   ttftTimedOut = true;
                   break;
@@ -169,7 +176,7 @@ export default async function handler(request) {
               st.reqs = Math.max(0, st.reqs - 1);
               st.tokens = Math.max(0, st.tokens - estTokens);
               lastStatus = 503;
-              lastErr = `TTFT > ${TTFT_BUDGET_MS}ms (no first token) on ${cand.model}`;
+              lastErr = `TTFT > ${ttftBudgetMs}ms (no first token) on ${cand.model}`;
               st.lastErr = lastErr;
               slowRotations++;
               break; // rotate to the NEXT model

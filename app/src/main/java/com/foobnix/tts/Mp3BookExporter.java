@@ -1088,13 +1088,14 @@ public final class Mp3BookExporter {
 
     private static byte[] renderExportPageJpeg(CodecPage page) {
         try {
-            // Quality parity with the pre-GLM exporter (0880170): 720px thumbnail, JPEG q76.
-            Bitmap bmp = page.renderThumbnail(720);
+            // Quality parity with the pre-GLM exporter (0880170): 720px thumbnail, JPEG q76
+            // — now overridable live from the site tuning panel.
+            Bitmap bmp = page.renderThumbnail(GemmaPageReader.tuningImageThumb);
             if (bmp == null) return null;
             Bitmap scaled = bmp;
             try {
                 ByteArrayOutputStream bos = new ByteArrayOutputStream(32768);
-                scaled.compress(Bitmap.CompressFormat.JPEG, 76, bos);
+                scaled.compress(Bitmap.CompressFormat.JPEG, GemmaPageReader.tuningImageQuality, bos);
                 return bos.toByteArray();
             } finally {
                 if (scaled != null && scaled != bmp) {

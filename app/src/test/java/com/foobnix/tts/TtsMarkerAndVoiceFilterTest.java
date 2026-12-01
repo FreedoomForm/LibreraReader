@@ -2195,6 +2195,70 @@ public class TtsMarkerAndVoiceFilterTest {
     }
 
     @Test(timeout = 20_000L)
+    public void siteTuning_appliesRealtime_andShapesRequests() throws Exception {
+        GemmaPageReader.resetRemoteAiPoolForTests();
+        try {
+            // Defaults = the 0880170 quality baseline
+            assertEquals("full", GemmaPageReader.tuningThinkingLevel);
+            assertEquals("always", GemmaPageReader.tuningVisionMode);
+            assertTrue("default ttft budget falls back to 60s", GemmaPageReader.ttftBudgetMs() >= 60_000L);
+
+            // The site admin panel publishes a tuning object through the OTA pool
+            boolean ok = GemmaPageReader.applyRemoteAiPoolJson(
+                    "{\"cfWorkerUrl\":\"https://router.example\",\"routingStrategy\":\"26b_then_31b\","
+                            + "\"tuning\":{\"thinkingLevel\":\"minimal\",\"ttftBudgetMs\":30000,"
+                            + "\"visionMode\":\"smart\",\"imageThumb\":540,\"imageMaxDim\":768,"
+                            + "\"imageQuality\":60,\"temperature\":0.25,\"customTemperature\":0.45}}");
+            assertTrue("tuning pool json must apply", ok);
+            assertEquals("minimal", GemmaPageReader.tuningThinkingLevel);
+            assertEquals("smart", GemmaPageReader.tuningVisionMode);
+            assertEquals(30_000L, GemmaPageReader.ttftBudgetMs());
+            assertEquals(540, GemmaPageReader.tuningImageThumb);
+            assertEquals(768, GemmaPageReader.tuningImageMaxDim);
+            assertEquals(60, GemmaPageReader.tuningImageQuality);
+            assertEquals(0.25, GemmaPageReader.tuningTemperature, 1e-9);
+            assertEquals(0.45, GemmaPageReader.tuningCustomTemperature, 1e-9);
+
+            // Vision gate follows the mode
+            String prose = "Корабль вошёл в тихую марсельскую гавань под утренним ветром, и матросы быстро убрали паруса на всех трёх мачтах, пока лоцман объяснял капитану порядок прохода.";
+            assertFalse("smart mode skips screenshot on plain prose",
+                    GemmaPageReader.shouldCapturePageVision(false, prose));
+            assertTrue("smart mode keeps screenshot on figure pages",
+                    GemmaPageReader.shouldCapturePageVision(true, prose));
+
+            // Request JSON follows the thinking level
+            String reqMinimal = GemmaPageReader.buildGemmaRequestJson(
+                    null, prose, null, "ru-RU-DmitryNeural", "", "");
+            assertTrue("minimal tuning adds thinkingConfig",
+                    reqMinimal.contains("\"thinkingLevel\":\"minimal\""));
+            assertEquals(0.25,
+                    new org.json.JSONObject(reqMinimal).getJSONObject("generationConfig").getDouble("temperature"),
+                    1e-9);
+
+            org.json.JSONObject t = new org.json.JSONObject();
+            t.put("thinkingLevel", "full");
+            t.put("temperature", 0.15);
+            GemmaPageReader.applyTuningFromJson(t);
+            String reqFull = GemmaPageReader.buildGemmaRequestJson(
+                    null, prose, null, "ru-RU-DmitryNeural", "", "");
+            assertFalse("full tuning omits thinkingConfig entirely (0880170 behaviour)",
+                    reqFull.contains("thinkingConfig"));
+
+            // Out-of-range values are ignored (clamped)
+            org.json.JSONObject bad = new org.json.JSONObject();
+            bad.put("thinkingLevel", "nonsense");
+            bad.put("ttftBudgetMs", 10);
+            bad.put("imageQuality", 999);
+            GemmaPageReader.applyTuningFromJson(bad);
+            assertEquals("full", GemmaPageReader.tuningThinkingLevel);
+            assertEquals(30_000L, GemmaPageReader.ttftBudgetMs());
+            assertEquals(60, GemmaPageReader.tuningImageQuality);
+        } finally {
+            GemmaPageReader.resetRemoteAiPoolForTests();
+        }
+    }
+
+    @Test(timeout = 20_000L)
     public void ttftBudgetExceeded_rotatesToNextModel_andCyclesUntilOneAnswersInTime() throws Exception {
         GemmaPageReader.clearCache();
         GemmaPageReader.resetQuotaRouterState();

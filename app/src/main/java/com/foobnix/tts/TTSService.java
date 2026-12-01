@@ -1667,9 +1667,9 @@ import java.util.concurrent.Future;
             if (pw <= 0 || ph <= 0) {
                 return null;
             }
-            // Quality parity with the pre-GLM reader (0880170): 768px thumbnail, cap 1024, JPEG q72.
-            // (A 540px/768-cap downgrade was measured to hurt narration faithfulness.)
-            Bitmap bmp = page.renderThumbnail(768);
+            // Quality parity with the pre-GLM reader (0880170): 768px thumbnail, cap 1024, JPEG q72
+            // — now overridable live from the site tuning panel.
+            Bitmap bmp = page.renderThumbnail(GemmaPageReader.tuningImageThumb);
             if (bmp == null) {
                 return null;
             }
@@ -1677,8 +1677,8 @@ import java.util.concurrent.Future;
             try {
                 int w = bmp.getWidth();
                 int h = bmp.getHeight();
-                if (Math.max(w, h) > 1024) {
-                    float scale = 1024f / Math.max(w, h);
+                if (Math.max(w, h) > GemmaPageReader.tuningImageMaxDim) {
+                    float scale = ((float) GemmaPageReader.tuningImageMaxDim) / Math.max(w, h);
                     scaled = Bitmap.createScaledBitmap(
                             bmp,
                             Math.max(1, Math.round(w * scale)),
@@ -1686,7 +1686,7 @@ import java.util.concurrent.Future;
                             true);
                 }
                 ByteArrayOutputStream baos = new ByteArrayOutputStream(65536);
-                scaled.compress(Bitmap.CompressFormat.JPEG, 72, baos);
+                scaled.compress(Bitmap.CompressFormat.JPEG, GemmaPageReader.tuningImageQuality, baos);
                 return baos.toByteArray();
             } finally {
                 if (scaled != null && scaled != bmp) {

@@ -191,6 +191,13 @@ public final class GemmaPageReader {
      * breaks, drop caps) as prosody cues. Quality is the top priority - image tokens are not saved.
      */
     public static boolean shouldCapturePageVision(boolean pageHasFiguresOrFormulas, String rawText) {
+        if ("smart".equals(tuningVisionMode)) {
+            // Economy mode (the old 15K-TPM gate): screenshot only on figure/formula pages
+            // and short caption pages.
+            if (pageHasFiguresOrFormulas) return true;
+            if (rawText == null) return true;
+            return rawText.trim().length() < 90;
+        }
         return true;
     }
 
@@ -339,9 +346,55 @@ public final class GemmaPageReader {
     // regression). 60s still catches truly dead connections while letting thinking finish.
     static final long TTFT_TIMEOUT_MS = 60_000L;
 
+    // ==================== SITE-CONTROLLED READER TUNING (realtime via OTA pool) ====================
+    // Defaults = the validated pre-GLM quality baseline (0880170) + the 60s TTFT fix.
+    // Synced from the router admin panel through applyRemoteAiPoolJson("tuning").
+    static volatile String tuningThinkingLevel = "full";       // "full" | "minimal"
+    static volatile long tuningTtftBudgetMs = -1L;             // -1 = TTFT_TIMEOUT_MS
+    static volatile String tuningVisionMode = "always";        // "always" | "smart"
+    static volatile int tuningImageThumb = 768;
+    static volatile int tuningImageMaxDim = 1024;
+    static volatile int tuningImageQuality = 72;
+    static volatile double tuningTemperature = 0.15;
+    static volatile double tuningCustomTemperature = 0.35;
+
+    static void applyTuningFromJson(JSONObject t) {
+        if (t == null) return;
+        try {
+            String tl = t.optString("thinkingLevel", "").toLowerCase(java.util.Locale.ROOT);
+            if ("full".equals(tl) || "minimal".equals(tl)) tuningThinkingLevel = tl;
+            String vm = t.optString("visionMode", "").toLowerCase(java.util.Locale.ROOT);
+            if ("always".equals(vm) || "smart".equals(vm)) tuningVisionMode = vm;
+            long ttft = t.optLong("tuningTtftBudgetMs", -1L);
+            if (!t.has("ttftBudgetMs")) {
+                // allow either key
+            } else {
+                ttft = t.optLong("ttftBudgetMs", -1L);
+            }
+            if (ttft >= 5_000L && ttft <= 300_000L) tuningTtftBudgetMs = ttft;
+            int thumb = t.optInt("imageThumb", -1);
+            if (thumb >= 320 && thumb <= 1440) tuningImageThumb = thumb;
+            int maxDim = t.optInt("imageMaxDim", -1);
+            if (maxDim >= 512 && maxDim <= 2048) tuningImageMaxDim = maxDim;
+            int q = t.optInt("imageQuality", -1);
+            if (q >= 40 && q <= 95) tuningImageQuality = q;
+            if (t.has("temperature")) {
+                double v = t.optDouble("temperature", -1);
+                if (v >= 0 && v <= 1) tuningTemperature = v;
+            }
+            if (t.has("customTemperature")) {
+                double v = t.optDouble("customTemperature", -1);
+                if (v >= 0 && v <= 1) tuningCustomTemperature = v;
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
     static long ttftBudgetMs() {
         long ov = testTtftBudgetOverrideMs;
-        return ov >= 0 ? ov : TTFT_TIMEOUT_MS;
+        if (ov >= 0) return ov;
+        long t = tuningTtftBudgetMs;
+        return t > 0 ? t : TTFT_TIMEOUT_MS;
     }
     static volatile String testCloudflareRouterUrlOverride = null;
 
@@ -379,6 +432,14 @@ public final class GemmaPageReader {
         remoteCfWorkerUrl = "";
         remoteRoutingStrategy = "26b_then_31b";
         LAST_REMOTE_POOL_SYNC_MS.set(0L);
+        tuningThinkingLevel = "full";
+        tuningTtftBudgetMs = -1L;
+        tuningVisionMode = "always";
+        tuningImageThumb = 768;
+        tuningImageMaxDim = 1024;
+        tuningImageQuality = 72;
+        tuningTemperature = 0.15;
+        tuningCustomTemperature = 0.35;
     }
 
     private static byte[] derivePoolAes256Key() throws Exception {
@@ -475,6 +536,9 @@ public final class GemmaPageReader {
 
             remoteCfWorkerUrl = cf;
             remoteRoutingStrategy = strat;
+            if (obj.has("tuning")) {
+                applyTuningFromJson(obj.optJSONObject("tuning"));
+            }
             return true;
         } catch (Throwable ignored) {
             return false;
@@ -2908,7 +2972,9 @@ public final class GemmaPageReader {
                 root.put("imageBase64", b64);
             }
             root.put("gemmaPrompt", gemmaPrompt);
-            root.put("gemmaTemperature", hasCustomPrompt ? 0.35 : 0.15);
+            root.put("gemmaTemperature", hasCustomPrompt ? tuningCustomTemperature : tuningTemperature);
+            root.put("thinkingLevel", tuningThinkingLevel);
+            root.put("ttftBudgetMs", ttftBudgetMs());
             root.put("zaiSystemPrompt", zaiPrompts[0]);
             root.put("zaiUserPrompt", zaiPrompts[1]);
             root.put("zaiTemperature", hasCustomPrompt ? 0.28 : 0.15);
@@ -3188,8 +3254,13 @@ StringBuilder prompt = new StringBuilder(8192);
             content.put("parts", parts);
 
             JSONObject genCfg = new JSONObject();
-            genCfg.put("temperature", hasCustomPrompt ? 0.35 : 0.15);
+            genCfg.put("temperature", hasCustomPrompt ? tuningCustomTemperature : tuningTemperature);
             genCfg.put("responseMimeType", "application/json");
+            // Site tuning: "minimal" adds thinkingConfig; "full" omits it entirely (the
+            // pre-GLM quality reader 0880170 behaviour - full deliberation).
+            if ("minimal".equals(tuningThinkingLevel)) {
+                genCfg.put("thinkingConfig", new JSONObject().put("thinkingLevel", "minimal"));
+            }
 
             JSONObject root = new JSONObject();
             root.put("contents", new JSONArray().put(content));

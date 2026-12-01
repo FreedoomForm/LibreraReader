@@ -214,6 +214,59 @@
       <div id="testOut" class="out-box hidden"></div>
     </div>
 
+    <!-- НАСТРОЙКИ ОЗВУЧКИ (REALTIME) -->
+    <div class="card">
+      <h2>Настройки озвучки читателя (realtime)</h2>
+      <p class="sub">Изменения применяются к приложению без пересборки: приложение подхватывает их при следующей синхронизации пула (запуск / начало прослушивания).</p>
+      <div class="row" style="margin-bottom:10px">
+        <select id="tunThinking" style="flex:1;min-width:220px">
+          <option value="full">Размышления: Полные (макс. качество, как в эталонном АПК)</option>
+          <option value="minimal">Размышления: Минимальные (быстрее, чуть проще)</option>
+        </select>
+        <select id="tunVision" style="flex:1;min-width:200px">
+          <option value="always">Картинка страницы: Всегда (эталонное качество)</option>
+          <option value="smart">Картинка страницы: Только схемы/формулы (экономия)</option>
+        </select>
+      </div>
+      <div class="row" style="margin-bottom:10px">
+        <label class="sub" style="margin:0;flex:1;min-width:150px">TTFT-бюджет, сек (ротация при «тишине»)
+          <input id="tunTtft" type="number" min="5" max="300" step="5" style="width:100%" />
+        </label>
+        <label class="sub" style="margin:0;flex:1;min-width:150px">Разрешение превью, px
+          <select id="tunThumb" style="width:100%">
+            <option value="540">540 (быстро)</option>
+            <option value="720">720</option>
+            <option value="768">768 (эталон)</option>
+            <option value="1024">1024 (максимум)</option>
+          </select>
+        </label>
+        <label class="sub" style="margin:0;flex:1;min-width:150px">JPEG-качество (40-95)
+          <input id="tunQuality" type="number" min="40" max="95" step="1" style="width:100%" />
+        </label>
+      </div>
+      <div class="row" style="margin-bottom:10px">
+        <label class="sub" style="margin:0;flex:1;min-width:150px">Температура (0-1)
+          <input id="tunTemp" type="number" min="0" max="1" step="0.05" style="width:100%" />
+        </label>
+        <label class="sub" style="margin:0;flex:1;min-width:150px">Температура для своего промпта
+          <input id="tunTempCustom" type="number" min="0" max="1" step="0.05" style="width:100%" />
+        </label>
+      </div>
+      <div class="row">
+        <button id="btnSaveTuning" class="btn ok">Сохранить и опубликовать</button>
+        <button id="btnPublishOta" class="btn sec">Опубликовать в приложение сейчас</button>
+        <span id="tunOtaStatus" class="sub"></span>
+      </div>
+      <details style="margin-top:10px">
+        <summary class="sub">GitHub OTA-токен (для публикации настроек в приложение)</summary>
+        <div class="row" style="margin-top:8px">
+          <input id="otaToken" type="password" style="flex:1;min-width:240px" placeholder="ghp_... или github_pat_... (fine-grained, Contents: Read/Write этого репозитория)" />
+          <button id="btnSaveOtaToken" class="btn sec">Сохранить токен</button>
+        </div>
+        <p class="sub">Токен хранится только в вашем браузере (localStorage) и нужен один раз, чтобы изменения настроек сохранялись в приложение автоматически. Без него настройки действуют до перезапуска сервера.</p>
+      </details>
+    </div>
+
     <!-- ОПЦИОНАЛЬНЫЙ CLOUDFLARE WORKER (БЕЗ KV) -->
     <div class="card">
       <details>
@@ -262,7 +315,7 @@
         'Content-Type': 'application/json',
         ...(token ? { 'Authorization': `Bearer ${token}` } : {})
       },
-      body: JSON.stringify({ action, clientSnapshot, ...payload })
+      body: JSON.stringify({ action, clientSnapshot, ghOtaToken: localStorage.getItem('ghOtaToken') || '', ...payload })
     });
     const data = await res.json().catch(() => ({}));
     if (res.status === 401 && action !== 'login') {
@@ -364,6 +417,14 @@
     $('stReqs').textContent = `${st.totalRequests || 0} / ${st.failoverEvents || 0}`;
     $('selStrategy').value = state.routingStrategy || '26b_then_31b';
     $('inCfUrl').value = state.cfWorkerUrl || '';
+    const t = state.tuning || {};
+    $('tunThinking').value = t.thinkingLevel === 'minimal' ? 'minimal' : 'full';
+    $('tunVision').value = t.visionMode === 'smart' ? 'smart' : 'always';
+    $('tunTtft').value = Math.round((t.ttftBudgetMs || 60000) / 1000);
+    $('tunThumb').value = String(t.imageThumb || 768);
+    $('tunQuality').value = t.imageQuality || 72;
+    $('tunTemp').value = t.temperature != null ? t.temperature : 0.15;
+    $('tunTempCustom').value = t.customTemperature != null ? t.customTemperature : 0.35;
     renderSlots(state.slots);
     renderKeys($('googleList'), state.googleKeys, 'google');
     renderKeys($('zaiList'), state.zaiKeys, 'zai');
@@ -430,6 +491,43 @@
   $('btnSaveCfUrl').onclick = async () => {
     try { state = (await api('update_settings', { cfWorkerUrl: $('inCfUrl').value })).state; render(); toast('Сохранено'); }
     catch (e) { toast(e.message); }
+  };
+
+  function otaStatusText(ota) {
+    if (!ota) return '';
+    return ota.ok ? 'Опубликовано в приложение' : 'OTA: ' + (ota.reason || 'нет токена — изменения не сохранятся для приложения');
+  }
+
+  $('btnSaveTuning').onclick = async () => {
+    try {
+      const tuning = {
+        thinkingLevel: $('tunThinking').value,
+        visionMode: $('tunVision').value,
+        ttftBudgetMs: Math.round(Number($('tunTtft').value) * 1000),
+        imageThumb: Number($('tunThumb').value),
+        imageQuality: Number($('tunQuality').value),
+        temperature: Number($('tunTemp').value),
+        customTemperature: Number($('tunTempCustom').value)
+      };
+      const d = await api('update_tuning', { tuning });
+      state = d.state; render();
+      $('tunOtaStatus').textContent = otaStatusText(d.ota);
+      toast(d.ota && d.ota.ok ? 'Сохранено и опубликовано' : 'Сохранено (OTA не опубликован)');
+    } catch (e) { toast('Ошибка: ' + e.message); }
+  };
+
+  $('btnPublishOta').onclick = async () => {
+    try {
+      const d = await api('publish_ota');
+      $('tunOtaStatus').textContent = otaStatusText(d.ota);
+      toast(d.ota && d.ota.ok ? 'Опубликовано в приложение' : 'Не опубликовано: ' + ((d.ota && d.ota.reason) || 'нет токена'));
+    } catch (e) { toast('Ошибка: ' + e.message); }
+  };
+
+  $('btnSaveOtaToken').onclick = () => {
+    localStorage.setItem('ghOtaToken', $('otaToken').value.trim());
+    $('otaToken').value = '';
+    toast('OTA-токен сохранён в браузере');
   };
 
   $('btnCfDeploy').onclick = async () => {
