@@ -773,8 +773,9 @@ PY
 A4_OK=""
 for attempt in 1 2 3 4 5; do
   if python3 a4_check.py; then A4_OK=1; break; fi
-  echo "A4 layout not ready yet (attempt $attempt) - waiting for PDF render..."
-  sleep 6
+  echo "A4 layout not ready yet (attempt $attempt) - waking chrome and waiting for PDF render..."
+  adb shell input tap 540 1050
+  sleep 3
   dump_ui
 done
 if [ -z "$A4_OK" ]; then
