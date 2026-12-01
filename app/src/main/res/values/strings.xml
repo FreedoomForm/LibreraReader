@@ -724,9 +724,9 @@
     <string name="tts_installed">installed</string>
     <string name="tts_continues_in_background">Reading continues in the background - tap the notification to return</string>
     <string name="tts_edge_ai_title">Edge TTS (neural voice)</string>
-    <string name="tts_gemma_page_ai_title">Smart AI page adaptation</string>
-    <string name="tts_gemma_prompt_label">Smart AI reading prompt / style:</string>
-    <string name="tts_gemma_prompt_hint">How should the narrator read? E.g.: like a physics teacher with real-life examples and pauses, or like Einstein…</string>
+    <string name="tts_gemma_page_ai_title">Process page with Gemma AI</string>
+    <string name="tts_gemma_prompt_label">Gemma reading prompt / style:</string>
+    <string name="tts_gemma_prompt_hint">How should Gemma read? E.g.: like a physics teacher with real-life examples and pauses, or like Einstein…</string>
     <string name="tts_gemma_preset_default">Default</string>
     <string name="tts_gemma_preset_physics">Physics teacher</string>
     <string name="tts_gemma_preset_einstein">Einstein</string>
@@ -734,8 +734,8 @@
     <string name="tts_gemma_preset_physics_prompt">Read like an engaging physics teacher: explain difficult ideas along the way with vivid real-life examples, natural pauses for reflection, and clear, lively intonation.</string>
     <string name="tts_gemma_preset_einstein_prompt">Read in the voice and persona of Albert Einstein: configure the real-time voice filter for his warm, slightly deeper older baritone timbre with gentle vocal warmth and unhurried cadence, and narrate thoughtfully using intuitive thought experiments, vivid analogies, and reflective pauses.</string>
     <string name="tts_gemma_preset_storyteller_prompt">Read like an expressive audiobook narrator with dramatic pacing, natural pauses between ideas, and vivid descriptions of illustrations.</string>
-    <string name="tts_gemini_api_key">Cloud AI Router Key</string>
-    <string name="tts_gemini_key_hint">Cloud AI router active automatically</string>
+    <string name="tts_gemini_api_key">Gemini API Key</string>
+    <string name="tts_gemini_key_hint">Paste AIza... key for Gemma 4 26B</string>
     <string name="tts_gemini_key_not_set">Not set (Edge TTS only)</string>
     <string name="tts_edge_voice">Edge AI Voice</string>
     <string name="tts_edge_voice_auto">Auto (match page language)</string>
@@ -743,7 +743,7 @@
     <string name="tts_clear">Clear</string>
     <string name="tts_clear_page_cache">Clear AI &amp; TTS page cache</string>
     <string name="tts_page_cache_cleared">Cached AI &amp; TTS pages cleared</string>
-    <string name="tts_bg_music_switch">Dynamic background music &amp; soundscapes</string>
+    <string name="tts_bg_music_switch">Gemma dynamic background music &amp; soundscapes</string>
     <string name="tts_bg_music_volume">Background music</string>
     <string name="editorial_search_books_hint">Search books...</string>
     <string name="editorial_filter_by_tag">+ filter by tag</string>
@@ -784,11 +784,11 @@
     <string name="ai_filter_male">Male</string>
     <string name="ai_filter_multilingual">Auto Voice</string>
     <string name="ai_design_narrator_title">Design your own narrator</string>
-    <string name="ai_design_narrator_subtitle">Write who you want to hear — Smart AI chooses the voice &amp; saves it to your library</string>
-    <string name="ai_trending_voices_title">AI Persona Scenarios</string>
+    <string name="ai_design_narrator_subtitle">Write who you want to hear — Gemma chooses the voice &amp; saves it to your library</string>
+    <string name="ai_trending_voices_title">Gemma Persona Scenarios</string>
     <string name="ai_voice_collections_title">Voice Collections</string>
     <string name="ai_my_saved_voices_title">My Saved Voices</string>
-    <string name="ai_gemma_auto_voice_badge">Smart AI picks ideal voice &amp; timbre automatically</string>
+    <string name="ai_gemma_auto_voice_badge">Gemma picks ideal voice &amp; timbre automatically</string>
     <string name="ai_voice_name_hint">Voice name (e.g. Albert Einstein, Cozy Grandmother…)</string>
     <string name="ai_voice_scenario_hint">Describe who you want to hear &amp; how they explain illustrations and ideas…</string>
     <string name="ai_save_new_voice_btn">Save as Voice &amp; Select</string>
@@ -801,7 +801,7 @@
     <string name="ai_reset">Reset</string>
     <string name="ai_apply_save">Save</string>
     <string name="ai_sleep_timer_off">Sleep timer: Off</string>
-    <string name="ai_live_talk_btn">Turn on microphone (talk with AI Narrator)</string>
+    <string name="ai_live_talk_btn">Turn on microphone (talk with Gemma)</string>
     <string name="ai_live_mic_off">Turn off microphone</string>
     <string name="ai_live_listening">Listening…</string>
     <string name="ai_live_listening_countdown">Listening… (book resumes in %1$ds)</string>
@@ -811,8 +811,8 @@
     <string name="ai_notes_empty_hint">Voice dialogues about this page are saved here automatically.</string>
     <string name="ai_notes_resize_desc">Resize notes window</string>
     <string name="ai_notes_toggle_size_desc">Toggle notes window size</string>
-    <string name="ai_live_thinking">AI Narrator is thinking…</string>
-    <string name="ai_live_speaking">AI Narrator is speaking…</string>
+    <string name="ai_live_thinking">Gemma is thinking…</string>
+    <string name="ai_live_speaking">Gemma is speaking…</string>
     <string name="ai_live_permission_needed">Microphone permission is required for live voice conversation</string>
     <string name="ai_live_end_btn">Done</string>
 </resources>

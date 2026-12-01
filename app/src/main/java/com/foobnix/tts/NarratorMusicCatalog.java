@@ -371,29 +371,24 @@ public final class NarratorMusicCatalog {
     }
 
     /**
-     * Ultra-compact (~55-token) Background Music Studio rule so we don't burn ~650 tokens out of
-     * the 15,000 TPM budget on every single page. Returns empty string when Auto BgMusic is off!
+     * Builds the compact, structured Background Music Studio guide injected into Gemma's system prompt
+     * so Gemma knows every available track ID, its instruments/mood, and how to score scenes dynamically.
      */
     public static String buildGemmaPromptSection() {
-        try {
-            AppState st = AppState.get();
-            if (st != null) {
-                if (!st.ttsBgMusicEnabled) {
-                    return "";
-                }
-                String m = st.ttsBgMusicMode;
-                if (m != null && !m.isEmpty() && !MODE_AUTO.equalsIgnoreCase(m)) {
-                    return "";
-                }
-            }
-        } catch (Throwable ignored) {
-        }
-        StringBuilder sb = new StringBuilder(320);
-        sb.append("   - BG MUSIC (`bgMusic` & `bgVolume` 0.12..0.28): pick best scene mood ID from [\"none\"");
+        StringBuilder sb = new StringBuilder(1600);
+        sb.append("5. DYNAMIC BACKGROUND MUSIC & ATMOSPHERIC SOUNDSCAPE DIRECTOR (`bgMusic` & `bgVolume`):\n")
+                .append("   - You have direct access to our built-in Studio Background Audio Library for narrators! ")
+                .append("You decide WHICH background track plays and at WHICH exact segment on the page the mood starts, shifts, or fades out.\n")
+                .append("   - Available `bgMusic` track IDs:\n")
+                .append("     * `\"none\"` — pure silence (use when strict dry focus is best, or when the narrative calls for stark silence).\n");
         for (Track t : CATALOG) {
-            sb.append(",\"").append(t.id).append("\"");
+            sb.append("     * `\"").append(t.id).append("\"` — ")
+                    .append(t.titleEn).append(": ").append(t.moodGuideForGemma).append(".\n");
         }
-        sb.append("]; optionally override on a segment only when scene mood genuinely shifts.\n");
+        sb.append("   - Set page-level `\"bgMusic\"` (one of the exact IDs above) and `\"bgVolume\"` (float `0.10`..`0.30`, default ~`0.18`; `0.0` if `\"none\"`) to establish the page's primary atmosphere.\n")
+                .append("   - MOMENT-BY-MOMENT SCENE TRANSITIONS: Every item in `\"segments\"` MAY ALSO include optional `\"bgMusic\"` and `\"bgVolume\"`! ")
+                .append("Include them on the first segment, and whenever the mood shifts mid-page (e.g., calm evening `\"cozy_fireplace\"` suddenly turns into a mystery clue `\"detective_mystery\"` or tense confrontation `\"dark_suspense\"`, or a thunderstorm begins `\"distant_thunderstorm\"`), set the new `\"bgMusic\"` / `\"bgVolume\"` on that exact segment — our audio engine will smoothly crossfade at that exact moment! ")
+                .append("Do NOT change tracks randomly every sentence; hold a cohesive track across related paragraphs and switch only when the scene, emotion, or topic genuinely shifts.\n");
         return sb.toString();
     }
 
@@ -447,7 +442,6 @@ public final class NarratorMusicCatalog {
 
     public static String getModeDisplayLabel(Context c) {
         boolean ru = GemmaVoicePersona.isRussianLocale(c);
-        String aiBrand = GemmaPageReader.getActiveModelBrandName();
         if (!AppState.get().ttsBgMusicEnabled) {
             return ru ? "Выкл." : "Off";
         }
@@ -455,11 +449,9 @@ public final class NarratorMusicCatalog {
         if (TxtUtils.isEmpty(mode) || MODE_AUTO.equalsIgnoreCase(mode)) {
             Track active = getTrack(Player.get().getActiveTrackId());
             if (active != null) {
-                return (ru ? ("Авто " + aiBrand + " · ") : (aiBrand + " Auto · ")) + active.getTitle(ru);
+                return (ru ? "Авто Gemma · " : "Gemma Auto · ") + active.getTitle(ru);
             }
-            return ru
-                    ? ("Авто (режиссура " + aiBrand + " по сценам)")
-                    : ("Auto (" + aiBrand + " Scene Director)");
+            return ru ? "Авто (режиссура Gemma по сценам)" : "Auto (Gemma Scene Director)";
         }
         if (MODE_OFF.equalsIgnoreCase(mode) || TRACK_NONE.equalsIgnoreCase(mode)) {
             return ru ? "Выкл." : "Off";
@@ -468,9 +460,7 @@ public final class NarratorMusicCatalog {
         if (fixed != null) {
             return fixed.getTitle(ru);
         }
-        return ru
-                ? ("Авто (режиссура " + aiBrand + " по сценам)")
-                : ("Auto (" + aiBrand + " Scene Director)");
+        return ru ? "Авто (режиссура Gemma по сценам)" : "Auto (Gemma Scene Director)";
     }
 
     // =========================================================================

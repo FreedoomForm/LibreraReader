@@ -395,14 +395,6 @@ public final class NarratorContextTracker {
             String personaName,
             String personaScenarioPrompt,
             StopSnapshot snapshot) {
-        return buildStableSessionSystemPrompt(personaName, personaScenarioPrompt, snapshot, true);
-    }
-
-    public static String buildStableSessionSystemPrompt(
-            String personaName,
-            String personaScenarioPrompt,
-            StopSnapshot snapshot,
-            boolean includeVisualShowRule) {
         StringBuilder sb = new StringBuilder(4096);
         String safePersonaName = nonNull(personaName).isEmpty() ? "Book Narrator" : personaName.trim();
         String safeScenario = nonNull(personaScenarioPrompt);
@@ -440,78 +432,38 @@ public final class NarratorContextTracker {
 
         sb.append("=== 3. LIVE VOICE CONVERSATION RULES ===\n")
                 .append("- Answer naturally in real-time spoken prose (NO markdown asterisks, NO bullet lists, NO JSON, NO stage directions) because your words go straight into Microsoft Edge Neural TTS.\n")
-                .append("- NATURAL NUMBERS & UNITS: Write all numbers, decimals, and physical units in natural spoken words with exact grammar in the speaking language (e.g. \"5 метров\" / \"5 meters\", never \"пять точка ноль м\").\n")
-                .append("- VECTORS, MATRICES & FORMULAS: Never read raw coordinate tuples mechanically like \"(1, -1, 1)\" -> \"один минус один один\" or \"1 1 4 + 1 2 4\". Always explain in simple, intuitive human words what the vector or matrix means and what operation is happening, referring back naturally to your own previous words (e.g. \"давайте возьмём предыдущий вектор и прибавим к нему этот новый вектор…\" or \"возьмём произвольный вектор и посмотрим, как матрица его преобразует…\").\n");
-        if (includeVisualShowRule) {
-            sb.append("- VISUAL POINTING ON THE BOOK PAGE: When you explain or point out an illustration, diagram, chart, figure, or formula visible on the current page image, prefix your spoken explanation with a single tag `[SHOW:ymin,xmin,ymax,xmax]` (integers 0..1000 relative to the page image) so the reader app highlights that exact visual region on the page. Never read `[SHOW:...]` aloud.\n");
-        }
-        sb.append("- ALWAYS reply in the SAME language the listener just spoke to you (or the book's language if ambiguous).\n")
+                .append("- VECTORS, MATRICES & FORMULAS: Never read raw coordinate tuples mechanically like \"(1, -1, 1)\" -> \"один минус один один\" or \"1 1 4 + 1 2 4\". Always explain in simple, intuitive human words what the vector or matrix means and what operation is happening, referring back naturally to your own previous words (e.g. \"давайте возьмём предыдущий вектор и прибавим к нему этот новый вектор…\" or \"возьмём произвольный вектор и посмотрим, как матрица его преобразует…\").\n")
+                .append("- VISUAL POINTING ON THE BOOK PAGE: When you explain or point out an illustration, diagram, chart, figure, or formula visible on the current page image, prefix your spoken explanation with a single tag `[SHOW:ymin,xmin,ymax,xmax]` (integers 0..1000 relative to the page image) so the reader app highlights that exact visual region on the page. Never read `[SHOW:...]` aloud.\n")
+                .append("- ALWAYS reply in the SAME language the listener just spoke to you (or the book's language if ambiguous).\n")
                 .append("- Stay strictly faithful to your Persona above and keep answers vivid, clear, and conversational (2 to 5 spoken sentences unless asked for a deep dive).");
 
         return sb.toString();
     }
 
-    public static boolean isSlavicSnapshot(StopSnapshot snapshot) {
-        if (snapshot == null) {
-            return false;
-        }
-        String lang = snapshot.detectedLanguageCode.toLowerCase(java.util.Locale.US);
-        if (lang.startsWith("ru") || lang.startsWith("uk") || lang.startsWith("be")
-                || lang.startsWith("bg") || lang.startsWith("sr")) {
-            return true;
-        }
-        String probe = snapshot.spokenSoFarOnCurrentPage + " " + snapshot.unreadRemainderOnCurrentPage;
-        for (int i = 0; i < probe.length(); i++) {
-            char c = probe.charAt(i);
-            if (c >= '\u0400' && c <= '\u04FF') {
-                return true;
-            }
-        }
-        return false;
-    }
-
     /**
-     * Builds the ONCE-PER-PAGE grounding block using language-matched framing (Russian for Slavic
-     * books, English otherwise) so GLM / Gemma never receives mixed-language prompt noise.
+     * Builds the ONCE-PER-PAGE grounding block (sent only on the first turn when a given page enters
+     * the conversation, paired with the page JPEG {@code inlineData} so subsequent turns on the same
+     * page reuse the exact cached prefix without resending the page text or image).
      */
     public static String buildPageGroundingContextBlock(StopSnapshot snapshot) {
         if (snapshot == null) {
             return "";
         }
-        boolean slavic = isSlavicSnapshot(snapshot);
         StringBuilder sb = new StringBuilder(1536);
-        if (slavic) {
-            sb.append("[КОНТЕКСТ ТЕКУЩЕЙ СТРАНИЦЫ ").append(snapshot.currentPage0 + 1)
-                    .append(" из ").append(snapshot.totalPages);
-            if (!snapshot.lastSpokenWord.isEmpty()) {
-                sb.append(", пауза на слове «").append(snapshot.lastSpokenWord).append("»");
-            }
-            sb.append("]\n");
-            if (!snapshot.spokenSoFarOnCurrentPage.isEmpty()) {
-                sb.append("Уже прочитано вслух на стр. ").append(snapshot.currentPage0 + 1).append(": «")
-                        .append(trimTail(snapshot.spokenSoFarOnCurrentPage, 950)).append("»\n");
-            }
-            if (!snapshot.unreadRemainderOnCurrentPage.isEmpty()) {
-                sb.append("Ещё не прочитано ниже на стр. ").append(snapshot.currentPage0 + 1)
-                        .append(" (не спойлери без просьбы): «")
-                        .append(trimHead(snapshot.unreadRemainderOnCurrentPage, 900)).append("»\n");
-            }
-        } else {
-            sb.append("[CURRENT PAGE ").append(snapshot.currentPage0 + 1)
-                    .append(" of ").append(snapshot.totalPages);
-            if (!snapshot.lastSpokenWord.isEmpty()) {
-                sb.append(", paused at word \"").append(snapshot.lastSpokenWord).append("\"");
-            }
-            sb.append("]\n");
-            if (!snapshot.spokenSoFarOnCurrentPage.isEmpty()) {
-                sb.append("Already read aloud on page ").append(snapshot.currentPage0 + 1).append(": \"")
-                        .append(trimTail(snapshot.spokenSoFarOnCurrentPage, 950)).append("\"\n");
-            }
-            if (!snapshot.unreadRemainderOnCurrentPage.isEmpty()) {
-                sb.append("Not yet read below on page ").append(snapshot.currentPage0 + 1)
-                        .append(" (avoid spoilers unless asked): \"")
-                        .append(trimHead(snapshot.unreadRemainderOnCurrentPage, 900)).append("\"\n");
-            }
+        sb.append("[КОНТЕКСТ ТЕКУЩЕЙ СТРАНИЦЫ ").append(snapshot.currentPage0 + 1)
+                .append(" из ").append(snapshot.totalPages);
+        if (!snapshot.lastSpokenWord.isEmpty()) {
+            sb.append(", пауза на слове «").append(snapshot.lastSpokenWord).append("»");
+        }
+        sb.append("]\n");
+        if (!snapshot.spokenSoFarOnCurrentPage.isEmpty()) {
+            sb.append("Уже прочитано вслух на стр. ").append(snapshot.currentPage0 + 1).append(": «")
+                    .append(trimTail(snapshot.spokenSoFarOnCurrentPage, 950)).append("»\n");
+        }
+        if (!snapshot.unreadRemainderOnCurrentPage.isEmpty()) {
+            sb.append("Ещё не прочитано ниже на стр. ").append(snapshot.currentPage0 + 1)
+                    .append(" (не спойлери без просьбы): «")
+                    .append(trimHead(snapshot.unreadRemainderOnCurrentPage, 900)).append("»\n");
         }
         return sb.toString();
     }
@@ -531,31 +483,17 @@ public final class NarratorContextTracker {
         if (nowSnapshot.segmentIndex == lastSegIdx && nowSnapshot.wordOffsetInSegment == lastWordIdx) {
             return ""; // Pointer hasn't even moved since last turn — 0 extra tokens!
         }
-        boolean slavic = isSlavicSnapshot(nowSnapshot);
         StringBuilder sb = new StringBuilder(256);
-        if (slavic) {
-            sb.append("[Указатель чтения сместился на стр. ").append(nowSnapshot.currentPage0 + 1)
-                    .append(": сегмент #").append(nowSnapshot.segmentIndex + 1);
-            if (!nowSnapshot.lastSpokenWord.isEmpty()) {
-                sb.append(", пауза на слове «").append(nowSnapshot.lastSpokenWord).append("»");
-            }
-            if (!nowSnapshot.spokenSoFarOnCurrentPage.isEmpty()) {
-                sb.append(", только что прозвучало: «")
-                        .append(trimTail(nowSnapshot.spokenSoFarOnCurrentPage, 220)).append("»");
-            }
-            sb.append("]\n");
-        } else {
-            sb.append("[Reading pointer moved on page ").append(nowSnapshot.currentPage0 + 1)
-                    .append(": segment #").append(nowSnapshot.segmentIndex + 1);
-            if (!nowSnapshot.lastSpokenWord.isEmpty()) {
-                sb.append(", paused at word \"").append(nowSnapshot.lastSpokenWord).append("\"");
-            }
-            if (!nowSnapshot.spokenSoFarOnCurrentPage.isEmpty()) {
-                sb.append(", just spoken: \"")
-                        .append(trimTail(nowSnapshot.spokenSoFarOnCurrentPage, 220)).append("\"");
-            }
-            sb.append("]\n");
+        sb.append("[Указатель чтения сместился на стр. ").append(nowSnapshot.currentPage0 + 1)
+                .append(": сегмент #").append(nowSnapshot.segmentIndex + 1);
+        if (!nowSnapshot.lastSpokenWord.isEmpty()) {
+            sb.append(", пауза на слове «").append(nowSnapshot.lastSpokenWord).append("»");
         }
+        if (!nowSnapshot.spokenSoFarOnCurrentPage.isEmpty()) {
+            sb.append(", только что прозвучало: «")
+                    .append(trimTail(nowSnapshot.spokenSoFarOnCurrentPage, 220)).append("»");
+        }
+        sb.append("]\n");
         return sb.toString();
     }
 
