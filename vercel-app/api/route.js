@@ -17,7 +17,9 @@ export const config = { runtime: "edge" };
 
 // Time-to-first-token budget: if a model emits NO token within this window the request
 // rotates to the NEXT model and keeps cycling until one answers on time.
-const TTFT_BUDGET_MS = parseInt(process.env.TTFT_BUDGET_MS || "15000", 10);
+// 60s default: full-thinking models (the quality reader) emit no token for 15-45s while
+// deliberating; a 15s budget rotated models on every healthy request.
+const TTFT_BUDGET_MS = parseInt(process.env.TTFT_BUDGET_MS || "60000", 10);
 
 export default async function handler(request) {
   if (request.method === "OPTIONS") return jsonResponse({ ok: true });

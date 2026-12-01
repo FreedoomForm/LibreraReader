@@ -1252,7 +1252,7 @@ public class TtsMarkerAndVoiceFilterTest {
             assertTrue("shouldCapturePageVision returns true on pages with figures/math or short caption pages",
                     GemmaPageReader.shouldCapturePageVision(true, "Рис. 1. Схема.")
                             && GemmaPageReader.shouldCapturePageVision(false, "Короткая подпись к схеме."));
-            assertFalse("15K-TPM Optimizer: plain prose without visual signals skips image attachment (0 image tokens!)",
+            assertTrue("Quality parity (0880170): plain prose pages ALSO get the page screenshot - the vision model reads layout cues for prosody",
                     GemmaPageReader.shouldCapturePageVision(false,
                             "Корабль вошёл в тихую марсельскую гавань под утренним ветром, и матросы быстро убрали паруса на всех трёх мачтах."));
 

@@ -1667,7 +1667,9 @@ import java.util.concurrent.Future;
             if (pw <= 0 || ph <= 0) {
                 return null;
             }
-            Bitmap bmp = page.renderThumbnail(540);
+            // Quality parity with the pre-GLM reader (0880170): 768px thumbnail, cap 1024, JPEG q72.
+            // (A 540px/768-cap downgrade was measured to hurt narration faithfulness.)
+            Bitmap bmp = page.renderThumbnail(768);
             if (bmp == null) {
                 return null;
             }
@@ -1675,9 +1677,8 @@ import java.util.concurrent.Future;
             try {
                 int w = bmp.getWidth();
                 int h = bmp.getHeight();
-                // Keep max dimension <= 768px so Gemma Vision always uses a single 258-token tile!
-                if (Math.max(w, h) > 768) {
-                    float scale = 768f / Math.max(w, h);
+                if (Math.max(w, h) > 1024) {
+                    float scale = 1024f / Math.max(w, h);
                     scaled = Bitmap.createScaledBitmap(
                             bmp,
                             Math.max(1, Math.round(w * scale)),
@@ -1685,7 +1686,7 @@ import java.util.concurrent.Future;
                             true);
                 }
                 ByteArrayOutputStream baos = new ByteArrayOutputStream(65536);
-                scaled.compress(Bitmap.CompressFormat.JPEG, 76, baos);
+                scaled.compress(Bitmap.CompressFormat.JPEG, 72, baos);
                 return baos.toByteArray();
             } finally {
                 if (scaled != null && scaled != bmp) {

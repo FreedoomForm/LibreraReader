@@ -185,20 +185,13 @@ public final class GemmaPageReader {
     }
 
     /**
-     * 15,000 TPM Optimization:
-     * Only attach a 768px single-tile JPEG (258 tokens) when the page genuinely contains figures,
-     * diagrams, visual gaps, math/formulas, or sparse/scanned OCR text! On plain literary prose
-     * pages where MuPDF already extracted clean `[P1]..[Pn]` paragraphs and boxes, skipping the
-     * redundant screenshot saves 258-560 input tokens per page with zero quality loss!
+     * Always capture the page image (parity with the pre-GLM quality reader 0880170).
+     * The 15K-TPM "skip screenshot on plain prose pages" optimization was measured to REDUCE
+     * narration quality: the vision model uses the real page layout (headings, italics, scene
+     * breaks, drop caps) as prosody cues. Quality is the top priority - image tokens are not saved.
      */
     public static boolean shouldCapturePageVision(boolean pageHasFiguresOrFormulas, String rawText) {
-        if (pageHasFiguresOrFormulas) {
-            return true;
-        }
-        if (rawText == null) {
-            return true;
-        }
-        return rawText.trim().length() < 90;
+        return true;
     }
 
     public static String getEffectiveCloudflareRouterUrl() {
@@ -339,7 +332,12 @@ public final class GemmaPageReader {
 
     /** Time-to-first-token budget: if a model emits NO token within this window, the request
      * rotates to the NEXT model and cycles until one answers on time. */
-    static final long TTFT_TIMEOUT_MS = 15_000L;
+    // 60s (was 15s): the pre-GLM quality reader (0880170) had NO TTFT kill at all and simply
+    // waited for the model's full-thinking answer. With full thinking restored, the first
+    // content token legitimately arrives after 15-45s of silent deliberation - a 15s budget
+    // killed every working request mid-thought and rotated models endlessly (the "very slow"
+    // regression). 60s still catches truly dead connections while letting thinking finish.
+    static final long TTFT_TIMEOUT_MS = 60_000L;
 
     static long ttftBudgetMs() {
         long ov = testTtftBudgetOverrideMs;
