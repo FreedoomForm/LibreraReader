@@ -5,6 +5,9 @@
 set -x
 
 cd "${GITHUB_WORKSPACE:-$PWD}" || exit 1
+mkdir -p ui-proof
+exec > >(tee -a ui-proof/script_trace.txt) 2>&1
+trap 'echo "SCRIPT-TRACE: EXIT rc=$? at line $LINENO $(date -u +%H:%M:%S)" >> ui-proof/script_trace.txt' EXIT
 
 PKG="com.foobnix.pdf.reader.ai"
 if [ -n "$TEST_APK" ] && [ -f "$TEST_APK" ]; then
@@ -74,9 +77,16 @@ adb shell am force-stop com.google.android.apps.nexuslauncher 2>/dev/null || tru
 
 # ---------- UI Automation Helpers ----------
 dump_ui() {
-  for attempt in 1 2 3; do
+  for attempt in 1 2 3 4 5; do
     adb shell uiautomator dump /sdcard/uidump.xml >/dev/null 2>&1 || true
     adb pull /sdcard/uidump.xml uidump.xml >/dev/null 2>&1 || true
+    if [ "$attempt" -ge 3 ] && ! grep -q "<node" uidump.xml 2>/dev/null; then
+      echo "uiautomator dump empty - restarting uiautomator server (attempt $attempt)"
+      adb shell pkill -f uiautomator >/dev/null 2>&1 || true
+      sleep 2
+      adb shell uiautomator dump /sdcard/uidump.xml >/dev/null 2>&1 || true
+      adb pull /sdcard/uidump.xml uidump.xml >/dev/null 2>&1 || true
+    fi
     if grep -q "aerr_close\|isn't responding\|keeps stopping" uidump.xml 2>/dev/null; then
       echo "Dismissing system ANR/crash dialog..."
       python3 - <<'PY'
@@ -93,8 +103,11 @@ for rid in ('android:id/aerr_close', 'android:id/aerr_wait', 'android:id/button1
                 raise SystemExit(0)
 PY
       sleep 1
-    else
+    elif grep -q "<node" uidump.xml 2>/dev/null; then
       break
+    else
+      echo "uiautomator dump has no nodes yet (attempt $attempt)"
+      sleep 2
     fi
   done
 }
@@ -728,8 +741,8 @@ adb push a4_test.pdf /storage/emulated/0/Android/data/$PKG/files/A4_Dynamic_Fram
 adb shell am start -n "$PKG/org.ebookdroid.ui.viewer.VerticalViewActivity" \
   -a android.intent.action.VIEW \
   -d "file:///storage/emulated/0/Android/data/$PKG/files/A4_Dynamic_Frame_Test.pdf" \
-  -t "application/pdf" || exit 1
-sleep 10
+  -t "application/pdf" || echo "A4 am start returned rc=$? (continuing - python gates the check)"
+sleep 25
 
 dump_ui
 if ! grep -q "editorialReaderHeader" uidump.xml 2>/dev/null; then
@@ -775,7 +788,7 @@ for attempt in 1 2 3 4 5; do
   if python3 a4_check.py; then A4_OK=1; break; fi
   echo "A4 layout not ready yet (attempt $attempt) - waking chrome and waiting for PDF render..."
   adb shell input tap 540 1050
-  sleep 3
+  sleep 6
   dump_ui
 done
 if [ -z "$A4_OK" ]; then
