@@ -949,7 +949,13 @@ import java.util.concurrent.Future;
     }
 
     private void stopMediaSesstionAndReleaweWakeLock(boolean clearMarker) {
-        cancelNextPagePrefetch();
+        // 2026-12-01: a transient PAUSE must never cancel background page processing -
+        // the in-flight analysis keeps running (and lands in the disk cache) so the page
+        // is ready the moment the user resumes. Only a FULL stop tears work down.
+        if (clearMarker) {
+            cancelNextPagePrefetch();
+            pageWork.endAll();
+        }
         if (clearMarker) {
             NarratorMusicCatalog.Player.get().onNarrationStopped();
         } else {
@@ -1197,6 +1203,10 @@ import java.util.concurrent.Future;
     private final ExecutorService nextPagePrefetchExec = Executors.newFixedThreadPool(2);
     private final java.util.concurrent.atomic.AtomicLong prefetchGeneration =
             new java.util.concurrent.atomic.AtomicLong(0);
+
+    /** BACKGROUND PAGE WORK gate: page analysis survives audio pause; cancelled only on
+     *  page change / full stop (see PageWorkGate). 2026-12-01. */
+    private final PageWorkGate pageWork = new PageWorkGate();
     private volatile String lastSpokenPageBookPath = null;
     private volatile int lastSpokenPageNumber = -2;
     private volatile String lastSpokenPageSummary = "";
@@ -2160,6 +2170,18 @@ import java.util.concurrent.Future;
         updatePlaybackState();
         TTSNotification.showLast();
 
+        // BACKGROUND PAGE WORK (2026-12-01): the page ANALYSIS below must survive audio
+        // pause (edge-session teardown silences playback only). It is cancelled when the
+        // reader moves to another page or narration fully stops - never by a brief pause.
+        final long workGen = pageWork.begin(AppSP.get().lastBookPath + "#" + pageNumber);
+        final EdgeTtsClient.CancelCheck workCancel = new EdgeTtsClient.CancelCheck() {
+            @Override
+            public boolean isCancelled() {
+                return pageWork.isCancelled(workGen)
+                        || (TTSEngine.get() != null && TTSEngine.get().isShutdown());
+            }
+        };
+
         final String bookPath = AppSP.get().lastBookPath;
         final String bookTitleHint = placeholderText();
         new Thread(new Runnable() {
@@ -2321,7 +2343,7 @@ import java.util.concurrent.Future;
                                         }
                                     }
                                 },
-                                cancel);
+                                workCancel);
 
                         synchronized (streamLock) {
                             if (res != null && !res.segments.isEmpty()) {

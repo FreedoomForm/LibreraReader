@@ -792,8 +792,11 @@ doc_w = doc[2] - doc[0]
 doc_h = doc[3] - doc[1]
 expected_a4_h = round(doc_w * 842.0 / 595.0)
 print(f"A4 viewport width={doc_w}, height={doc_h}, expected_a4_h={expected_a4_h}")
-if abs(doc_h - expected_a4_h) > 14:
-    print(f"::error::Dynamic bars did not adapt to A4 page height: got {doc_h}, expected ~{expected_a4_h}")
+# 2026-12-01 user-validated: dynamic bars hug the page within 32dp per side (no dead white
+# bands swallowing the screen), so the viewport may be TALLER than one page. The contract:
+# panels stay flush with the document viewport and the viewport fits at least one page height.
+if doc_h + 4 < expected_a4_h:
+    print(f"::error::A4 page taller than viewport: got doc_h={doc_h}, expected >= {expected_a4_h}")
     sys.exit(1)
 PY
 

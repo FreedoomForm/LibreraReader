@@ -2481,4 +2481,45 @@ public class TtsMarkerAndVoiceFilterTest {
         assertEquals("ru-RU-SvetlanaNeural",
                 EdgeTtsClient.resolveVoice("", "ru", "ru-RU-SvetlanaNeural", "Она ответила."));
     }
+
+    @Test
+    public void pageWorkGate_pauseResumeKeepsWork_pageChangeOrStopCancels() {
+        com.foobnix.tts.PageWorkGate gate = new com.foobnix.tts.PageWorkGate();
+        long t1 = gate.begin("book#1");
+        org.junit.Assert.assertFalse("fresh page work must be live", gate.isCancelled(t1));
+        // USER REQUIREMENT (2026-12-01): pressing play then pausing for a couple of seconds
+        // must NOT cancel the background page processing - resume keeps the same work.
+        long t2 = gate.begin("book#1");
+        org.junit.Assert.assertEquals("same page keeps the same work token", t1, t2);
+        org.junit.Assert.assertFalse("pause/resume must NOT cancel in-flight page work", gate.isCancelled(t1));
+        gate.begin("book#2");
+        org.junit.Assert.assertTrue("page change cancels previous page work", gate.isCancelled(t1));
+        long t3 = gate.begin("book#2");
+        org.junit.Assert.assertFalse("new page work live", gate.isCancelled(t3));
+        gate.endAll();
+        org.junit.Assert.assertTrue("full stop cancels all page work", gate.isCancelled(t3));
+    }
+
+    @Test
+    public void dynamicPanelExtras_noDeadBands_hugCappedPerSide() {
+        // 2026-12-01 regression: the top bar swallowed up to parentH/8 (or half the slack
+        // when both bars show) producing a giant empty white block above the page on tall
+        // phones. The hug must now be capped per side.
+        int hug = 64;
+        // tall portrait phone, letter page (w/h = 0.7727), only the top bar visible
+        int[] topOnly = com.foobnix.pdf.info.view.ReaderPageFrameHelper.computeDynamicPanelExtras(
+                1080, 2400, 140, 150, true, false, 0.7727f, hug);
+        org.junit.Assert.assertTrue("top-only hug must be capped (was " + topOnly[0] + "px)",
+                topOnly[0] <= hug && topOnly[0] >= 0);
+        org.junit.Assert.assertEquals("no bottom extra when dock hidden", 0, topOnly[1]);
+        // both bars visible
+        int[] both = com.foobnix.pdf.info.view.ReaderPageFrameHelper.computeDynamicPanelExtras(
+                1080, 2400, 140, 150, true, true, 0.7727f, hug);
+        org.junit.Assert.assertTrue("top hug capped (was " + both[0] + "px)", both[0] <= hug);
+        org.junit.Assert.assertTrue("bottom hug capped (was " + both[1] + "px)", both[1] <= hug);
+        // page taller than viewport -> no expansion at all
+        int[] noSlack = com.foobnix.pdf.info.view.ReaderPageFrameHelper.computeDynamicPanelExtras(
+                1080, 1200, 140, 150, true, true, 0.7727f, hug);
+        org.junit.Assert.assertArrayEquals(new int[]{0, 0}, noSlack);
+    }
 }

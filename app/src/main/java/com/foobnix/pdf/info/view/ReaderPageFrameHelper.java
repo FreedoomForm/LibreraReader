@@ -241,14 +241,45 @@ public final class ReaderPageFrameHelper {
             return new int[]{0, 0};
         }
         int slack = maxViewportH - renderedPageH;
+        // USER-VALIDATED (2026-12-01): the panels hug the page edge but must NEVER swallow
+        // the screen as a dead white band (a tall portrait phone leaves 400-700px of slack
+        // for a letter/A4 page - dumping it into one bar produced a giant empty block above
+        // the page when the audio dock was hidden). Cap the hug at 32dp per visible side;
+        // the leftover height simply shows more of the continuous page stack.
+        return computeDynamicPanelExtras(parentW, parentH, minTopH, minBotH,
+                topVisible, botVisible, fixedPageAspectRatio, Dips.dpToPx(32));
+    }
+
+    /** Same geometry with an explicit per-side hug cap (px) - kept separate for unit tests. */
+    public static int[] computeDynamicPanelExtras(int parentW,
+                                                  int parentH,
+                                                  int minTopH,
+                                                  int minBotH,
+                                                  boolean topVisible,
+                                                  boolean botVisible,
+                                                  float fixedPageAspectRatio,
+                                                  int maxExtraPerSidePx) {
+        if (parentW <= 0 || parentH <= 0) {
+            return new int[]{0, 0};
+        }
+        if (fixedPageAspectRatio <= 0.05f || fixedPageAspectRatio >= 20.0f) {
+            return new int[]{0, 0};
+        }
+        int renderedPageH = Math.round((float) parentW / fixedPageAspectRatio);
+        int maxViewportH = parentH - (topVisible ? Math.max(0, minTopH) : 0) - (botVisible ? Math.max(0, minBotH) : 0);
+        if (renderedPageH <= 120 || renderedPageH >= maxViewportH) {
+            return new int[]{0, 0};
+        }
+        int slack = maxViewportH - renderedPageH;
+        int hug = Math.max(0, maxExtraPerSidePx);
         if (topVisible && botVisible) {
-            int extraTop = slack / 2;
-            int extraBot = slack - extraTop;
+            int extraTop = Math.min(slack / 2, hug);
+            int extraBot = Math.min(slack - slack / 2, hug);
             return new int[]{extraTop, extraBot};
         } else if (topVisible) {
-            return new int[]{Math.min(slack, Math.max(120, parentH / 8)), 0};
+            return new int[]{Math.min(slack, hug), 0};
         } else if (botVisible) {
-            return new int[]{0, Math.min(slack, Math.max(120, parentH / 8))};
+            return new int[]{0, Math.min(slack, hug)};
         }
         return new int[]{0, 0};
     }
