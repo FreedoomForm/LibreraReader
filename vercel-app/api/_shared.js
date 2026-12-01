@@ -457,7 +457,8 @@ export function buildGooglePayload(reqSpec) {
     contents: [{ role: "user", parts }],
     generationConfig: {
       temperature: Number(reqSpec.gemmaTemperature) || 0.15,
-      responseMimeType: "application/json"
+      responseMimeType: "application/json",
+      thinkingConfig: { thinkingLevel: "minimal" }
     }
   });
 }

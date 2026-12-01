@@ -3112,6 +3112,9 @@ public final class GemmaPageReader {
             JSONObject genCfg = new JSONObject();
             genCfg.put("temperature", hasCustomPrompt ? 0.35 : 0.15);
             genCfg.put("responseMimeType", "application/json");
+            // Minimal thinking keeps math/narration quality but prevents the model from
+            // deliberating 6x longer (direct vs routed timing: 7s vs 40s on the same prompt).
+            genCfg.put("thinkingConfig", new JSONObject().put("thinkingLevel", "minimal"));
 
             JSONObject root = new JSONObject();
             root.put("contents", new JSONArray().put(content));
