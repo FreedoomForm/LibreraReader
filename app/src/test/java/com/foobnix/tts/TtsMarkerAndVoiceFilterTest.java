@@ -1806,14 +1806,14 @@ public class TtsMarkerAndVoiceFilterTest {
             assertEquals("Default provider must be AI_PROVIDER_AUTO under the hood",
                     com.foobnix.model.AppState.AI_PROVIDER_AUTO, GemmaPageReader.getActiveProvider());
 
-            // 1. Token Budget Guard: the restored narrative prompt trades compression for quality,
-            //    but the page must still stay within a sane input window (< 2100 tokens).
+            // 1. Token Budget Guard: the full 0880170-era narrative prompt trades compression for
+            //    quality, but the page must still stay within a sane input window (< 3400 tokens).
             String prevBg = com.foobnix.model.AppState.get().ttsBgMusicMode;
             com.foobnix.model.AppState.get().ttsBgMusicMode = NarratorMusicCatalog.MODE_OFF;
             String sampleProse = "Двадцать четвёртого февраля тысяча восемьсот пятнадцатого года дозорный Нотр-Дам-де-ла-Гард подал сигнал о приближении трёхмачтового корабля Фараон, идущего из Смирны, Триеста и Неаполя.";
             int proseTokens = GemmaPageReader.estimatePageTokens(null, sampleProse, "");
-            assertTrue("Restored narrative prompt: plain prose page must use < 2100 input tokens (got " + proseTokens + ")",
-                    proseTokens < 2100);
+            assertTrue("Full narrative prompt: plain prose page must use < 3400 input tokens (got " + proseTokens + ")",
+                    proseTokens < 3400);
             int visualTokens = GemmaPageReader.estimatePageTokens(new byte[]{1, 2, 3}, sampleProse, "");
             assertEquals("Single-tile <=768px vision image adds strictly 258 tokens", proseTokens + 258, visualTokens);
             com.foobnix.model.AppState.get().ttsBgMusicMode = prevBg;

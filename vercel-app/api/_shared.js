@@ -457,8 +457,9 @@ export function buildGooglePayload(reqSpec) {
     contents: [{ role: "user", parts }],
     generationConfig: {
       temperature: Number(reqSpec.gemmaTemperature) || 0.15,
-      responseMimeType: "application/json",
-      thinkingConfig: { thinkingLevel: "minimal" }
+      responseMimeType: "application/json"
+      // No thinkingConfig here: full thinking matches the pre-GLM quality reader
+      // (0880170). Live Talk sets thinkingLevel:"minimal" in its own branch above.
     }
   });
 }

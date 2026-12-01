@@ -984,9 +984,9 @@ public final class GemmaPageReader {
         int textChars = (rawText == null ? 0 : rawText.length())
                 + (customPrompt == null ? 0 : customPrompt.length());
         int textTokens = (int) Math.ceil(textChars / 3.4);
-        // Restored narrative prompt (2026-11-29 18:00 era + roles block) - quality over
-        // prompt compression; overhead measured at ~6,000 chars of instructions+schema.
-        int promptTokens = (customPrompt != null && !customPrompt.trim().isEmpty()) ? 1900 : 1820;
+        // Full 0880170-era narrative prompt + roles (~10,000 chars of instructions+schema):
+        // quality over prompt compression.
+        int promptTokens = (customPrompt != null && !customPrompt.trim().isEmpty()) ? 3250 : 3150;
         int imgTokens = (pageJpegBytes != null && pageJpegBytes.length > 0) ? 258 : 0;
         return promptTokens + textTokens + imgTokens;
     }
@@ -3072,10 +3072,10 @@ public final class GemmaPageReader {
     }
 
     /**
-     * Narrative-quality system prompt restored from the 2026-11-29 18:00 version,
-     * with the compact DYNAMIC SPEAKER VOICES roles block added. The 15K-TPM compact
-     * rewrite degraded narration behaviour (strange emphasis placement, vectors read
-     * as raw digit tuples again) - quality wins over prompt compression here.
+     * Full narrative-quality system prompt restored verbatim from the 2026-11-29 14:09
+     * pre-GLM reader (commit 0880170) - the version that delivers maximum narration
+     * quality - with the compact DYNAMIC SPEAKER VOICES roles block and per-segment
+     * voice schema kept on top. Quality over prompt compression.
      */
     static String buildGemmaPromptText(
             boolean hasVisionImage,
@@ -3086,59 +3086,78 @@ public final class GemmaPageReader {
             String previousPageSpokenSummary) {
         final boolean hasCustomPrompt = customPrompt != null && !customPrompt.trim().isEmpty();
         final boolean hasAnchors = anchorBlocks != null && !anchorBlocks.isEmpty();
-        StringBuilder prompt = new StringBuilder(4096);
-        prompt.append("You are preparing a SINGLE book/PDF page for natural spoken narration via Microsoft Edge Neural TTS paired with our Physical TD-PSOLA Vocal-Tract & Acoustic Studio Engine.\n")
-                .append("Inspect both the attached page image (if present) and the extracted OCR/HTML text below.\n\n")
-                .append("Tasks:\n")
-                .append("1. STRICT BOOK LANGUAGE RULE (`languageCode`, e.g. \"ru\", \"en\", \"uk\", \"de\", \"fr\", \"es\"):\n")
-                .append("   - ALWAYS output ALL segments (`text` AND `visual` commentary/descriptions) in the EXACT language in which the book page itself is written!\n")
-                .append("   - Even if the persona prompt below is written in Russian while the book is in English (or vice versa), you MUST still read and explain everything in the BOOK'S OWN LANGUAGE!\n")
-                .append("   - THE ONLY EXCEPTION: switch to another language ONLY if the user's custom reading instruction EXPLICITLY commands translating/reading the book in a specific target language (e.g. \"читай на русском\", \"переводи на русский\", \"read this book in English\", \"translate into Spanish\").\n")
-                .append("2. Recommend the best base Edge Neural voice matching that target speaking language and persona (`recommendedVoice`, e.g. \"ru-RU-DmitryNeural\", \"en-US-AndrewMultilingualNeural\", \"de-DE-FlorianMultilingualNeural\", \"de-DE-ConradNeural\", \"en-GB-RyanNeural\"). ")
-                .append("Note: Edge `*MultilingualNeural` voices (such as `de-DE-FlorianMultilingualNeural`, `en-US-AndrewMultilingualNeural`, \"fr-FR-RemyMultilingualNeural\") can speak ANY language while carrying subtle native vocal character!");
-        if (configuredVoice != null && !configuredVoice.trim().isEmpty()) {
-            prompt.append(" (User preferred base voice: ").append(configuredVoice.trim()).append(").");
-        }
-        prompt.append("\n")
-                .append("3. Configure our Physical Vocal-Tract & Neural Prosody Filter (`voiceFilter`) to shape the voice organically WITHOUT any robotic artifacts:\n")
-                .append("   - `pitch` (float 0.82..1.20, 1.0 = unchanged): ~0.89-0.93 for older/deeper male voices (e.g. Albert Einstein, wise professor), ~0.83-0.88 for deep bass, ~1.06-1.15 for younger voices.\n")
-                .append("   - `rate` (float 0.84..1.20, 1.0 = unchanged): neural speaking cadence (~0.90-0.95 for thoughtful thinkers like Einstein).\n")
-                .append("   - `formantScale` (float 0.88..1.12, 1.0 = unchanged): physical Vocal Tract Length (VTL) formant ratio via TD-PSOLA (<1.0 lengthens vocal tract for older voice; >1.0 shortens).\n")
-                .append("   - `bassDb` (-6..+6), `midWarmthDb` (-6..+6), `presenceDb` (-6..+6), `trebleDb` (-8..+6), `warmthDrive` (0.0..0.35), `breathiness` (0.0..0.15), `vibratoDepth` (0.0..0.22), `vibratoHz` (4.5..5.5), `roomMix` (0.0..0.15), `presetLabel`.\n")
-                .append("   - If there is NO custom persona/voice instruction, keep `voiceFilter` neutral (`pitch`:1.0, `rate`:1.0, `formantScale`:1.0, 0 dB EQ, 0 effects, `presetLabel`:\"Neutral\").\n")
-                .append("4. Output ordered `segments` in top-to-bottom natural reading order for THIS PAGE ONLY:\n")
-                .append("   - STRICT VERBATIM BOOK TEXT FOR WORD-BY-WORD HIGHLIGHTING (`kind`: \"text\"): Read the EXACT printed words on the page faithfully word-for-word in order! Do NOT paraphrase, summarize, skip sentences, or rewrite the book's body text. Write PURE SPOKEN WORDS ONLY inside `text` - never sprinkle emphasis/annotation symbols (`*`, `_`, `#`, `~`, `[pause]`); emphasis must come from wording & punctuation only.\n")
-                .append("   - NATURAL SPOKEN NUMBERS, DECIMALS & MEASUREMENT UNITS (APPLIES BY DEFAULT TO ALL `text` AND `visual` SEGMENTS!): ")
-                .append("NEVER leave raw technical notation like \"five point zero em\" / \"пять точка ноль м\"! ")
-                .append("e.g., `5.0 m` or `5,0 м` -> \"5 метров\" (in Russian) or \"5 meters\" (in English); `9.8 m/s²` -> \"9 и 8 десятых метра в секунду в квадрате\" / \"9.8 meters per second squared\"; `20 °C` -> \"20 градусов Цельсия\" / \"20 degrees Celsius\"; expand `т.е.` -> \"то есть\", `т.д.` -> \"так далее\", `рис. 2` -> \"рисунок 2\", `Fig. 2` -> \"Figure 2\".\n")
-                .append("   - VECTORS, MATRICES & MATHEMATICAL CONTINUITY RULE: ")
-                .append("Whenever the page contains vectors (such as `(1, -1, 1)`, `[1, 2, 4]`), matrices, or symbolic coordinate expressions, NEVER read raw coordinate digits mechanically! Explain in living human words WHAT the vector/matrix represents and NATURALLY REFER BACK to your preceding words (e.g. \"теперь возьмём предыдущий вектор и прибавим к нему этот новый вектор…\"), emitting math explanations as `kind`: \"visual\"!\n")
-                .append("   - DYNAMIC SPEAKER VOICES (dialogue immersion): split `text` at SPEAKER-CHANGE boundaries so EACH segment has ONE speaker (narration flows uninterrupted); narrator keeps `recommendedVoice`, every speaking character gets `\"voice\":\"<CAST voice>\"`, SAME voice per character. CAST: \"en-US-AndrewMultilingualNeural\" male warm, \"en-US-BrianMultilingualNeural\" male clear, \"de-DE-FlorianMultilingualNeural\" male deep/elder, \"en-US-EmmaMultilingualNeural\" female warm, \"de-DE-SeraphinaMultilingualNeural\" female young, \"ru-RU-DmitryNeural\" russian male, \"ru-RU-SvetlanaNeural\" russian female. NEVER change spoken words - only split & tag voices; stream as you go, do NOT pre-plan the whole page.\n");
-        if (hasCustomPrompt) {
-            prompt.append("   - USER CUSTOM READING INSTRUCTION / PERSONA (HIGHEST PRIORITY):\n")
-                    .append("     \"\"\"\n").append(customPrompt.trim()).append("\n     \"\"\"\n")
-                    .append("   - Keep printed book paragraphs (`kind`: \"text\") word-for-word faithful; emit persona analogies, thought experiments, or explanations of illustrations as `kind`: \"visual\" segments. Write pure spoken words (no `[pause]`, no `*` or `#`).\n");
-        }
-        prompt.append("   - For meaningful figures, diagrams, charts, tables, equations rendered as graphics, photos, or illustrations (`kind`: \"visual\"): insert them in reading order and set `box`: [ymin, xmin, ymax, xmax] (0..1000) around ONLY that visual element")
-                .append(hasAnchors ? " (and set `id` when matching an input block `[P1]`, `[FIG1]`, etc.)" : "")
-                .append("!\n")
-                .append("   - CAPTION RULE: Do NOT read short redundant picture captions a second time after describing the image.\n")
-                .append(NarratorMusicCatalog.buildGemmaPromptSection())
-                .append("\n")
-                .append("Return STRICT JSON ONLY with this schema:\n")
-                .append("{\"languageCode\":\"...\",\"recommendedVoice\":\"...\",\"bgMusic\":\"...\",\"bgVolume\":0.18,\"voiceFilter\":{\"pitch\":1.0,\"rate\":1.0,\"formantScale\":1.0,\"bassDb\":0.0,\"midWarmthDb\":0.0,\"presenceDb\":0.0,\"trebleDb\":0.0,\"warmthDrive\":0.0,\"breathiness\":0.0,\"vibratoDepth\":0.0,\"vibratoHz\":5.0,\"roomMix\":0.0,\"presetLabel\":\"...\"},\"segments\":[{\"id\":\"P1\",\"kind\":\"text\"|\"visual\",\"text\":\"...\",\"voice\":\"..\",\"voiceFilter\":{\"pitch\":1.0,\"rate\":1.0},\"box\":[ymin,xmin,ymax,xmax],\"bgMusic\":\"...\",\"bgVolume\":0.18}]}\n\n");
-
-        if (previousPageSpokenSummary != null && !previousPageSpokenSummary.trim().isEmpty()) {
-            String trimmedPrev = previousPageSpokenSummary.trim();
-            if (trimmedPrev.length() > 1400) {
-                trimmedPrev = "…" + trimmedPrev.substring(trimmedPrev.length() - 1400);
+StringBuilder prompt = new StringBuilder(8192);
+            prompt.append("You are preparing a SINGLE book/PDF page for natural spoken narration via Microsoft Edge Neural TTS paired with our Physical TD-PSOLA Vocal-Tract & Acoustic Studio Engine.\n")
+                    .append("Inspect both the attached page image (if present) and the extracted OCR/HTML text below.\n\n")
+                    .append("Tasks:\n")
+                    .append("1. STRICT BOOK LANGUAGE RULE (`languageCode`, e.g. \"ru\", \"en\", \"uk\", \"de\", \"fr\", \"es\"):\n")
+                    .append("   - ALWAYS output ALL segments (`text` AND `visual` commentary/descriptions) in the EXACT language in which the book page itself is written!\n")
+                    .append("   - Even if the persona prompt below is written in Russian while the book is in English (or vice versa), you MUST still read and explain everything in the BOOK'S OWN LANGUAGE!\n")
+                    .append("   - THE ONLY EXCEPTION: switch to another language ONLY if the user's custom reading instruction EXPLICITLY commands translating/reading the book in a specific target language (e.g. \"читай на русском\", \"переводи на русский\", \"read this book in English\", \"translate into Spanish\").\n")
+                    .append("2. Recommend the best base Edge Neural voice matching that target speaking language and persona (`recommendedVoice`, e.g. \"ru-RU-DmitryNeural\", \"en-US-AndrewMultilingualNeural\", \"de-DE-FlorianMultilingualNeural\", \"de-DE-ConradNeural\", \"en-GB-RyanNeural\"). ")
+                    .append("Note: Edge `*MultilingualNeural` voices (such as `de-DE-FlorianMultilingualNeural`, `en-US-AndrewMultilingualNeural`, `fr-FR-RemyMultilingualNeural`) can speak ANY language while carrying subtle native vocal character!");
+            if (configuredVoice != null && !configuredVoice.trim().isEmpty()) {
+                prompt.append(" (User preferred base voice: ").append(configuredVoice.trim()).append(").");
             }
-            prompt.append("PREVIOUS SPOKEN NARRATION CONTEXT (your own recent words from the preceding page - use this continuity WITHOUT re-reading the previous page):\n\"\"\"\n")
-                    .append(trimmedPrev)
-                    .append("\n\"\"\"\n\n");
-        }
-        prompt.append(formatAnchorBlocksPrompt(anchorBlocks, rawText));
-        return prompt.toString();
+            prompt.append("\n")
+                    .append("3. Configure our Physical Vocal-Tract & Neural Prosody Filter (`voiceFilter`) to shape the voice organically WITHOUT any robotic artifacts:\n")
+                    .append("   - `pitch` (float 0.82..1.20, 1.0 = unchanged): passed directly to Edge Neural SSML prosody! Keep subtle & human: ~0.89-0.93 for older/deeper male voices (e.g. Albert Einstein, wise professor), ~0.83-0.88 for deep bass, ~1.06-1.15 for younger voices.\n")
+                    .append("   - `rate` (float 0.84..1.20, 1.0 = unchanged): neural speaking cadence (~0.90-0.95 for thoughtful thinkers like Einstein).\n")
+                    .append("   - `formantScale` (float 0.88..1.12, 1.0 = unchanged): physical Vocal Tract Length (VTL) formant ratio via pitch-synchronous TD-PSOLA! Values <1.0 (e.g. 0.91-0.94) physically lengthen the simulated throat/chest cavity for an older, fuller voice without sounding slowed down; >1.0 (e.g. 1.06-1.10) shortens the vocal tract for a younger voice.\n")
+                    .append("   - `bassDb` (-6..+6), `midWarmthDb` (-6..+6), `presenceDb` (-6..+6), `trebleDb` (-8..+6): gentle acoustic studio EQ in dB (keep subtle, +/-1..4 dB).\n")
+                    .append("   - `warmthDrive` (0.0..0.35): subtle triode harmonic warmth; `breathiness` (0.0..0.15): soft glottal air; `vibratoDepth` (0.0..0.22) & `vibratoHz` (4.5..5.5): delicate stochastic vocal-fold age micro-jitter (keep <=0.20 so it never sounds artificial!); `roomMix` (0.0..0.15): warm wooden study early reflections; `presetLabel`: short name.\n")
+                    .append("   - If there is NO custom persona/voice instruction, keep `voiceFilter` neutral (`pitch`:1.0, `rate`:1.0, `formantScale`:1.0, 0 dB EQ, 0 effects, `presetLabel`:\"Neutral\").\n")
+                    .append("4. Output ordered `segments` in top-to-bottom natural reading order for THIS PAGE ONLY:\n")
+                    .append("   - STRICT VERBATIM BOOK TEXT FOR WORD-BY-WORD HIGHLIGHTING (`kind`: \"text\"): For ALL body paragraphs, headings, and book sentences, read the EXACT printed words on the page faithfully word-for-word in order! Do NOT paraphrase, summarize, skip sentences, or rewrite the book's body text — only join hyphenated line-breaks, merge wrapped lines, and ignore page numbers / running headers / watermarks. Our reader highlights EVERY spoken word directly on the book page as you read, so `kind`: \"text\" MUST match the printed book words!\n")
+                    .append("   - NATURAL SPOKEN NUMBERS, DECIMALS & MEASUREMENT UNITS (APPLIES BY DEFAULT TO ALL `text` AND `visual` SEGMENTS!): ")
+                    .append("NEVER leave raw technical notation that TTS would read awkwardly like \"five point zero em\" / \"пять точка ноль м\"! ")
+                    .append("Write numbers with `.0` / `,0`, decimals, physical measurement units, math symbols, and abbreviations as natural human speech in the speaking language with correct grammatical case/agreement: ")
+                    .append("e.g., `5.0 m` or `5,0 м` -> \"5 метров\" (in Russian) or \"5 meters\" (in English), NOT \"пять точка ноль м\" / \"five point zero m\"; ")
+                    .append("`9.8 m/s²` -> \"9 и 8 десятых метра в секунду в квадрате\" / \"9.8 meters per second squared\"; ")
+                    .append("`20 °C` -> \"20 градусов Цельсия\" / \"20 degrees Celsius\"; `100 km/h` -> \"100 километров в час\" / \"100 kilometers per hour\"; ")
+                    .append("`3.0 kg` -> \"3 килограмма\" / \"3 kilograms\"; `1.5 s` -> \"полторы секунды\" / \"1.5 seconds\"; ")
+                    .append("expand abbreviations like `т.е.` -> \"то есть\", `т.д.` -> \"так далее\", `рис. 2` -> \"рисунок 2\", `Fig. 2` -> \"Figure 2\", `г.` -> \"года\". Keep all surrounding printed words unchanged!\n")
+                    .append("   - VECTORS, MATRICES & MATHEMATICAL CONTINUITY RULE (CRITICAL FOR NATURAL HUMAN EXPLANATION): ")
+                    .append("Whenever the page contains vectors (such as `(1, -1, 1)`, `[1, 2, 4]`, column vectors), matrices, vector addition/linear combinations like `(1, 1, 4) + (1, 2, 4)`, dot/cross products, systems of equations, or symbolic coordinate expressions, ")
+                    .append("NEVER read raw coordinate digits mechanically like \"один, минус один, один\" or \"один один четыре плюс один два четыре\" / \"open parenthesis one comma minus one comma one\"! ")
+                    .append("Instead, explain in clear, simple, living human words WHAT the vector/matrix represents and WHAT operation is happening, and NATURALLY REFER BACK to your own preceding words/vectors from earlier in the paragraph or previous page ")
+                    .append("(for example, in Russian: \"теперь давайте возьмём предыдущий вектор и прибавим к нему вот этот новый вектор — их соответствующие координаты складываются…\" or \"возьмём произвольный трёхмерный вектор и посмотрим, как матрица действует на него…\"; in English: \"now let's take the previous vector we just looked at and add this second vector to it component by component…\"). ")
+                    .append("Keep surrounding plain-prose sentences verbatim in `kind`: \"text\" so word highlighting stays aligned, and emit your natural plain-language explanation of vector/matrix formulas or coordinate operations as `kind`: \"visual\" (with `box` framing that exact formula/vector/matrix on the page) so the reader highlights the math expression while you explain it naturally!\n");
+            prompt.append("   - DYNAMIC SPEAKER VOICES (dialogue immersion): split `text` at SPEAKER-CHANGE boundaries so EACH segment has ONE speaker (narration flows uninterrupted); narrator keeps `recommendedVoice`, every speaking character gets \"voice\":\"<CAST voice>\", SAME voice per character. CAST: \"en-US-AndrewMultilingualNeural\" male warm, \"en-US-BrianMultilingualNeural\" male clear, \"de-DE-FlorianMultilingualNeural\" male deep/elder, \"en-US-EmmaMultilingualNeural\" female warm, \"de-DE-SeraphinaMultilingualNeural\" female young, \"ru-RU-DmitryNeural\" russian male, \"ru-RU-SvetlanaNeural\" russian female. NEVER change spoken words - only split & tag voices; stream as you go, do NOT pre-plan the whole page.\n");
+            if (hasCustomPrompt) {
+                prompt.append("   - USER CUSTOM READING INSTRUCTION / PERSONA (HIGHEST PRIORITY FOR VOICE FILTER & EXTRA COMMENTARY):\n")
+                        .append("     \"\"\"\n")
+                        .append(customPrompt.trim()).append("\n")
+                        .append("     \"\"\"\n")
+                        .append("   - Follow the user's custom reading instruction! Adapt `voiceFilter` and `recommendedVoice` to the requested persona. Remember Rule 1: speak EVERYTHING in the book's own language UNLESS the user instruction above explicitly asks to read/translate in a specific language! Keep the printed book paragraphs (`kind`: \"text\") word-for-word faithful to the printed book (with natural spoken numbers/units as above) so every read word highlights accurately on screen; whenever the persona adds its own real-life examples, analogies, thought experiments, or explanations of illustrations/photos, emit those additions as `kind`: \"visual\" segments (pointing `box` to the relevant illustration or paragraph) so word-by-word book tracking never loses sync!\n")
+                        .append("   - IMPORTANT FOR TTS: Write `text` purely as spoken words ready to be read aloud (no stage directions in brackets like [pause], no markdown `*` or `#`). To make a natural pause/stop in speech, split into a new segment or use punctuation (`...`, `—`). Include `box`: [ymin, xmin, ymax, xmax] (integers 0..1000) covering that paragraph/block on the page.\n");
+            } else {
+                prompt.append("   - For every `kind`: \"text\" block, include `box`: [ymin, xmin, ymax, xmax] (integers 0..1000) covering that exact paragraph/block on the page.\n");
+            }
+            prompt.append("   - For meaningful figures, diagrams, charts, tables, equations rendered as graphics, photos, or illustrations (`kind`: \"visual\"): insert them at the exact point in reading order where the narrator should point to and describe/explain the visual")
+                    .append(hasCustomPrompt ? " (in the requested persona/style, e.g. \"Look at this photo/diagram...\")" : " (naturally inviting the listener to look at the illustration/diagram and explaining what it shows)")
+                    .append(". Set `box` to the exact normalized bounding box [ymin, xmin, ymax, xmax] (0..1000 integers) around ONLY that visual element on the page image so the highlight glow frames that exact picture/diagram while you speak about it!\n")
+                    .append(hasAnchors ? " (and set \"id\" when matching an input block `[P1]`, `[FIG1]`, etc.)" : "")
+                    .append("   - CAPTION RULE (ONLY SKIP REDUNDANT PICTURE CAPTIONS): Often right underneath or beside a photo/figure/diagram there is a short printed caption (e.g. \"Рис. 1.2 ...\", \"Fig. 3: ...\", or a 1-sentence photo label) that says essentially the same thing you ALREADY explained in your `kind`: \"visual\" segment. Do NOT read that redundant caption a second time after describing the image — simply omit that short caption! Do NOT skip any normal body text of the book.\n")
+                    .append("   - Skip purely decorative page borders or tiny icons.\n")
+                    .append(NarratorMusicCatalog.buildGemmaPromptSection())
+                    .append("\n")
+                    .append("Return STRICT JSON ONLY with this schema:\n")
+                    .append("{\"languageCode\":\"...\",\"recommendedVoice\":\"...\",\"bgMusic\":\"...\",\"bgVolume\":0.18,\"voiceFilter\":{\"pitch\":1.0,\"rate\":1.0,\"formantScale\":1.0,\"bassDb\":0.0,\"midWarmthDb\":0.0,\"presenceDb\":0.0,\"trebleDb\":0.0,\"warmthDrive\":0.0,\"breathiness\":0.0,\"vibratoDepth\":0.0,\"vibratoHz\":5.0,\"roomMix\":0.0,\"presetLabel\":\"...\"},\"segments\":[{\"id\":\"P1\",\"kind\":\"text\"|\"visual\",\"text\":\"...\",\"voice\":\"..\",\"voiceFilter\":{\"pitch\":1.0,\"rate\":1.0},\"box\":[ymin,xmin,ymax,xmax],\"bgMusic\":\"...\",\"bgVolume\":0.18}]}\n\n");
+
+            if (previousPageSpokenSummary != null && !previousPageSpokenSummary.trim().isEmpty()) {
+                String trimmedPrev = previousPageSpokenSummary.trim();
+                if (trimmedPrev.length() > 1400) {
+                    trimmedPrev = "…" + trimmedPrev.substring(trimmedPrev.length() - 1400);
+                }
+                prompt.append("PREVIOUS SPOKEN NARRATION CONTEXT (your own recent words from the preceding page — use this continuity when referring back to \"the previous vector\", \"the formula we just discussed\", or continuing a sentence across page boundaries, WITHOUT re-reading the previous page):\n\"\"\"\n")
+                        .append(trimmedPrev)
+                        .append("\n\"\"\"\n\n");
+            }
+
+            prompt.append(formatAnchorBlocksPrompt(anchorBlocks, rawText));
+
+                    return prompt.toString();
     }
 
     static String buildGemmaRequestJson(
@@ -3173,9 +3192,6 @@ public final class GemmaPageReader {
             JSONObject genCfg = new JSONObject();
             genCfg.put("temperature", hasCustomPrompt ? 0.35 : 0.15);
             genCfg.put("responseMimeType", "application/json");
-            // Minimal thinking keeps math/narration quality but prevents the model from
-            // deliberating 6x longer (direct vs routed timing: 7s vs 40s on the same prompt).
-            genCfg.put("thinkingConfig", new JSONObject().put("thinkingLevel", "minimal"));
 
             JSONObject root = new JSONObject();
             root.put("contents", new JSONArray().put(content));
