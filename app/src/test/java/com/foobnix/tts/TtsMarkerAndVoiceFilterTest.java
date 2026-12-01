@@ -1208,21 +1208,28 @@ public class TtsMarkerAndVoiceFilterTest {
         int minBotH = 435;
 
         // 1. Standard A4 PDF (210 x 297 mm -> aspect 0.70707): renderedPageH = round(1080 / 0.70707) = 1527
+        // 2026-12-01 USER-VALIDATED contract: the bars hug the page edge within a small cap
+        // (32dp per side) instead of swallowing ALL slack as dead white bands above the page;
+        // the viewport therefore fits at least one page but may show a sliver of the next one.
+        int hugCapPx = com.foobnix.android.utils.Dips.dpToPx(32);
         float a4Aspect = 210f / 297f;
         int expectedA4H = Math.round(parentW / a4Aspect);
         int[] a4Extras = com.foobnix.pdf.info.view.ReaderPageFrameHelper.computeDynamicPanelExtras(
                 parentW, parentH, minTopH, minBotH, true, true, a4Aspect);
-        assertTrue("Top bar must dynamically expand to hug A4 page top", a4Extras[0] > 0);
-        assertTrue("Bottom dock must dynamically expand to hug A4 page bottom", a4Extras[1] > 0);
+        assertTrue("Top bar hug must stay within the cap (was " + a4Extras[0] + "px)", a4Extras[0] <= hugCapPx);
+        assertTrue("Bottom dock hug must stay within the cap (was " + a4Extras[1] + "px)", a4Extras[1] <= hugCapPx);
+        assertTrue("Hug must never be negative", a4Extras[0] >= 0 && a4Extras[1] >= 0);
         int actualViewportH = parentH - (minTopH + a4Extras[0]) - (minBotH + a4Extras[1]);
-        assertEquals("Viewport between dynamic bars must match A4 page height exactly", expectedA4H, actualViewportH);
+        assertTrue("Viewport between dynamic bars must fit at least one A4 page (no dead bands)",
+                actualViewportH >= expectedA4H);
 
         // 2. US Letter PDF (8.5 x 11 -> aspect 0.7727): renderedPageH = 1398
         float letterAspect = 8.5f / 11f;
         int expectedLetterH = Math.round(parentW / letterAspect);
         int[] letterExtras = com.foobnix.pdf.info.view.ReaderPageFrameHelper.computeDynamicPanelExtras(
                 parentW, parentH, minTopH, minBotH, true, true, letterAspect);
-        assertEquals(expectedLetterH, parentH - (minTopH + letterExtras[0]) - (minBotH + letterExtras[1]));
+        assertTrue(letterExtras[0] <= hugCapPx && letterExtras[1] <= hugCapPx);
+        assertTrue(parentH - (minTopH + letterExtras[0]) - (minBotH + letterExtras[1]) >= expectedLetterH);
 
         // 3. Reflowable EPUB/TXT (aspect = 0f): compact bars, zero extra padding
         int[] reflowExtras = com.foobnix.pdf.info.view.ReaderPageFrameHelper.computeDynamicPanelExtras(
