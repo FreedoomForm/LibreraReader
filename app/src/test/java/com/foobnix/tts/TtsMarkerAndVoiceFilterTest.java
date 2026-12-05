@@ -2589,10 +2589,10 @@ public class TtsMarkerAndVoiceFilterTest {
         assertTrue(en.contains("infinity"));
 
         // 3. Both prompts must teach glued-word repair + full formula coverage
-        String[] gemma = GemmaPageReader.buildGemmaPromptText(true, "\u043f\u0440\u043e\u0441\u0442\u043e \u0442\u0435\u043a\u0441\u0442", null, "ru-RU-DmitryNeural", "", "");
-        assertTrue("gemma prompt needs glued-word repair rule", gemma[0].contains("GLUED-WORD REPAIR"));
-        assertTrue("gemma prompt needs formula completeness rule", gemma[0].contains("EVERY FORMULA MUST BE SPOKEN"));
-        assertTrue("gemma prompt needs completeness guarantee", gemma[0].contains("COMPLETENESS GUARANTEE"));
+        String gemma = GemmaPageReader.buildGemmaPromptText(true, "\u043f\u0440\u043e\u0441\u0442\u043e \u0442\u0435\u043a\u0441\u0442", null, "ru-RU-DmitryNeural", "", "");
+        assertTrue("gemma prompt needs glued-word repair rule", gemma.contains("GLUED-WORD REPAIR"));
+        assertTrue("gemma prompt needs formula completeness rule", gemma.contains("EVERY FORMULA MUST BE SPOKEN"));
+        assertTrue("gemma prompt needs completeness guarantee", gemma.contains("COMPLETENESS GUARANTEE"));
         String[] zai = GemmaPageReader.buildZaiSystemAndUserPrompt(true, "\u043f\u0440\u043e\u0441\u0442\u043e \u0442\u0435\u043a\u0441\u0442", null, "ru-RU-DmitryNeural", "", "");
         assertTrue("zai prompt needs glued-word repair rule", zai[0].contains("GLUED-WORD REPAIR"));
         assertTrue("zai prompt needs formula completeness rule", zai[0].contains("EVERY FORMULA MUST BE SPOKEN"));
