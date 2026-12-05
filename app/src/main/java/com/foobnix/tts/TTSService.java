@@ -1304,7 +1304,7 @@ import java.util.concurrent.Future;
                                     nextAnchors = TtsPageElementNavigator.buildAnchorBlocksForAi(nextFlat, nextVisualGaps);
                                     boolean needsVision = TtsPageElementNavigator.pageLikelyNeedsVision(nextRawText, nextVisualGaps);
                                     if (GemmaPageReader.shouldCapturePageVision(needsVision, nextRawText)) {
-                                        nextJpeg = capturePageJpeg(np);
+                                        nextJpeg = capturePageJpeg(np, nextRawText);
                                     }
                                 }
                             } finally {
@@ -1667,7 +1667,7 @@ import java.util.concurrent.Future;
         });
     }
 
-    private byte[] capturePageJpeg(CodecPage page) {
+    private byte[] capturePageJpeg(CodecPage page, String rawPageText) {
         if (page == null) {
             return null;
         }
@@ -1679,7 +1679,14 @@ import java.util.concurrent.Future;
             }
             // Quality parity with the pre-GLM reader (0880170): 768px thumbnail, cap 1024, JPEG q72
             // — now overridable live from the site tuning panel.
-            Bitmap bmp = page.renderThumbnail(GemmaPageReader.tuningImageThumb);
+            int thumbPx = GemmaPageReader.tuningImageThumb;
+            if (GemmaPageReader.hasFormulaOrDecimalUnitSignals(rawPageText)) {
+                // 2026-12-01: dense math pages need a sharper render - at 768px the vision
+                // model cannot read small formula glyphs and skipped/misread ~half the
+                // symbols. Boost to at least 1024px (bounded by the site imageMaxDim).
+                thumbPx = Math.max(thumbPx, Math.min(1024, GemmaPageReader.tuningImageMaxDim));
+            }
+            Bitmap bmp = page.renderThumbnail(thumbPx);
             if (bmp == null) {
                 return null;
             }
@@ -1875,7 +1882,7 @@ import java.util.concurrent.Future;
                         pageAnchors = TtsPageElementNavigator.buildAnchorBlocksForAi(capturedFlat, visualGaps);
                         boolean needsVision = TtsPageElementNavigator.pageLikelyNeedsVision(rawPageText, visualGaps);
                         if (GemmaPageReader.shouldCapturePageVision(needsVision, rawPageText)) {
-                            pageJpegBytes = capturePageJpeg(page);
+                            pageJpegBytes = capturePageJpeg(page, rawPageText);
                         }
                     }
                 } finally {

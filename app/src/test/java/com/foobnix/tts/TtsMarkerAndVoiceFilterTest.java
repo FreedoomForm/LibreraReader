@@ -2567,4 +2567,35 @@ public class TtsMarkerAndVoiceFilterTest {
                 1080, 1200, 140, 150, true, true, 0.7727f, hug);
         org.junit.Assert.assertArrayEquals(new int[]{0, 0}, noSlack);
     }
+
+    @Test
+    public void mathPageFixes_normalizeExtraction_expandSymbols_andPromptsDemandFullCoverage() {
+        // 1. LaTeX relation symbols arrive as base + combining slash: "g(a)\u0338 = 0" prints "g(a) != 0"
+        String fixed = GemmaPageReader.normalizeExtractedPageText("g(a)\u0338 = 0 и x\u0338< y, soft\u00ADhyphen \u200Bz");
+        assertTrue("combining-slash = must become \u2260 (got: " + fixed + ")", fixed.contains("\u2260"));
+        assertFalse("raw combining solidus must be gone", fixed.contains("\u0338"));
+        assertFalse("soft hyphen must be stripped", fixed.contains("\u00AD"));
+        assertFalse("zero-width space must be stripped", fixed.contains("\u200B"));
+
+        // 2. Residual symbols in spoken text expand to words (RU + EN)
+        String ru = GemmaPageReader.expandResidualMathAndUnitsForTts("x \u2192 \u221E, \u03B8 \u2264 \u03C0/2, f \u2260 g", "ru");
+        assertTrue("\u2192 must be spoken as \u0441\u0442\u0440\u0435\u043c\u0438\u0442\u0441\u044f", ru.contains("\u0441\u0442\u0440\u0435\u043c\u0438\u0442\u0441\u044f"));
+        assertTrue("\u221E must be spoken", ru.contains("\u0431\u0435\u0441\u043a\u043e\u043d\u0435\u0447\u043d"));
+        assertTrue("\u03B8 must be spoken as \u0442\u0435\u0442\u0430", ru.contains("\u0442\u0435\u0442\u0430"));
+        assertTrue("\u2264 must be spoken", ru.contains("\u043c\u0435\u043d\u044c\u0448\u0435 \u0438\u043b\u0438 \u0440\u0430\u0432\u043d\u043e"));
+        assertTrue("\u2260 must be spoken", ru.contains("\u043d\u0435 \u0440\u0430\u0432\u043d\u043e"));
+        String en = GemmaPageReader.expandResidualMathAndUnitsForTts("x \u2192 \u221E and a \u2260 b", "en");
+        assertTrue(en.contains("approaches"));
+        assertTrue(en.contains("infinity"));
+
+        // 3. Both prompts must teach glued-word repair + full formula coverage
+        String[] gemma = GemmaPageReader.buildGemmaPromptText(true, "\u043f\u0440\u043e\u0441\u0442\u043e \u0442\u0435\u043a\u0441\u0442", null, "ru-RU-DmitryNeural", "", "");
+        assertTrue("gemma prompt needs glued-word repair rule", gemma[0].contains("GLUED-WORD REPAIR"));
+        assertTrue("gemma prompt needs formula completeness rule", gemma[0].contains("EVERY FORMULA MUST BE SPOKEN"));
+        assertTrue("gemma prompt needs completeness guarantee", gemma[0].contains("COMPLETENESS GUARANTEE"));
+        String[] zai = GemmaPageReader.buildZaiSystemAndUserPrompt(true, "\u043f\u0440\u043e\u0441\u0442\u043e \u0442\u0435\u043a\u0441\u0442", null, "ru-RU-DmitryNeural", "", "");
+        assertTrue("zai prompt needs glued-word repair rule", zai[0].contains("GLUED-WORD REPAIR"));
+        assertTrue("zai prompt needs formula completeness rule", zai[0].contains("EVERY FORMULA MUST BE SPOKEN"));
+        assertTrue("zai prompt needs completeness guarantee", zai[0].contains("COMPLETENESS GUARANTEE"));
+    }
 }

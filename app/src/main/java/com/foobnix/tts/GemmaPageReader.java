@@ -1754,6 +1754,47 @@ public final class GemmaPageReader {
         // Strip trailing .0 on exact integer measurements (5.0 -> 5, never "пять точка ноль" / "five point zero")
         out = out.replaceAll("(\\d+)\\.0(?!\\d)", "$1");
 
+        // Math SYMBOLS that survive into the spoken text (formula-heavy PDFs): expand to
+        // words so Edge TTS never skips or garbles them (2026-12-01 user report: half the
+        // symbols of a LaTeX math study guide were misread/skipped).
+        out = out.replace("≠", ru ? " не равно " : " not equal to ");
+        out = out.replace("≤", ru ? " меньше или равно " : " less than or equal to ");
+        out = out.replace("≥", ru ? " больше или равно " : " greater than or equal to ");
+        out = out.replace("≮", ru ? " не меньше " : " not less than ");
+        out = out.replace("≯", ru ? " не больше " : " not greater than ");
+        out = out.replace("≈", ru ? " приблизительно равно " : " approximately equal to ");
+        out = out.replace("±", ru ? " плюс-минус " : " plus or minus ");
+        out = out.replace("→", ru ? " стремится к " : " approaches ");
+        out = out.replace("∈", ru ? " принадлежит " : " belongs to ");
+        out = out.replace("∉", ru ? " не принадлежит " : " does not belong to ");
+        out = out.replace("×", ru ? " умножить на " : " times ");
+        out = out.replace("·", ru ? " умножить на " : " times ");
+        out = out.replace("÷", ru ? " делить на " : " divided by ");
+        out = out.replace("∞", ru ? " бесконечность " : " infinity ");
+        out = out.replace("√", ru ? " корень " : " square root ");
+        out = out.replace("∑", ru ? " сумма " : " sum ");
+        out = out.replace("∫", ru ? " интеграл " : " integral ");
+        out = out.replace("∂", ru ? " частная производная " : " partial derivative ");
+        if (ru) {
+            out = out.replace("α", " альфа ").replace("β", " бета ").replace("γ", " гамма ")
+                    .replace("δ", " дельта ").replace("ε", " эпсилон ").replace("ζ", " дзета ")
+                    .replace("η", " эта ").replace("θ", " тета ").replace("ι", " йота ")
+                    .replace("κ", " каппа ").replace("λ", " лямбда ").replace("μ", " мю ")
+                    .replace("ν", " ню ").replace("ξ", " кси ").replace("ρ", " ро ")
+                    .replace("σ", " сигма ").replace("τ", " тау ").replace("υ", " ипсилон ")
+                    .replace("φ", " фи ").replace("χ", " хи ").replace("ψ", " пси ")
+                    .replace("ω", " омега ").replace("π", " пи ")
+                    .replace("Γ", " гамма ").replace("Δ", " дельта ").replace("Θ", " тета ")
+                    .replace("Λ", " лямбда ").replace("Ξ", " кси ").replace("Π", " пи ")
+                    .replace("Σ", " сигма ").replace("Φ", " фи ").replace("Ψ", " пси ")
+                    .replace("Ω", " омега ");
+        } else {
+            out = out.replace("α", " alpha ").replace("β", " beta ").replace("γ", " gamma ")
+                    .replace("δ", " delta ").replace("ε", " epsilon ").replace("θ", " theta ")
+                    .replace("λ", " lambda ").replace("μ", " mu ").replace("π", " pi ")
+                    .replace("σ", " sigma ").replace("φ", " phi ").replace("ω", " omega ")
+                    .replace("Δ", " delta ").replace("Σ", " sigma ").replace("Ω", " omega ");
+        }
         if (ru) {
             out = out.replaceAll("(?i)\\bE\\s*=\\s*m\\s*c\\s*(?:\\^\\s*2|²)(?![а-яёА-ЯЁa-zA-Z0-9])", "е равно эм це в квадрате");
             out = out.replaceAll("\\^\\s*2(?![0-9])", " в квадрате");
@@ -2890,10 +2931,31 @@ public final class GemmaPageReader {
 
     // ==================== 15K-TPM COMPACT PROMPT & PAYLOAD BUILDERS ====================
 
+    /**
+     * Repairs the classic PDF text-extraction defects BEFORE the text reaches the model:
+     * 1. LaTeX relation symbols extracted as base+combining-slash ("g(a)\u0338 = 0" really
+     *    prints "g(a) != 0"): "=\u0338" / "\u0338=" -> "≠", same for &lt; &gt; and ∈.
+     * 2. Soft hyphens and zero-width characters that make TTS splice words wrongly.
+     * (Glued math-mode word runs like "непрерывнывточкеa" cannot be split without a
+     * dictionary - the PROMPT teaches the model to restore those boundaries itself.)
+     */
+    static String normalizeExtractedPageText(String text) {
+        if (text == null || text.isEmpty()) return "";
+        String out = text;
+        out = out.replace("\u00AD", "");
+        out = out.replace("\u200B", "").replace("\uFEFF", "").replace("\u2060", "");
+        out = out.replaceAll("\\u0338\\s*=|=\\s*\\u0338", "≠");
+        out = out.replaceAll("\\u0338\\s*<|<\\s*\\u0338", "≮");
+        out = out.replaceAll("\\u0338\\s*>|>\\s*\\u0338", "≯");
+        out = out.replaceAll("\\u2208\\s*\\u0338|\\u0338\\s*\\u2208", "∉");
+        out = out.replace("\u0338", "");
+        return out;
+    }
+
     static String formatAnchorBlocksPrompt(List<AnchorBlock> anchorBlocks, String fallbackRawText) {
         if (anchorBlocks == null || anchorBlocks.isEmpty()) {
             if (fallbackRawText != null && !fallbackRawText.isEmpty()) {
-                return "PAGE:\n" + fallbackRawText;
+                return "PAGE:\n" + normalizeExtractedPageText(fallbackRawText);
             }
             return "PAGE: (image-only page — read/describe visible content)";
         }
@@ -2901,6 +2963,7 @@ public final class GemmaPageReader {
         sb.append("BLOCKS:\n");
         for (AnchorBlock b : anchorBlocks) {
             if (b == null || b.id.isEmpty()) continue;
+            String bText = normalizeExtractedPageText(b.text);
             if (b.isVisual) {
                 int ymin = b.box != null ? Math.round(b.box.top * 1000f) : 0;
                 int xmin = b.box != null ? Math.round(b.box.left * 1000f) : 0;
@@ -2908,10 +2971,10 @@ public final class GemmaPageReader {
                 int xmax = b.box != null ? Math.round(b.box.right * 1000f) : 1000;
                 sb.append("[").append(b.id).append(" box=").append(ymin).append(",").append(xmin)
                         .append(",").append(ymax).append(",").append(xmax).append("] ")
-                        .append(b.text.isEmpty() ? "(figure/formula)" : b.text)
+                        .append(bText.isEmpty() ? "(figure/formula)" : bText)
                         .append("\n");
-            } else if (!b.text.isEmpty()) {
-                sb.append("[").append(b.id).append("] ").append(b.text).append("\n");
+            } else if (!bText.isEmpty()) {
+                sb.append("[").append(b.id).append("] ").append(bText).append("\n");
             }
         }
         return sb.toString().trim();
@@ -3071,6 +3134,9 @@ public final class GemmaPageReader {
                 .append("Instead, explain in clear, living human words WHAT the vector/matrix represents and WHAT operation is happening, and NATURALLY REFER BACK to your own preceding words/vectors ")
                 .append("(e.g. \"теперь давайте возьмём предыдущий вектор и прибавим к нему вот этот новый вектор — их соответствующие координаты складываются…\" / \"now let's take the previous vector we just looked at and add this second vector component by component…\"). ")
                 .append("Keep surrounding plain prose verbatim in `kind`: \"text\", and emit your natural explanation of vector/matrix formulas as `kind`: \"visual\"!\n")
+                .append("   - MATHEMATICAL TEXT & GLUED-WORD REPAIR (CRITICAL FOR SCIENTIFIC/LaTeX PAGES): math-mode typesetting often prints words WITHOUT spaces (e.g. \"непрерывнывточкеa\" really is \"непрерывны в точке a\", \"еслиfиgнепрерывнывa\" = \"если f и g непрерывны в a\") and relation symbols may arrive mangled (a lone combining slash after/before = means ≠). Mentally restore the natural word boundaries and symbols - cross-checking the page image - and speak normal words. NEVER read a glued run letter-by-letter as one giant word, and NEVER drop it.\n")
+                .append("   - EVERY FORMULA MUST BE SPOKEN COMPLETELY (a formula study guide's formulas ARE its content): for each printed equation, limit, derivative or expression in reading order, produce segments that READ IT FULLY in natural spoken math of the book's language (e.g. \"f плюс g\", \"m секанс равна отношению f от x минус f от a к x минус a\", \"предел при x стремится к a\", \"x в квадрате плюс три x плюс два\"). NEVER replace an equation with just \"далее формула\" or a summary that omits its symbols - the listener must hear EVERY term and symbol. The VECTORS/MATRICES rule above only forbids mechanically digit-reading coordinate tuples; it is NEVER a reason to skip algebra.\n")
+                .append("   - COMPLETENESS GUARANTEE: cover every sentence AND every formula of the page in order - nothing may be skipped or silently dropped. When the extracted text is damaged or disagrees with the page image, TRUST THE PAGE IMAGE and the `[P]` anchor blocks.\n")
                 .append("   - DYNAMIC SPEAKER VOICES (dialogue immersion): split `text` at SPEAKER-CHANGE boundaries so EACH segment has ONE speaker (narration flows uninterrupted); narrator keeps `recommendedVoice`, every speaking character gets `\"voice\":\"<CAST voice>\"`, SAME voice per character. CAST: \"en-US-AndrewMultilingualNeural\" male warm, \"en-US-BrianMultilingualNeural\" male clear, \"de-DE-FlorianMultilingualNeural\" male deep/elder, \"en-US-EmmaMultilingualNeural\" female warm, \"de-DE-SeraphinaMultilingualNeural\" female young, \"ru-RU-DmitryNeural\" russian male, \"ru-RU-SvetlanaNeural\" russian female. NEVER change spoken words - only split & tag voices; stream as you go, do NOT pre-plan the whole page.\n");
 
         if (hasCustomPrompt) {
@@ -3215,7 +3281,10 @@ StringBuilder prompt = new StringBuilder(8192);
                     .append("NEVER read raw coordinate digits mechanically like \"один, минус один, один\" or \"один один четыре плюс один два четыре\" / \"open parenthesis one comma minus one comma one\"! ")
                     .append("Instead, explain in clear, simple, living human words WHAT the vector/matrix represents and WHAT operation is happening, and NATURALLY REFER BACK to your own preceding words/vectors from earlier in the paragraph or previous page ")
                     .append("(for example, in Russian: \"теперь давайте возьмём предыдущий вектор и прибавим к нему вот этот новый вектор — их соответствующие координаты складываются…\" or \"возьмём произвольный трёхмерный вектор и посмотрим, как матрица действует на него…\"; in English: \"now let's take the previous vector we just looked at and add this second vector to it component by component…\"). ")
-                    .append("Keep surrounding plain-prose sentences verbatim in `kind`: \"text\" so word highlighting stays aligned, and emit your natural plain-language explanation of vector/matrix formulas or coordinate operations as `kind`: \"visual\" (with `box` framing that exact formula/vector/matrix on the page) so the reader highlights the math expression while you explain it naturally!\n");
+                    .append("Keep surrounding plain-prose sentences verbatim in `kind`: \"text\" so word highlighting stays aligned, and emit your natural plain-language explanation of vector/matrix formulas or coordinate operations as `kind`: \"visual\" (with `box` framing that exact formula/vector/matrix on the page) so the reader highlights the math expression while you explain it naturally!\n")
+                    .append("   - MATHEMATICAL TEXT & GLUED-WORD REPAIR (CRITICAL FOR SCIENTIFIC/LaTeX PAGES): math-mode typesetting often prints words WITHOUT spaces (e.g. \"непрерывнывточкеa\" really is \"непрерывны в точке a\", \"еслиfиgнепрерывнывa\" = \"если f и g непрерывны в a\") and relation symbols may arrive mangled (a lone combining slash after/before = means ≠). Mentally restore the natural word boundaries and symbols - cross-checking the page image - and speak normal words. NEVER read a glued run letter-by-letter as one giant word, and NEVER drop it.\n")
+                    .append("   - EVERY FORMULA MUST BE SPOKEN COMPLETELY (a formula study guide's formulas ARE its content): for each printed equation, limit, derivative or expression in reading order, produce segments that READ IT FULLY in natural spoken math of the book's language (e.g. \"f плюс g\", \"m секанс равна отношению f от x минус f от a к x минус a\", \"предел при x стремится к a\", \"x в квадрате плюс три x плюс два\" - or the English equivalents). NEVER replace an equation with just \"далее формула\" / \"here is a formula\" or a summary that omits its symbols - the listener must hear EVERY term and symbol. The VECTORS/MATRICES rule above only forbids mechanically digit-reading coordinate tuples; it is NEVER a reason to skip algebra.\n")
+                    .append("   - COMPLETENESS GUARANTEE: cover every sentence AND every formula of the page in order - nothing may be skipped or silently dropped. When the extracted text is damaged or disagrees with the page image, TRUST THE PAGE IMAGE and the `[P]` anchor blocks.\n");
             prompt.append("   - DYNAMIC SPEAKER VOICES (dialogue immersion): split `text` at SPEAKER-CHANGE boundaries so EACH segment has ONE speaker (narration flows uninterrupted); narrator keeps `recommendedVoice`, every speaking character gets \"voice\":\"<CAST voice>\", SAME voice per character. CAST: \"en-US-AndrewMultilingualNeural\" male warm, \"en-US-BrianMultilingualNeural\" male clear, \"de-DE-FlorianMultilingualNeural\" male deep/elder, \"en-US-EmmaMultilingualNeural\" female warm, \"de-DE-SeraphinaMultilingualNeural\" female young, \"ru-RU-DmitryNeural\" russian male, \"ru-RU-SvetlanaNeural\" russian female. NEVER change spoken words - only split & tag voices; stream as you go, do NOT pre-plan the whole page.\n");
             if (hasCustomPrompt) {
                 prompt.append("   - USER CUSTOM READING INSTRUCTION / PERSONA (HIGHEST PRIORITY FOR VOICE FILTER & EXTRA COMMENTARY):\n")
