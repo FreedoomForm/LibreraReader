@@ -2886,25 +2886,14 @@ import java.util.concurrent.Future;
         // highlight holds smoothly on the current word and NEVER jumps to another paragraph or flashes seg.box!
         final int[] wbMappedIndices;
         if (!seg.isVisual && hasPageWords && boundaries != null && !boundaries.isEmpty()) {
-            List<EdgeTtsClient.WordBoundary> slice = clampedStartWb > 0
-                    ? boundaries.subList(clampedStartWb, boundaries.size())
-                    : boundaries;
-            // Classify expansion-injected spoken tokens (symbol/unit phrases, spoken number
-            // words) so they can never false-match printed words further down the page and
-            // race the highlight cursor ahead of the speech (2026-12-19 drift fix).
-            boolean[] syntheticFull = TTSEngine.classifySyntheticBoundaries(seg.sourceText, boundaries);
-            boolean[] syntheticSlice = (clampedStartWb > 0 && syntheticFull != null)
-                    ? java.util.Arrays.copyOfRange(syntheticFull, clampedStartWb, boundaries.size())
-                    : syntheticFull;
-            int[] alignedSlice = TTSEngine.preAlignSegmentBoundaries(
-                    pageWords, slice, alignPtr[0], prevSegWasVisual, null, syntheticSlice);
-            if (clampedStartWb == 0) {
-                wbMappedIndices = alignedSlice;
-            } else {
-                wbMappedIndices = new int[boundaries.size()];
-                java.util.Arrays.fill(wbMappedIndices, -1);
-                System.arraycopy(alignedSlice, 0, wbMappedIndices, clampedStartWb, alignedSlice.length);
-            }
+            // Provenance mapping (2026-12-19 drift fix v2): spoken tokens are routed through
+            // their SOURCE words (pre-expansion model output) to the page boxes, so words
+            // injected by symbol/unit expansion ("\u0431\u043e\u043b\u044c\u0448\u0435 \u0438\u043b\u0438 \u0440\u0430\u0432\u043d\u043e" for "\u2265", "\u043c\u0435\u0442\u0440\u043e\u0432" for "\u043c")
+            // ride their source word's box and can never false-match printed words further
+            // down the page (which raced the highlight cursor ahead of the speech).
+            wbMappedIndices = TTSEngine.mapSegmentBoundariesToPage(
+                    pageWords, boundaries, seg.sourceText, alignPtr[0], prevSegWasVisual, null,
+                    clampedStartWb);
         } else {
             wbMappedIndices = null;
         }

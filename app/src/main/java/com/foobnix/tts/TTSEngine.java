@@ -809,6 +809,183 @@ public class TTSEngine {
     }
 
     /**
+     * Maps every Edge TTS word-boundary token to its SOURCE word index (the pre-expansion
+     * model output, whitespace tokens in order). Expansion-injected spoken words (symbol/unit
+     * phrases like "\u0431\u043e\u043b\u044c\u0448\u0435 \u0438\u043b\u0438 \u0440\u0430\u0432\u043d\u043e" for "\u2265", "\u043c\u0435\u0442\u0440\u043e\u0432" for "\u043c", spoken number
+     * words for "1905") attach to the source word that spawned them WITHOUT consuming it, so
+     * they inherit that word's page position instead of being text-matched against printed
+     * words. Direct text-matching of injected words is exactly what raced the highlight cursor
+     * ahead of the speech (2026-12-19 "reads the top, highlights the bottom" bug).
+     *
+     * @return array of length {@code boundaries.size()}; each entry is a source word index or -1
+     */
+    public static int[] mapBoundariesToSourceWords(
+            final java.util.List<String> srcRaw,
+            final java.util.List<EdgeTtsClient.WordBoundary> boundaries) {
+        final int m = boundaries == null ? 0 : boundaries.size();
+        final int[] srcIdx = new int[m];
+        java.util.Arrays.fill(srcIdx, -1);
+        final int n = srcRaw == null ? 0 : srcRaw.size();
+        if (m == 0 || n == 0) {
+            return srcIdx;
+        }
+        final String[] srcNorms = new String[n];
+        for (int k = 0; k < n; k++) {
+            srcNorms[k] = normalizeWord(srcRaw.get(k));
+        }
+        int i = 0;
+        for (int j = 0; j < m; j++) {
+            EdgeTtsClient.WordBoundary wb = boundaries.get(j);
+            String bn = wb != null ? normalizeWord(wb.text) : "";
+            if (bn.isEmpty()) {
+                continue;
+            }
+            if (i < n && diffWordsLooselyEqual(srcNorms[i], bn)) {
+                srcIdx[j] = i;
+                i++;
+                continue;
+            }
+            int found = -1;
+            int lim = Math.min(n, i + 3);
+            for (int k = i + 1; k < lim; k++) {
+                if (diffWordsLooselyEqual(srcNorms[k], bn)) {
+                    found = k;
+                    break;
+                }
+            }
+            if (found >= 0) {
+                srcIdx[j] = found;
+                i = found + 1;
+            } else {
+                // Expansion-injected (or TTS-split) token: attach to the CURRENT source word
+                // without consuming it - several injected words share one parent ("\u0431\u043e\u043b\u044c\u0448\u0435", "\u0438\u043b\u0438",
+                // "\u0440\u0430\u0432\u043d\u043e" all ride the symbol word they were expanded from).
+                srcIdx[j] = i < n ? i : -1;
+            }
+        }
+        return srcIdx;
+    }
+
+    /**
+     * Full spoken-token -> page-word mapping for one narration segment: boundaries are routed
+     * through their SOURCE words ({@link #mapBoundariesToSourceWords}), and the source words -
+     * which are near-verbatim with the printed page - are aligned to the page word boxes in a
+     * single monotonic pass. Injected words therefore follow their source word's page box
+     * (highlighting "\u043c" while "\u043c\u0435\u0442\u0440\u043e\u0432" is spoken) and can never false-match printed words
+     * elsewhere on the page.
+     */
+    public static int[] mapSegmentBoundariesToPage(
+            final java.util.List<org.ebookdroid.droids.mupdf.codec.TextWord> pageWords,
+            final java.util.List<EdgeTtsClient.WordBoundary> boundaries,
+            final String sourceText,
+            final int startPtr,
+            final boolean afterVisual,
+            final int[] nextPtrOut) {
+        return mapSegmentBoundariesToPage(pageWords, boundaries, sourceText, startPtr,
+                afterVisual, nextPtrOut, 0);
+    }
+
+    /**
+     * @param startBoundaryIdx resume support: alignment of source words anchors at the SOURCE
+     *                         word of the first boundary from this index (mid-segment resume),
+     *                         never at source word 0, so earlier source words cannot consume
+     *                         page boxes at/after the resume point and shift the mapping.
+     */
+    public static int[] mapSegmentBoundariesToPage(
+            final java.util.List<org.ebookdroid.droids.mupdf.codec.TextWord> pageWords,
+            final java.util.List<EdgeTtsClient.WordBoundary> boundaries,
+            final String sourceText,
+            final int startPtr,
+            final boolean afterVisual,
+            final int[] nextPtrOut,
+            final int startBoundaryIdx) {
+        final int m = boundaries == null ? 0 : boundaries.size();
+        final int[] mapped = new int[m];
+        java.util.Arrays.fill(mapped, -1);
+        if (m == 0) {
+            return mapped;
+        }
+        final java.util.ArrayList<String> srcRaw = new java.util.ArrayList<String>();
+        if (sourceText != null && !sourceText.trim().isEmpty()) {
+            for (final String w : sourceText.trim().split("\\s+")) {
+                if (!w.isEmpty()) {
+                    srcRaw.add(w);
+                }
+            }
+        }
+        // Safety valve: when the source has no words (unknown provenance) or the tokenizations
+        // are wildly different (CJK source "words" are whole clauses split differently by the
+        // TTS - boundaries far outnumber source tokens), fall back to the legacy direct
+        // text-matching pipeline on the resume slice.
+        if (srcRaw.isEmpty() || pageWords == null || pageWords.isEmpty()
+                || m > srcRaw.size() * 2 + 2) {
+            List<EdgeTtsClient.WordBoundary> slice = startBoundaryIdx > 0
+                    ? boundaries.subList(Math.min(startBoundaryIdx, m), m)
+                    : boundaries;
+            int[] legacy = preAlignSegmentBoundaries(pageWords, slice, startPtr, afterVisual, nextPtrOut);
+            if (startBoundaryIdx == 0) {
+                return legacy;
+            }
+            System.arraycopy(legacy, 0, mapped, Math.min(startBoundaryIdx, m), legacy.length);
+            return mapped;
+        }
+
+        // PASS 2 first: spoken boundaries -> source words (full streams, order-true).
+        int[] srcIdx = mapBoundariesToSourceWords(srcRaw, boundaries);
+
+        // Resume anchor: the earliest source word spoken from startBoundaryIdx onward.
+        int s0 = Integer.MAX_VALUE;
+        for (int j = Math.max(0, Math.min(startBoundaryIdx, m - 1)); j < m; j++) {
+            if (srcIdx[j] >= 0 && srcIdx[j] < s0) {
+                s0 = srcIdx[j];
+            }
+        }
+        if (s0 == Integer.MAX_VALUE) {
+            s0 = 0;
+        }
+
+        // PASS 1: source words [s0..] -> page words. Source words include symbol tokens
+        // ("\u2265", "\u00b2"), matched positionally against identical symbol words on the page
+        // (empty-norm zip inside preAlignSegmentBoundaries).
+        java.util.List<EdgeTtsClient.WordBoundary> pseudo =
+                new java.util.ArrayList<EdgeTtsClient.WordBoundary>(srcRaw.size() - s0);
+        for (int k = s0; k < srcRaw.size(); k++) {
+            pseudo.add(new EdgeTtsClient.WordBoundary(0L, 0L, srcRaw.get(k)));
+        }
+        final int[] nextPtr1 = new int[]{0};
+        int[] pageOfSrcTail = preAlignSegmentBoundaries(pageWords, pseudo, startPtr, afterVisual, nextPtr1);
+        if (nextPtrOut != null && nextPtrOut.length > 0) {
+            nextPtrOut[0] = nextPtr1[0];
+        }
+
+        // Compose: boundary -> source word -> page word.
+        for (int j = 0; j < m; j++) {
+            int s = srcIdx[j];
+            if (s >= s0 && s - s0 < pageOfSrcTail.length && pageOfSrcTail[s - s0] >= 0) {
+                mapped[j] = pageOfSrcTail[s - s0];
+            }
+        }
+        return mapped;
+    }
+
+    /** Loose equality for the source-vs-spoken word diff (exact, decimal-tail, or >=3-char stem). */
+    static boolean diffWordsLooselyEqual(final String aNorm, final String bNorm) {
+        if (aNorm == null || bNorm == null || aNorm.isEmpty() || bNorm.isEmpty()) {
+            return false;
+        }
+        if (aNorm.equals(bNorm)) {
+            return true;
+        }
+        if (isAllDigits(aNorm) && isAllDigits(bNorm)) {
+            String s = aNorm.length() <= bNorm.length() ? aNorm : bNorm;
+            String l = aNorm.length() <= bNorm.length() ? bNorm : aNorm;
+            return l.startsWith(s) && isAllZerosFrom(l, s.length());
+        }
+        final int minLen = Math.min(aNorm.length(), bNorm.length());
+        return minLen >= 3 && (aNorm.startsWith(bNorm) || bNorm.startsWith(aNorm));
+    }
+
+    /**
      * Pre-aligns an ordered list of Edge TTS {@link EdgeTtsClient.WordBoundary} tokens for a single
      * spoken {@code text} segment against the page's {@code TextWord} boxes starting at {@code startPtr}.
      *
@@ -838,105 +1015,6 @@ public class TTSEngine {
             final int startPtr,
             final boolean afterVisual,
             final int[] nextPtrOut) {
-        return preAlignSegmentBoundaries(src, boundaries, startPtr, afterVisual, nextPtrOut, null);
-    }
-
-    /**
-     * Classifies Edge TTS word-boundary tokens as SYNTHETIC - injected by symbol/unit expansion
-     * ({@code expandResidualMathAndUnitsForTts}: "\u2265" -> "\u0431\u043e\u043b\u044c\u0448\u0435 \u0438\u043b\u0438 \u0440\u0430\u0432\u043d\u043e", "\u00b2" -> " \u0432 \u043a\u0432\u0430\u0434\u0440\u0430\u0442\u0435", "\u043c" -> "\u043c\u0435\u0442\u0440\u043e\u0432") or spoken
-     * number words ("1905" -> "\u0442\u044b\u0441\u044f\u0447\u0430 \u0434\u0435\u0432\u044f\u0442\u0441\u043e\u0442 \u043f\u044f\u0442\u043e\u043c") - versus tokens genuinely derived
-     * from a source word. Synthetic tokens must NEVER be text-matched against printed page words:
-     * they are common words ("\u0438\u043b\u0438", "\u0440\u0430\u0432\u043d\u043e", "\u0432") that false-match real words further down
-     * the page and race the aligner cursor forward - the 2026-12-19 "reads the top of the page
-     * but highlights words at the bottom" bug. Tokens classified synthetic stay on hold (-1).
-     *
-     * <p>When the source text and the spoken stream clearly do not correspond at all (e.g. CJK
-     * text where source "words" are whole clauses tokenized differently by the TTS), the method
-     * safely falls back to trusting every token (legacy behavior).
-     */
-    public static boolean[] classifySyntheticBoundaries(
-            final String sourceText,
-            final java.util.List<EdgeTtsClient.WordBoundary> boundaries) {
-        final int m = boundaries == null ? 0 : boundaries.size();
-        final boolean[] synthetic = new boolean[m];
-        if (m == 0) {
-            return synthetic;
-        }
-        final java.util.ArrayList<String> srcNorms = new java.util.ArrayList<String>();
-        if (sourceText != null) {
-            for (final String w : sourceText.split("\\s+")) {
-                String nw = normalizeWord(w);
-                if (!nw.isEmpty()) {
-                    srcNorms.add(nw);
-                }
-            }
-        }
-        if (srcNorms.isEmpty()) {
-            return synthetic; // no source info -> trust everything (legacy behavior)
-        }
-        int i = 0; // source cursor
-        int trusted = 0;
-        for (int j = 0; j < m; j++) {
-            EdgeTtsClient.WordBoundary wb = boundaries.get(j);
-            String bn = wb != null ? normalizeWord(wb.text) : "";
-            if (bn.isEmpty()) {
-                continue; // punctuation-only: the aligner skips these anyway
-            }
-            if (i < srcNorms.size() && diffWordsLooselyEqual(srcNorms.get(i), bn)) {
-                synthetic[j] = false;
-                i++;
-                trusted++;
-                continue;
-            }
-            // Small look-ahead: a multi-word replacement can swallow the current source word.
-            int found = -1;
-            int lim = Math.min(srcNorms.size(), i + 3);
-            for (int k = i + 1; k < lim; k++) {
-                if (diffWordsLooselyEqual(srcNorms.get(k), bn)) {
-                    found = k;
-                    break;
-                }
-            }
-            if (found >= 0) {
-                synthetic[j] = false;
-                i = found + 1;
-                trusted++;
-            } else {
-                synthetic[j] = true;
-            }
-        }
-        // Tokenization-mismatch safety valve (CJK / whole-clause source words): when NOTHING
-        // matched and the source is tiny, the streams are not word-comparable - trust all.
-        if (trusted == 0 && srcNorms.size() <= 2 && m > 4) {
-            java.util.Arrays.fill(synthetic, false);
-        }
-        return synthetic;
-    }
-
-    /** Loose equality for the source-vs-spoken word diff (exact, decimal-tail, or >=3-char stem). */
-    static boolean diffWordsLooselyEqual(final String aNorm, final String bNorm) {
-        if (aNorm == null || bNorm == null || aNorm.isEmpty() || bNorm.isEmpty()) {
-            return false;
-        }
-        if (aNorm.equals(bNorm)) {
-            return true;
-        }
-        if (isAllDigits(aNorm) && isAllDigits(bNorm)) {
-            String s = aNorm.length() <= bNorm.length() ? aNorm : bNorm;
-            String l = aNorm.length() <= bNorm.length() ? bNorm : aNorm;
-            return l.startsWith(s) && isAllZerosFrom(l, s.length());
-        }
-        final int minLen = Math.min(aNorm.length(), bNorm.length());
-        return minLen >= 3 && (aNorm.startsWith(bNorm) || bNorm.startsWith(aNorm));
-    }
-
-    public static int[] preAlignSegmentBoundaries(
-            final java.util.List<org.ebookdroid.droids.mupdf.codec.TextWord> src,
-            final java.util.List<EdgeTtsClient.WordBoundary> boundaries,
-            final int startPtr,
-            final boolean afterVisual,
-            final int[] nextPtrOut,
-            final boolean[] syntheticTokens) {
         final int n = boundaries == null ? 0 : boundaries.size();
         final int[] mapped = new int[n];
         java.util.Arrays.fill(mapped, -1);
@@ -958,11 +1036,16 @@ public class TTSEngine {
         for (int i = 0; i < n && ptr < src.size(); i++) {
             final String norm = norms[i];
             if (norm.isEmpty()) {
-                continue;
-            }
-            // Expansion-injected token (symbol/unit phrase, spoken number words): NEVER match it
-            // against printed words - hold the highlight and leave the cursor untouched.
-            if (syntheticTokens != null && i < syntheticTokens.length && syntheticTokens[i]) {
+                // Symbol/punctuation token ("\u2265", "\u00b2", ","): zip positionally with an identical
+                // symbol word on the page so formula tokens anchor exactly where they belong.
+                org.ebookdroid.droids.mupdf.codec.TextWord atPtr = src.get(ptr);
+                if (atPtr != null && atPtr.getWord() != null
+                        && normalizeWord(atPtr.getWord()).isEmpty()
+                        && atPtr.getWord().trim().equals(boundaries.get(i) != null
+                                ? String.valueOf(boundaries.get(i).text).trim() : "")) {
+                    mapped[i] = ptr;
+                    ptr++;
+                }
                 continue;
             }
 
