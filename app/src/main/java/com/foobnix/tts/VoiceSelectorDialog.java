@@ -1871,7 +1871,7 @@ public final class VoiceSelectorDialog {
         box.addView(zaiLabel);
 
         final EditText zaiInput = new EditText(activity);
-        zaiInput.setHint(ru ? "Встроенный ключ Z.ai активен" : "Built-in Z.ai key active");
+        zaiInput.setHint(ru ? "Ключ Z.ai — любой формат" : "Z.ai key — any format");
         zaiInput.setText(AppState.get().zaiApiKey == null ? "" : AppState.get().zaiApiKey);
         zaiInput.setSingleLine(true);
         zaiInput.setTextSize(13.5f);
@@ -1897,7 +1897,7 @@ public final class VoiceSelectorDialog {
         box.addView(gemmaLabel);
 
         final EditText gemmaInput = new EditText(activity);
-        gemmaInput.setHint(ru ? "Встроенный ключ Google активен (AIza...)" : "Built-in Google key active (AIza...)");
+        gemmaInput.setHint(ru ? "Ключ Google — любой формат" : "Google key — any format");
         gemmaInput.setText(AppState.get().geminiApiKey == null ? "" : AppState.get().geminiApiKey);
         gemmaInput.setSingleLine(true);
         gemmaInput.setTextSize(13.5f);

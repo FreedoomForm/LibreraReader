@@ -255,12 +255,9 @@ export default async function handler(request) {
 
     let added = 0;
     for (const k of lines) {
-      if (provider === "google" && !k.startsWith("AIza")) {
-        return jsonResponse({ error: `Ключ "${k.slice(0, 10)}..." должен начинаться с AIza` }, 400);
-      }
-      if (provider === "zai" && k.startsWith("AIza")) {
-        return jsonResponse({ error: "Ключи AIza добавляйте в список Google AI Studio" }, 400);
-      }
+      // FREE-FORMAT API KEYS (2026-12): the token format is NOT constrained for either
+      // provider — any non-empty string is accepted into the explicitly chosen list.
+      // The provider always comes from the admin's explicit choice, never from key shape.
       const arr = provider === "google" ? pool.googleKeys : pool.zaiKeys;
       if (!arr.includes(k)) {
         arr.push(k);

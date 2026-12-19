@@ -633,26 +633,26 @@ public final class GemmaPageReader {
         t.start();
     }
 
+    /**
+     * FREE-FORMAT API KEYS (2026-12 user requirement): the token format is NOT constrained
+     * for either service. A key is usable when it is a non-empty string that is not a URL
+     * (endpoints pasted into key fields are a common mistake). No AIza/dot/shape rules.
+     */
     static boolean isUsableZaiKey(String candidate) {
         if (candidate == null) {
             return false;
         }
         String trimmed = candidate.trim();
-        return !trimmed.isEmpty() && !trimmed.startsWith("AIza") && !trimmed.startsWith("http");
+        return !trimmed.isEmpty() && !trimmed.startsWith("http");
     }
 
+    /**
+     * FREE-FORMAT API KEYS (2026-12 user requirement): any non-empty non-URL token is a
+     * valid Google key — no AIza-prefix or dot-free rules. Provider membership is decided
+     * by the field/list the key was placed into, never by its shape.
+     */
     static boolean isUsableGemmaKey(String candidate) {
-        if (candidate == null) {
-            return false;
-        }
-        String trimmed = candidate.trim();
-        if (trimmed.isEmpty() || trimmed.startsWith("http")) {
-            return false;
-        }
-        if (trimmed.startsWith("AIza")) {
-            return true;
-        }
-        return trimmed.indexOf('.') < 0;
+        return isUsableZaiKey(candidate);
     }
 
     private static String decodeXorKey(byte[] encoded) {
@@ -714,8 +714,10 @@ public final class GemmaPageReader {
         LinkedHashSet<String> set = new LinkedHashSet<String>();
         collectKeysInto(set, explicitHint, false);
         try {
+            // Lane purity (free-format keys): the Z.ai lane is fed ONLY by the Z.ai field/
+            // property/file. The Google field never leaks here — with no format rules a
+            // shared field could not be sorted by shape, so membership is explicit.
             collectKeysInto(set, AppState.get().zaiApiKey, false);
-            collectKeysInto(set, AppState.get().geminiApiKey, false);
         } catch (Throwable ignored) {
         }
         try {

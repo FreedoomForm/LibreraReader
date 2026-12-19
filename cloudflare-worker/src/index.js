@@ -728,7 +728,11 @@ async function handleAdminKeysMutation(request, env) {
 
       let provider = forcedProvider;
       if (provider === "auto") {
-        provider = keyVal.startsWith("AIza") ? "google" : "zai";
+        // FREE-FORMAT API KEYS (2026-12): token format is NOT constrained for either
+        // service. "auto" is only a best-effort lane guess for the classic formats
+        // ("id.secret" -> Z.ai, everything else -> Google); the explicit provider
+        // choice above is always authoritative for keys of ANY format.
+        provider = keyVal.includes(".") && !keyVal.startsWith("AIza") ? "zai" : "google";
       }
       if (cfg.keys.some((existing) => existing.key === keyVal)) {
         continue;
@@ -935,16 +939,16 @@ ${!authenticated ? `
 
   <div class="card">
     <h2>➕ Добавить API-ключи (Google AI Studio или Z.ai GLM)</h2>
-    <p class="sub">Вставьте один или сразу много ключей (по одному на строку, можно в формате <span class="mono">Название аккаунта | AIzaSy...</span>). Ключи <span class="mono">AIza...</span> автоматически открывают сразу <b>два независимых лимита</b>: Gemma 4 26B (15K TPM) + Gemma 4 31B (15K TPM)!</p>
+    <p class="sub">Вставьте один или сразу много ключей (по одному на строку, можно с меткой: <span class="mono">Название аккаунта | ключ</span>). <b>Формат ключа свободный — для обоих сервисов</b> (Google AI Studio и Z.ai): принимается любой токен, ограничений на вид ключа нет. Каждый ключ Google даёт <b>два независимых лимита</b>: Gemma 4 26B (15K TPM) + Gemma 4 31B (15K TPM).</p>
     <div class="row">
       <input id="keyLabel" style="flex:2;min-width:200px" placeholder="Метка по умолчанию (напр. Аккаунт #1..#10)"/>
       <select id="keyProvider" style="flex:1;min-width:180px">
-        <option value="auto">Автоопределение (AIza = Google, иначе Z.ai)</option>
+        <option value="auto">Авто-подбор (запасной; лучше выбрать сервис явно)</option>
         <option value="google">Google AI Studio (Gemma 4 26B + 31B)</option>
         <option value="zai">Z.ai Fallback (GLM-4.6V-Flash)</option>
       </select>
     </div>
-    <textarea id="rawKeys" placeholder="account1@gmail.com | AIzaSy...\naccount2@gmail.com | AIzaSy...\nzai-backup | 0d31d1..."></textarea>
+    <textarea id="rawKeys" placeholder="account1 | любой-токен-любого-формата\naccount2 | другой-токен\nzai-backup | токен-zai"></textarea>
     <button onclick="addKeys()">Сохранить ключи в пул</button>
   </div>
 

@@ -198,10 +198,10 @@
 
     <div class="card">
       <h2>1. Ключи Google AI Studio (Gemma 4 26B + Gemma 4 31B)</h2>
-      <p class="sub">Каждый бесплатный ключ <code>AIza...</code> из Google AI Studio автоматически даёт <b>30 000 токенов/мин</b>: сначала отвечает быстрая <code>gemma-4-26b-a4b-it</code> (15K TPM), а при заполнении минутного окна мгновенно подключается <code>gemma-4-31b-it</code> (+15K TPM).</p>
+      <p class="sub">Каждый ключ Google AI Studio (формат свободный) автоматически даёт <b>30 000 токенов/мин</b>: сначала отвечает быстрая <code>gemma-4-26b-a4b-it</code> (15K TPM), а при заполнении минутного окна мгновенно подключается <code>gemma-4-31b-it</code> (+15K TPM).</p>
       <div id="googleKeyList" class="key-list"></div>
-      <label>Добавить один или несколько ключей Google AI Studio (по одному на строку)</label>
-      <textarea id="newGoogleKeys" placeholder="AIzaSy..."></textarea>
+      <label>Добавить один или несколько ключей Google AI Studio (по одному на строку, формат любого вида)</label>
+      <textarea id="newGoogleKeys" placeholder="Вставьте API-ключ (любой формат)"></textarea>
       <div style="margin-top:10px" class="row">
         <button id="addGoogleBtn" class="btn">+ Добавить в пул и раздать в APK</button>
       </div>
@@ -211,8 +211,8 @@
       <h2>2. Резервные ключи Z.ai (GLM-4.6V-Flash)</h2>
       <p class="sub">Включаются автоматически под капотом только в том случае, если одновременно исчерпали минутный лимит все ключи Google (и 26B, и 31B).</p>
       <div id="zaiKeyList" class="key-list"></div>
-      <label>Добавить ключи Z.ai (по одному на строку)</label>
-      <textarea id="newZaiKeys" placeholder="id.secret..."></textarea>
+      <label>Добавить ключи Z.ai (по одному на строку, формат любого вида)</label>
+      <textarea id="newZaiKeys" placeholder="Вставьте API-ключ (любой формат)"></textarea>
       <div style="margin-top:10px" class="row">
         <button id="addZaiBtn" class="btn">+ Добавить резервный ключ Z.ai</button>
       </div>
@@ -681,10 +681,9 @@
 
   $('addGoogleBtn').onclick = async () => {
     const lines = $('newGoogleKeys').value.split(/[\r\n,;]+/).map((s) => s.trim()).filter(Boolean);
-    if (!lines.length) return showToast('Введите хотя бы один ключ AIza...');
+    if (!lines.length) return showToast('Введите хотя бы один API-ключ');
     let added = 0;
     for (const k of lines) {
-      if (!k.startsWith('AIza')) return showToast(`Ключ "${k.slice(0, 10)}..." не начинается с AIza`);
       if (!state.googleKeys.includes(k)) {
         state.googleKeys.push(k);
         added++;
@@ -704,7 +703,6 @@
     const lines = $('newZaiKeys').value.split(/[\r\n,;]+/).map((s) => s.trim()).filter(Boolean);
     if (!lines.length) return showToast('Введите ключ Z.ai');
     for (const k of lines) {
-      if (k.startsWith('AIza')) return showToast('Ключи AIza добавляйте в блок 1 (Google AI Studio)');
       if (!state.zaiKeys.includes(k)) state.zaiKeys.push(k);
       state.disabledKeys = state.disabledKeys.filter((x) => x !== k);
     }

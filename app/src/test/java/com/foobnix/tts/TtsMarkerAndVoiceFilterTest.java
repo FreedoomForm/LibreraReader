@@ -1264,10 +1264,26 @@ public class TtsMarkerAndVoiceFilterTest {
                             "Корабль вошёл в тихую марсельскую гавань под утренним ветром, и матросы быстро убрали паруса на всех трёх мачтах."));
 
             // SECURITY: NO built-in API keys ship inside the APK — only user-provided keys count!
+            // FREE-FORMAT API KEYS (2026-12 user requirement): token format is NOT constrained
+            // for either service — any non-empty non-URL string is a usable key in whichever
+            // lane field it was placed; provider membership never depends on key shape.
             assertTrue(GemmaPageReader.isUsableZaiKey("user-supplied-zai-key.secretPart"));
-            assertFalse(GemmaPageReader.isUsableZaiKey("AIzaSyLegacyGoogleKeyShouldBeIgnored123"));
+            assertTrue("Free-format: no AIza/shape rules — any token accepted in the Z.ai lane",
+                    GemmaPageReader.isUsableZaiKey("AIzaSyLegacyGoogleKeyShouldBeIgnored123"));
+            assertTrue("Free-format: dotted tokens are valid Google keys too",
+                    GemmaPageReader.isUsableGemmaKey("ya29.a0AfH_U8NotARealGoogleToken"));
+            assertTrue(GemmaPageReader.isUsableGemmaKey("user-supplied-zai-key.secretPart"));
             assertFalse(GemmaPageReader.isUsableZaiKey("   "));
             assertFalse(GemmaPageReader.isUsableZaiKey(null));
+            assertFalse("http(s) endpoints are not tokens",
+                    GemmaPageReader.isUsableZaiKey("https://api.z.ai/api/paas/v4/chat/completions"));
+            // Lane purity by explicit field (never by shape): the Google field feeds ONLY the
+            // Google lane and never leaks into the Z.ai lane — even for free-format keys.
+            com.foobnix.model.AppState.get().geminiApiKey = "FreeFormatGoogleKey_с.точками";
+            assertTrue("Google field key (free format) must be in the Google lane",
+                    GemmaPageReader.getAllUsableGemmaApiKeys(null).contains("FreeFormatGoogleKey_с.точками"));
+            assertFalse("Google field key must NEVER leak into the Z.ai lane",
+                    GemmaPageReader.getAllUsableZaiApiKeys(null).contains("FreeFormatGoogleKey_с.точками"));
             com.foobnix.model.AppState.get().zaiApiKey = "";
             com.foobnix.model.AppState.get().geminiApiKey = "";
             assertEquals("Keyless APK must expose NO built-in API keys",
@@ -1412,9 +1428,10 @@ public class TtsMarkerAndVoiceFilterTest {
             };
 
             final List<GemmaPageReader.Segment> liveSegments = new ArrayList<GemmaPageReader.Segment>();
-            // Also pass a legacy "AIza..." key to prove analyzePageStreaming automatically falls back to the Z.ai key!
+            // Free-format keys (2026-12): no shape-based filtering — the Z.ai lane key comes
+            // from the explicit Z.ai field; no explicit key hint is passed here.
             GemmaPageReader.PageResult streamRes = GemmaPageReader.analyzePageStreaming(
-                    "AIzaLegacyKeyIgnored",
+                    "",
                     "/books/monte_cristo_retry_stream.txt",
                     0,
                     null,
