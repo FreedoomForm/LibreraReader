@@ -661,7 +661,7 @@ public class TTSEngine {
                 continue;
             }
             if (curLine == null) {
-                curLine = new android.graphics.RectF(w);
+                curLine = copyRect(w);
             } else {
                 float midY = (w.top + w.bottom) * 0.5f;
                 float lineH = Math.max(curLine.bottom - curLine.top, w.bottom - w.top);
@@ -670,7 +670,7 @@ public class TTSEngine {
                     curLine.union(w);
                 } else {
                     lines.add(curLine);
-                    curLine = new android.graphics.RectF(w);
+                    curLine = copyRect(w);
                 }
             }
         }
@@ -678,6 +678,16 @@ public class TTSEngine {
             lines.add(curLine);
         }
         return lines;
+    }
+
+    /** field-wise copy: RectF's copy constructor is not usable in unit tests */
+    private static android.graphics.RectF copyRect(final org.ebookdroid.droids.mupdf.codec.TextWord w) {
+        final android.graphics.RectF r = new android.graphics.RectF();
+        r.left = w.left;
+        r.top = w.top;
+        r.right = w.right;
+        r.bottom = w.bottom;
+        return r;
     }
 
     /** true when the vertical gap between two stacked words is a paragraph break,
