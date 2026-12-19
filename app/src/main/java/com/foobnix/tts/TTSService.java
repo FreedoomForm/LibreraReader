@@ -2889,8 +2889,15 @@ import java.util.concurrent.Future;
             List<EdgeTtsClient.WordBoundary> slice = clampedStartWb > 0
                     ? boundaries.subList(clampedStartWb, boundaries.size())
                     : boundaries;
+            // Classify expansion-injected spoken tokens (symbol/unit phrases, spoken number
+            // words) so they can never false-match printed words further down the page and
+            // race the highlight cursor ahead of the speech (2026-12-19 drift fix).
+            boolean[] syntheticFull = TTSEngine.classifySyntheticBoundaries(seg.sourceText, boundaries);
+            boolean[] syntheticSlice = (clampedStartWb > 0 && syntheticFull != null)
+                    ? java.util.Arrays.copyOfRange(syntheticFull, clampedStartWb, boundaries.size())
+                    : syntheticFull;
             int[] alignedSlice = TTSEngine.preAlignSegmentBoundaries(
-                    pageWords, slice, alignPtr[0], prevSegWasVisual, null);
+                    pageWords, slice, alignPtr[0], prevSegWasVisual, null, syntheticSlice);
             if (clampedStartWb == 0) {
                 wbMappedIndices = alignedSlice;
             } else {

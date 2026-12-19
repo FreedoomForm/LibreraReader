@@ -2615,4 +2615,121 @@ public class TtsMarkerAndVoiceFilterTest {
         assertTrue("zai prompt needs formula completeness rule", zai[0].contains("EVERY FORMULA MUST BE SPOKEN"));
         assertTrue("zai prompt needs completeness guarantee", zai[0].contains("COMPLETENESS GUARANTEE"));
     }
+
+    @Test
+    public void classifySyntheticBoundaries_marksExpansionPhrasesAndSpokenNumbersSynthetic() {
+        // Symbol/unit expansion ("≥" -> "больше или равно", "м" -> "метров") and spoken numbers
+        // ("1905" -> "тысяча девятьсот пятом") must classify as SYNTHETIC - they may never be
+        // text-matched against printed page words (2026-12-19 highlight drift fix).
+        String source = "Пусть x ≥ 5 м. Тогда скорость растёт.";
+        List<EdgeTtsClient.WordBoundary> boundaries = Arrays.asList(
+                new EdgeTtsClient.WordBoundary(0L, 80L, "Пусть"),
+                new EdgeTtsClient.WordBoundary(90L, 60L, "x"),
+                new EdgeTtsClient.WordBoundary(160L, 120L, "больше"),
+                new EdgeTtsClient.WordBoundary(290L, 90L, "или"),
+                new EdgeTtsClient.WordBoundary(390L, 120L, "равно"),
+                new EdgeTtsClient.WordBoundary(520L, 80L, "5"),
+                new EdgeTtsClient.WordBoundary(610L, 140L, "метров"),
+                new EdgeTtsClient.WordBoundary(760L, 130L, "Тогда"),
+                new EdgeTtsClient.WordBoundary(900L, 150L, "скорость"),
+                new EdgeTtsClient.WordBoundary(1060L, 130L, "растёт"));
+        boolean[] syn = TTSEngine.classifySyntheticBoundaries(source, boundaries);
+        assertFalse("source word 'Пусть' must stay trusted", syn[0]);
+        assertFalse("source word 'x' must stay trusted", syn[1]);
+        assertTrue("'больше' is expansion-injected", syn[2]);
+        assertTrue("'или' is expansion-injected", syn[3]);
+        assertTrue("'равно' is expansion-injected", syn[4]);
+        assertFalse("spoken '5' derives from printed '5'", syn[5]);
+        assertTrue("'метров' is unit expansion of 'м'", syn[6]);
+        assertFalse("prose word 'Тогда' must stay trusted", syn[7]);
+        assertFalse("prose word 'скорость' must stay trusted", syn[8]);
+        assertFalse("prose word 'растёт' must stay trusted", syn[9]);
+
+        // Spoken number words for "1905" are synthetic; surrounding words are not.
+        boolean[] synNum = TTSEngine.classifySyntheticBoundaries("В 1905 году",
+                Arrays.asList(
+                        new EdgeTtsClient.WordBoundary(0L, 60L, "В"),
+                        new EdgeTtsClient.WordBoundary(80L, 120L, "тысяча"),
+                        new EdgeTtsClient.WordBoundary(220L, 120L, "девятьсот"),
+                        new EdgeTtsClient.WordBoundary(360L, 120L, "пятом"),
+                        new EdgeTtsClient.WordBoundary(500L, 130L, "году")));
+        assertFalse(synNum[0]);
+        assertTrue("spoken number words must be synthetic", synNum[1]);
+        assertTrue(synNum[2]);
+        assertTrue(synNum[3]);
+        assertFalse("'году' must stay trusted", synNum[4]);
+
+        // Decimal normalisation ("5.0" printed -> "5" spoken) must NOT become synthetic.
+        boolean[] synDec = TTSEngine.classifySyntheticBoundaries("длина 5.0 метр",
+                Arrays.asList(
+                        new EdgeTtsClient.WordBoundary(0L, 80L, "длина"),
+                        new EdgeTtsClient.WordBoundary(100L, 80L, "5"),
+                        new EdgeTtsClient.WordBoundary(200L, 120L, "метр")));
+        assertFalse(synDec[0]);
+        assertFalse("spoken '5' from printed '5.0' must stay trusted", synDec[1]);
+        assertFalse(synDec[2]);
+    }
+
+    @Test
+    public void preAlignSegmentBoundaries_withSyntheticVeto_keepsHighlightOnSpokenLineDespiteDecoyWordsBelow() {
+        // The 2026-12-19 bug: expansion words ("больше или равно") false-matched identical
+        // printed words further down the page and raced the highlight cursor forward, so the
+        // app read the top of the page while highlighting words at the bottom.
+        List<TextWord> pageWords = new ArrayList<TextWord>();
+        // Line 1 (indices 0..8): "Пусть x ≥ 5 м Тогда скорость растёт быстро"
+        String[] line1 = new String[]{
+                "Пусть", "x", "≥", "5", "м", "Тогда", "скорость", "растёт", "быстро"
+        };
+        for (int i = 0; i < line1.length; i++) {
+            pageWords.add(word(line1[i], 0.10f + (i % 5) * 0.15f, 0.12f + (i / 5) * 0.05f,
+                    0.20f + (i % 5) * 0.15f, 0.16f + (i / 5) * 0.05f));
+        }
+        // Decoy line 2 (indices 9..11): printed words identical to the EXPANSION phrases!
+        String[] decoys = new String[]{"больше", "или", "равно"};
+        for (int i = 0; i < decoys.length; i++) {
+            pageWords.add(word(decoys[i], 0.10f + i * 0.15f, 0.55f, 0.20f + i * 0.15f, 0.60f));
+        }
+
+        // Expanded spoken stream for source "Пусть x ≥ 5 м. Тогда скорость растёт быстро."
+        String source = "Пусть x ≥ 5 м. Тогда скорость растёт быстро.";
+        List<EdgeTtsClient.WordBoundary> boundaries = Arrays.asList(
+                new EdgeTtsClient.WordBoundary(0L, 80L, "Пусть"),
+                new EdgeTtsClient.WordBoundary(90L, 60L, "x"),
+                new EdgeTtsClient.WordBoundary(160L, 120L, "больше"),
+                new EdgeTtsClient.WordBoundary(290L, 90L, "или"),
+                new EdgeTtsClient.WordBoundary(390L, 120L, "равно"),
+                new EdgeTtsClient.WordBoundary(520L, 80L, "5"),
+                new EdgeTtsClient.WordBoundary(610L, 140L, "метров"),
+                new EdgeTtsClient.WordBoundary(760L, 130L, "Тогда"),
+                new EdgeTtsClient.WordBoundary(900L, 150L, "скорость"),
+                new EdgeTtsClient.WordBoundary(1060L, 130L, "растёт"),
+                new EdgeTtsClient.WordBoundary(1200L, 140L, "быстро"));
+
+        boolean[] synthetic = TTSEngine.classifySyntheticBoundaries(source, boundaries);
+        int[] nextPtr = new int[]{0};
+        int[] aligned = TTSEngine.preAlignSegmentBoundaries(
+                pageWords, boundaries, 0, false, nextPtr, synthetic);
+
+        assertEquals(0, aligned[0]);   // "Пусть"
+        assertEquals(1, aligned[1]);   // "x"
+        assertEquals(-1, aligned[2]);  // "больше" must NOT jump to the decoy at index 9!
+        assertEquals(-1, aligned[3]);  // "или"
+        assertEquals(-1, aligned[4]);  // "равно"
+        assertEquals(3, aligned[5]);   // "5" -> printed "5" (index 3), highlight stays on line 1
+        assertEquals(-1, aligned[6]);  // "метров" (unit expansion of "м")
+        assertEquals(5, aligned[7]);   // "Тогда"
+        assertEquals(6, aligned[8]);   // "скорость"
+        assertEquals(7, aligned[9]);   // "растёт"
+        assertEquals(8, aligned[10]);  // "быстро"
+
+        int prevIdx = -1;
+        for (int idx : aligned) {
+            if (idx >= 0) {
+                assertTrue("Highlight index must increase monotonically", idx > prevIdx);
+                assertTrue("Must NEVER highlight the decoy line while line 1 is spoken", idx < 9);
+                prevIdx = idx;
+            }
+        }
+        assertEquals(9, nextPtr[0]);
+    }
 }

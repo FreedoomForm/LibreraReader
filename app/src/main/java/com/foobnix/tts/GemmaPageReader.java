@@ -1260,6 +1260,11 @@ public final class GemmaPageReader {
     public static final class Segment {
         public final boolean isVisual;
         public final String text;
+        /** Pre-expansion source text (before {@link #expandResidualMathAndUnitsForTts}): lets the
+         *  word aligner classify which spoken tokens were INJECTED by symbol/unit expansion and
+         *  must never match printed words (2026-12-19 highlight-drift fix). Falls back to
+         *  {@link #text} when unknown. */
+        public final String sourceText;
         public final RectF box;
         public final String bgMusic;
         public final float bgVolume;
@@ -1278,8 +1283,14 @@ public final class GemmaPageReader {
 
         public Segment(boolean isVisual, String text, RectF box, String bgMusic, float bgVolume,
                        String voice, VoiceFilterEngine.Params voiceFilter) {
+            this(isVisual, text, text, box, bgMusic, bgVolume, voice, voiceFilter);
+        }
+
+        public Segment(boolean isVisual, String text, String sourceText, RectF box, String bgMusic,
+                       float bgVolume, String voice, VoiceFilterEngine.Params voiceFilter) {
             this.isVisual = isVisual;
             this.text = text;
+            this.sourceText = sourceText == null ? text : sourceText;
             this.box = box;
             this.bgMusic = NarratorMusicCatalog.normalizeTrackId(bgMusic);
             this.bgVolume = bgVolume < 0f ? -1f : NarratorMusicCatalog.clampCueVolume(bgVolume, 0.18f);
@@ -2139,7 +2150,8 @@ public final class GemmaPageReader {
                 } catch (Throwable parseErr) {
                     s = new JSONObject(healMalformedModelJson(segJson));
                 }
-                String text = expandResidualMathAndUnitsForTts(s.optString("text", "").trim(), headerLang);
+                String sourceText = s.optString("text", "").trim();
+                String text = expandResidualMathAndUnitsForTts(sourceText, headerLang);
                 if (text.isEmpty()) {
                     return;
                 }
@@ -2154,7 +2166,7 @@ public final class GemmaPageReader {
                 if (headerBgMusic.isEmpty() && !segMusic.isEmpty()) {
                     headerBgMusic = segMusic;
                 }
-                Segment initial = new Segment(isVisual, text, rect, segMusic, segVol, segVoice, segVf);
+                Segment initial = new Segment(isVisual, text, sourceText, rect, segMusic, segVol, segVoice, segVf);
                 List<Segment> toEmit = glmModelActive
                         ? repairGlmSegmentIfNeeded(s, initial, anchorBlocks, customPrompt, rawPageText, lockedPlainAnchorIds)
                         : Collections.singletonList(initial);
@@ -2172,6 +2184,7 @@ public final class GemmaPageReader {
                         candidate = new Segment(
                                 candidate.isVisual,
                                 candidate.text,
+                                candidate.sourceText,
                                 candidate.box,
                                 headerBgMusic,
                                 candidate.bgVolume >= 0f ? candidate.bgVolume : headerBgVolume,
@@ -3509,7 +3522,8 @@ StringBuilder prompt = new StringBuilder(8192);
                 for (int i = 0; i < segArr.length(); i++) {
                     JSONObject s = segArr.optJSONObject(i);
                     if (s == null) continue;
-                    String text = expandResidualMathAndUnitsForTts(s.optString("text", "").trim(), lang);
+                    String sourceText = s.optString("text", "").trim();
+                    String text = expandResidualMathAndUnitsForTts(sourceText, lang);
                     if (text.isEmpty()) continue;
                     String kind = s.optString("kind", "text").trim().toLowerCase(Locale.US);
                     boolean isVisual = "visual".equals(kind) || "image".equals(kind) || "figure".equals(kind);
@@ -3522,7 +3536,7 @@ StringBuilder prompt = new StringBuilder(8192);
                     if (pageBgMusic.isEmpty() && !segMusic.isEmpty()) {
                         pageBgMusic = segMusic;
                     }
-                    Segment initial = new Segment(isVisual, text, rect, segMusic, segVol, segVoice, segVf);
+                    Segment initial = new Segment(isVisual, text, sourceText, rect, segMusic, segVol, segVoice, segVf);
                     if (glmMode) {
                         segments.addAll(repairGlmSegmentIfNeeded(
                                 s, initial, anchorBlocks, customPrompt, rawPageText, lockedPlainAnchorIds));
@@ -3537,6 +3551,7 @@ StringBuilder prompt = new StringBuilder(8192);
                 segments.set(0, new Segment(
                         firstSeg.isVisual,
                         firstSeg.text,
+                        firstSeg.sourceText,
                         firstSeg.box,
                         pageBgMusic,
                         firstSeg.bgVolume >= 0f ? firstSeg.bgVolume : pageBgVolume,
