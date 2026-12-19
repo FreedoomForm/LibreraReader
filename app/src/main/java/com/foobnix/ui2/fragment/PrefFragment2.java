@@ -130,7 +130,7 @@ import java.util.List;
 
 public class PrefFragment2 extends UIFragment {
     public static final Pair<Integer, Integer> PAIR =
-            new Pair<>(R.string.preferences, R.drawable.glyphicons_5_settings);
+            new Pair<>(R.string.editorial_tab_more, R.drawable.ic_editorial_more_horiz);
 
     private static final String WWW_SITE = "https://librera.mobi";
     private static final String WWW_BETA_SITE = "http://beta.librera.mobi";
@@ -186,6 +186,10 @@ public class PrefFragment2 extends UIFragment {
     }
 
     @Override public void onTintChanged() {
+        boolean isMainTab = getId() == R.id.pager && AppState.get().appTheme == AppState.THEME_LIGHT;
+        if (panelRecent != null) {
+            panelRecent.setVisibility(isMainTab ? View.GONE : View.VISIBLE);
+        }
 
         TintUtil.setSectionFillColor(section1, TintUtil.color);
         TintUtil.setSectionFillColor(section2, TintUtil.color);
@@ -302,6 +306,27 @@ public class PrefFragment2 extends UIFragment {
                                        final Bundle savedInstanceState) {
         inflate = inflater.inflate(R.layout.fragment_preferences, container, false);
 
+        final View legacyPrefContainer = inflate.findViewById(R.id.legacyPrefContainer);
+        final View editorialRowPrivacy = inflate.findViewById(R.id.editorialRowPrivacy);
+        final View editorialCardReview = inflate.findViewById(R.id.editorialCardReview);
+        final View editorialCardFeedback = inflate.findViewById(R.id.editorialCardFeedback);
+        final View editorialToggleAllSettings = inflate.findViewById(R.id.editorialToggleAllSettings);
+        if (editorialRowPrivacy != null) {
+            editorialRowPrivacy.setOnClickListener(v -> Urls.open(getActivity(), WWW_SITE));
+        }
+        if (editorialCardReview != null) {
+            editorialCardReview.setOnClickListener(v -> Urls.rateIT(getActivity()));
+        }
+        if (editorialCardFeedback != null) {
+            editorialCardFeedback.setOnClickListener(v -> onEmail());
+        }
+        if (editorialToggleAllSettings != null && legacyPrefContainer != null) {
+            editorialToggleAllSettings.setOnClickListener(v -> {
+                boolean show = legacyPrefContainer.getVisibility() != View.VISIBLE;
+                legacyPrefContainer.setVisibility(show ? View.VISIBLE : View.GONE);
+            });
+        }
+
         singIn = inflate.findViewById(R.id.signIn);
         syncInfo = inflate.findViewById(R.id.syncInfo);
         syncInfo2 = inflate.findViewById(R.id.syncInfo2);
@@ -365,6 +390,9 @@ public class PrefFragment2 extends UIFragment {
 
         section9 = inflate.findViewById(R.id.section9);
         panelRecent = inflate.findViewById(R.id.panelRecent);
+        if (panelRecent != null && getId() == R.id.pager && AppState.get().appTheme == AppState.THEME_LIGHT) {
+            panelRecent.setVisibility(View.GONE);
+        }
 
         // tabs position
         final DragLinearLayout dragLinearLayout = inflate.findViewById(R.id.dragLinearLayout);
@@ -2817,6 +2845,24 @@ public class PrefFragment2 extends UIFragment {
         TxtUtils.updateAllLinks(inflate, true);
         paintLinkButtons(inflate);
         TintUtil.setBackgroundFillColor(panelRecent, TintUtil.color);
+        if (panelRecent != null && getId() == R.id.pager && AppState.get().appTheme == AppState.THEME_LIGHT) {
+            panelRecent.setVisibility(View.GONE);
+            final View scroll = inflate.findViewById(R.id.scroll);
+            final View moreRoot = inflate.findViewById(R.id.editorialMoreRoot);
+            if (scroll != null) {
+                scroll.post(() -> {
+                    androidx.core.view.WindowInsetsCompat insets = androidx.core.view.ViewCompat.getRootWindowInsets(scroll);
+                    int top = Math.max(Dips.dpToPx(32), DocumentController.keptClearOf(getActivity(), insets).top);
+                    int bottom = com.foobnix.pdf.SlidingTabLayout.floatingSpace()
+                            + DocumentController.keptClearOf(getActivity(), insets).bottom;
+                    if (moreRoot != null) {
+                        moreRoot.setPadding(Dips.dpToPx(20), top + Dips.dpToPx(14), Dips.dpToPx(20), Dips.dpToPx(24));
+                    }
+                    scroll.setPadding(scroll.getPaddingLeft(), 0, scroll.getPaddingRight(), bottom);
+                    ((ViewGroup) scroll).setClipToPadding(false);
+                });
+            }
+        }
         return inflate;
 
     }

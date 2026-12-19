@@ -1,0 +1,99 @@
+name: Deploy Cloudflare AI Router
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "cloudflare-worker/**"
+      - ".github/workflows/deploy-cloudflare-worker.yml"
+
+jobs:
+  deploy-worker:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Check CLOUDFLARE_API_TOKEN secret
+        id: check_cf
+        env:
+          CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          if [ -z "$CF_TOKEN" ]; then
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "### ⚠️ Секрет CLOUDFLARE_API_TOKEN ещё не добавлен в GitHub Secrets" >> "$GITHUB_STEP_SUMMARY"
+            echo "Добавьте \`CLOUDFLARE_API_TOKEN\` и \`ADMIN_PASSWORD\` в **Settings → Secrets and variables → Actions**, затем нажмите **Re-run jobs**." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Setup Node.js
+        if: steps.check_cf.outputs.configured == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Provision KV Namespace & Deploy Cloudflare Worker + Admin UI
+        if: steps.check_cf.outputs.configured == 'true'
+        working-directory: cloudflare-worker
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          ADMIN_PASSWORD: ${{ secrets.ADMIN_PASSWORD }}
+          DEFAULT_GOOGLE_API_KEYS: ${{ secrets.DEFAULT_GOOGLE_API_KEYS }}
+          DEFAULT_ZAI_API_KEYS: ${{ secrets.DEFAULT_ZAI_API_KEYS }}
+        run: |
+          set -euo pipefail
+          npm install --no-audit --no-fund
+
+          # Auto-discover or create ROUTER_KV namespace
+          KV_JSON=$(npx wrangler kv namespace list)
+          KV_ID=$(python3 -c '
+          import json, sys
+          data = json.loads(sys.stdin.read())
+          for ns in data:
+              if "ROUTER_KV" in ns.get("title", ""):
+                  print(ns["id"])
+                  break
+          ' <<< "$KV_JSON")
+
+          if [ -z "$KV_ID" ]; then
+            CREATE_OUT=$(npx wrangler kv namespace create ROUTER_KV)
+            KV_ID=$(python3 -c '
+            import re, sys
+            m = re.search(r"id\s*=\s*\"([a-f0-9]+)\"", sys.stdin.read())
+            print(m.group(1) if m else "")
+            ' <<< "$CREATE_OUT")
+          fi
+
+          if [ -n "$KV_ID" ]; then
+            cat >> wrangler.toml <<EOF
+
+          [[kv_namespaces]]
+          binding = "ROUTER_KV"
+          id = "${KV_ID}"
+          EOF
+          fi
+
+          DEPLOY_OUT=$(npx wrangler deploy 2>&1 | tee /dev/stderr)
+          WORKER_URL=$(python3 -c '
+          import re, sys
+          m = re.search(r"(https://librera-ai-router\.[a-zA-Z0-9._-]+\.workers\.dev)", sys.stdin.read())
+          print(m.group(1) if m else "")
+          ' <<< "$DEPLOY_OUT")
+
+          if [ -n "$ADMIN_PASSWORD" ]; then
+            printf "%s" "$ADMIN_PASSWORD" | npx wrangler secret put ADMIN_PASSWORD
+          fi
+          if [ -n "$DEFAULT_GOOGLE_API_KEYS" ]; then
+            printf "%s" "$DEFAULT_GOOGLE_API_KEYS" | npx wrangler secret put DEFAULT_GOOGLE_API_KEYS
+          fi
+          if [ -n "$DEFAULT_ZAI_API_KEYS" ]; then
+            printf "%s" "$DEFAULT_ZAI_API_KEYS" | npx wrangler secret put DEFAULT_ZAI_API_KEYS
+          fi
+
+          {
+            echo "## ✅ Cloudflare AI Router + Веб-админка успешно развёрнуты!"
+            echo ""
+            echo "- **URL маршрутизатора для приложения:** \`${WORKER_URL}\`"
+            echo "- **Панель входа и управления API-ключами:** [${WORKER_URL}/admin](${WORKER_URL}/admin)"
+          } >> "$GITHUB_STEP_SUMMARY"

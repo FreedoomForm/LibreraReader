@@ -35,3 +35,9 @@ google-services.*
 /Builder/mupdf-1.28.3/
 /Builder/mupdf-1.28.4/
 .github
+
+.cache/
+
+# Python bytecode from CI helper scripts (never commit)
+__pycache__/
+*.pyc

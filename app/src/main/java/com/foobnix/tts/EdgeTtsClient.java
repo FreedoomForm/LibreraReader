@@ -38,13 +38,15 @@ public final class EdgeTtsClient {
 
     public static final String TRUSTED_CLIENT_TOKEN = "6A5AA1D4EAFF4E9FB37E23D68491D6F4";
     public static final String WSS_URL = "wss://api.msedgeservices.com/tts/cognitiveservices/websocket/v1";
+    public static final String WSS_FALLBACK_URL = "wss://speech.platform.bing.com/consumer/speech/synthesize/readaloud/edge/v1";
     public static final String VOICES_URL = "https://speech.platform.bing.com/consumer/speech/synthesize/readaloud/voices/list";
     public static final String HEAD_URL = "https://api.msedgeservices.com/";
-    public static final String VERSION_MS_GEC = "1-155.0.4283.45";
+    public static final String HEAD_FALLBACK_URL = "https://speech.platform.bing.com/";
+    public static final String VERSION_MS_GEC = "1-143.0.3650.75";
     public static final String OUTPUT_FORMAT = "audio-24khz-48kbitrate-mono-mp3";
     public static final String ORIGIN = "chrome-extension://jdiccldimpdaibmpdkjnbmckianbfold";
     public static final String USER_AGENT =
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/155.0.0.0 Safari/537.36 Edg/155.0.0.0";
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36 Edg/143.0.0.0";
 
     private static final Pattern PATH_PATTERN = Pattern.compile("Path:([^\\r\\n]*)", Pattern.CASE_INSENSITIVE);
     private static final long WIN_EPOCH_SEC = 11644473600L;
@@ -137,6 +139,16 @@ public final class EdgeTtsClient {
         return sb.toString();
     }
 
+    private static String randomHex32Lower() {
+        byte[] bytes = new byte[16];
+        RANDOM.nextBytes(bytes);
+        StringBuilder sb = new StringBuilder(32);
+        for (byte b : bytes) {
+            sb.append(String.format(Locale.US, "%02x", b & 0xFF));
+        }
+        return sb.toString();
+    }
+
     private static String nowTimestamp() {
         SimpleDateFormat fmt = new SimpleDateFormat("EEE MMM dd yyyy HH:mm:ss 'GMT+0000 (Coordinated Universal Time)'", Locale.US);
         fmt.setTimeZone(TimeZone.getTimeZone("UTC"));
@@ -144,25 +156,28 @@ public final class EdgeTtsClient {
     }
 
     private static boolean refreshClockOffset() {
-        try {
-            Request req = new Request.Builder()
-                    .url(HEAD_URL)
-                    .head()
-                    .header("User-Agent", USER_AGENT)
-                    .build();
-            try (Response resp = HTTP_CLIENT.newCall(req).execute()) {
-                String dateStr = resp.header("Date");
-                if (dateStr != null) {
-                    SimpleDateFormat rfc1123 = new SimpleDateFormat("EEE, dd MMM yyyy HH:mm:ss zzz", Locale.US);
-                    Date serverDate = rfc1123.parse(dateStr);
-                    if (serverDate != null) {
-                        clockOffsetMs = serverDate.getTime() - System.currentTimeMillis();
-                        return true;
+        String[] urls = new String[]{HEAD_URL, HEAD_FALLBACK_URL};
+        for (String headUrl : urls) {
+            try {
+                Request req = new Request.Builder()
+                        .url(headUrl)
+                        .head()
+                        .header("User-Agent", USER_AGENT)
+                        .build();
+                try (Response resp = HTTP_CLIENT.newCall(req).execute()) {
+                    String dateStr = resp.header("Date");
+                    if (dateStr != null) {
+                        SimpleDateFormat rfc1123 = new SimpleDateFormat("EEE, dd MMM yyyy HH:mm:ss zzz", Locale.US);
+                        Date serverDate = rfc1123.parse(dateStr);
+                        if (serverDate != null) {
+                            clockOffsetMs = serverDate.getTime() - System.currentTimeMillis();
+                            return true;
+                        }
                     }
                 }
+            } catch (Throwable t) {
+                LOG.e(t);
             }
-        } catch (Throwable t) {
-            LOG.e(t);
         }
         return false;
     }
@@ -174,22 +189,104 @@ public final class EdgeTtsClient {
             final float pitch,
             final File outFile,
             final CancelCheck cancel) throws IOException {
+        return synthesize(text, voiceName, speed, pitch, outFile, false, cancel);
+    }
+
+    public static SynthesisResult synthesize(
+            final String text,
+            final String voiceName,
+            final float speed,
+            final float pitch,
+            final File outFile,
+            final boolean bypassDiskCache,
+            final CancelCheck cancel) throws IOException {
+        return synthesize(text, voiceName, "", speed, pitch, outFile, bypassDiskCache, cancel);
+    }
+
+    public static SynthesisResult synthesize(
+            final String text,
+            final String voiceName,
+            final String languageCode,
+            final float speed,
+            final float pitch,
+            final File outFile,
+            final boolean bypassDiskCache,
+            final CancelCheck cancel) throws IOException {
         if (text == null || text.trim().isEmpty()) {
             throw new IOException("Empty text for Edge TTS");
         }
         if (cancel != null && cancel.isCancelled()) {
             throw new IOException("Cancelled");
         }
-        try {
-            return synthesizeOnce(text, voiceName, speed, pitch, outFile, cancel);
-        } catch (HandshakeRetryException retryEx) {
+        final String resolvedLang = resolveSsmlXmlLang(voiceName, languageCode, text);
+        final String primaryCacheKey = TtsPageDiskCache.buildEdgeAudioKey(
+                text + "|lang=" + resolvedLang, voiceName, speed, pitch);
+        if (!bypassDiskCache) {
+            SynthesisResult cached = TtsPageDiskCache.getEdgeAudio(primaryCacheKey, outFile);
+            if (cached != null) {
+                LOG.d("EdgeTtsClient disk cache HIT", primaryCacheKey);
+                return cached;
+            }
+        } else {
+            TtsPageDiskCache.invalidateAudioEntry(primaryCacheKey);
+        }
+
+        int attempt = 0;
+        while (true) {
             if (cancel != null && cancel.isCancelled()) {
                 throw new IOException("Cancelled");
             }
-            if (refreshClockOffset()) {
-                return synthesizeOnce(text, voiceName, speed, pitch, outFile, cancel);
+            attempt++;
+            boolean useFallbackEndpoint = (attempt % 2 == 0);
+            // If a customized/recommended voice keeps failing repeatedly, fall back to a reliable default voice
+            String attemptVoice = voiceName;
+            if (attempt >= 4 && (attempt % 3 == 1)) {
+                String fallbackLang = (languageCode != null && !languageCode.trim().isEmpty())
+                        ? languageCode : detectLanguageFromText(text);
+                attemptVoice = resolveVoice("", fallbackLang, "", text);
             }
-            throw new IOException(retryEx.getMessage(), retryEx);
+            try {
+                return synthesizeOnce(
+                        text, attemptVoice, resolvedLang, speed, pitch, outFile,
+                        useFallbackEndpoint, primaryCacheKey, cancel);
+            } catch (HandshakeRetryException retryEx) {
+                if (cancel != null && cancel.isCancelled()) {
+                    throw new IOException("Cancelled");
+                }
+                LOG.d("EdgeTtsClient handshake error on attempt", attempt, retryEx.getMessage());
+                refreshClockOffset();
+            } catch (IOException ioe) {
+                if (cancel != null && cancel.isCancelled()) {
+                    throw new IOException("Cancelled");
+                }
+                if ("Cancelled".equals(ioe.getMessage())) {
+                    throw ioe;
+                }
+                LOG.d("EdgeTtsClient retryable error on attempt", attempt, ioe.getMessage());
+                if (attempt % 3 == 0) {
+                    refreshClockOffset();
+                }
+            } catch (Throwable t) {
+                if (cancel != null && cancel.isCancelled()) {
+                    throw new IOException("Cancelled");
+                }
+                LOG.e(t);
+            }
+
+            // Exponential backoff capped at 8s, sliced into 150ms checks so Pause/Stop reacts immediately
+            long delayMs = Math.min(8_000L, 1_000L * (1L << Math.min(attempt - 1, 3)));
+            long end = System.currentTimeMillis() + delayMs;
+            while (System.currentTimeMillis() < end) {
+                if (cancel != null && cancel.isCancelled()) {
+                    throw new IOException("Cancelled");
+                }
+                try {
+                    Thread.sleep(150);
+                } catch (InterruptedException ie) {
+                    Thread.currentThread().interrupt();
+                    throw new IOException("Cancelled", ie);
+                }
+            }
         }
     }
 
@@ -199,33 +296,187 @@ public final class EdgeTtsClient {
         }
     }
 
-    private static SynthesisResult synthesizeOnce(
-            final String text,
-            final String voiceName,
-            final float speed,
-            final float pitch,
-            final File outFile,
+    // =====================================================================
+    // Persistent Warm WebSocket Connection Pool (0ms TLS/WSS Handshake Reuse)
+    // =====================================================================
+    private static final int MAX_IDLE_POOL_SIZE = 6;
+    private static final long IDLE_SOCKET_TTL_MS = 42_000L;
+    private static final int MAX_TURNS_PER_SOCKET = 24;
+
+    private static final java.util.concurrent.ConcurrentLinkedDeque<PooledEdgeSocket> IDLE_SOCKET_POOL =
+            new java.util.concurrent.ConcurrentLinkedDeque<PooledEdgeSocket>();
+    private static final java.util.concurrent.atomic.AtomicInteger PREWARM_IN_FLIGHT =
+            new java.util.concurrent.atomic.AtomicInteger(0);
+    private static final java.util.concurrent.ExecutorService PREWARM_EXEC =
+            java.util.concurrent.Executors.newCachedThreadPool(new java.util.concurrent.ThreadFactory() {
+                @Override
+                public Thread newThread(Runnable r) {
+                    Thread t = new Thread(r, "edge-ws-prewarm");
+                    t.setDaemon(true);
+                    return t;
+                }
+            });
+
+    private static final class ActiveWsTurn {
+        final String requestId;
+        final CancelCheck cancel;
+        final ByteArrayOutputStream audioOut = new ByteArrayOutputStream(32768);
+        final List<WordBoundary> boundaries = Collections.synchronizedList(new ArrayList<WordBoundary>());
+        final CountDownLatch doneLatch = new CountDownLatch(1);
+        final AtomicReference<Throwable> failureRef = new AtomicReference<Throwable>();
+        final java.util.concurrent.atomic.AtomicLong lastActivityMs =
+                new java.util.concurrent.atomic.AtomicLong(System.currentTimeMillis());
+        volatile boolean turnEnded = false;
+
+        ActiveWsTurn(String requestId, CancelCheck cancel) {
+            this.requestId = requestId;
+            this.cancel = cancel;
+        }
+    }
+
+    private static final class PooledEdgeSocket {
+        final boolean fallbackEndpoint;
+        final CountDownLatch openLatch = new CountDownLatch(1);
+        final AtomicReference<Throwable> openErrorRef = new AtomicReference<Throwable>();
+        volatile WebSocket ws;
+        volatile ActiveWsTurn currentTurn;
+        volatile boolean open = false;
+        volatile boolean closed = false;
+        volatile long lastUsedAtMs = System.currentTimeMillis();
+        int completedTurns = 0;
+
+        PooledEdgeSocket(boolean fallbackEndpoint) {
+            this.fallbackEndpoint = fallbackEndpoint;
+        }
+
+        boolean isHealthyForReuse(boolean wantFallback, long nowMs) {
+            return open && !closed && ws != null
+                    && fallbackEndpoint == wantFallback
+                    && completedTurns < MAX_TURNS_PER_SOCKET
+                    && (nowMs - lastUsedAtMs) < IDLE_SOCKET_TTL_MS;
+        }
+
+        void closeQuietly() {
+            closed = true;
+            open = false;
+            WebSocket w = ws;
+            if (w != null) {
+                try {
+                    w.close(1000, "idle");
+                } catch (Throwable ignored) {
+                    try {
+                        w.cancel();
+                    } catch (Throwable ignored2) {
+                    }
+                }
+            }
+        }
+
+        void cancelHard() {
+            closed = true;
+            open = false;
+            WebSocket w = ws;
+            if (w != null) {
+                try {
+                    w.cancel();
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+    }
+
+    /**
+     * Asynchronously pre-opens and negotiates up to {@code desiredCount} warm Edge TTS WebSockets
+     * (e.g. while the user is speaking into the Live Talk microphone or right as TTS / MP3 Export starts),
+     * shaving ~220-450ms of TCP + TLS 1.3 + WSS Upgrade handshake latency off the critical path.
+     */
+    public static void prewarmPoolAsync(final int desiredCount) {
+        final int target = Math.max(1, Math.min(MAX_IDLE_POOL_SIZE, desiredCount));
+        evictExpiredIdleSockets();
+        int currentReady = IDLE_SOCKET_POOL.size() + PREWARM_IN_FLIGHT.get();
+        int toCreate = target - currentReady;
+        for (int i = 0; i < toCreate; i++) {
+            PREWARM_IN_FLIGHT.incrementAndGet();
+            PREWARM_EXEC.execute(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        if (IDLE_SOCKET_POOL.size() >= target) {
+                            return;
+                        }
+                        PooledEdgeSocket sock = openNewPooledSocket(false, null);
+                        offerSocketToPool(sock);
+                    } catch (Throwable ignored) {
+                        // Best-effort speculative warm-up; live synthesis retries on demand
+                    } finally {
+                        PREWARM_IN_FLIGHT.decrementAndGet();
+                    }
+                }
+            });
+        }
+    }
+
+    private static void evictExpiredIdleSockets() {
+        long now = System.currentTimeMillis();
+        java.util.Iterator<PooledEdgeSocket> it = IDLE_SOCKET_POOL.iterator();
+        while (it.hasNext()) {
+            PooledEdgeSocket s = it.next();
+            if (!s.isHealthyForReuse(s.fallbackEndpoint, now)) {
+                it.remove();
+                s.closeQuietly();
+            }
+        }
+    }
+
+    private static PooledEdgeSocket borrowIdleSocket(boolean useFallbackEndpoint) {
+        long now = System.currentTimeMillis();
+        java.util.Iterator<PooledEdgeSocket> it = IDLE_SOCKET_POOL.iterator();
+        while (it.hasNext()) {
+            PooledEdgeSocket s = it.next();
+            if (!s.isHealthyForReuse(useFallbackEndpoint, now)) {
+                it.remove();
+                s.closeQuietly();
+                continue;
+            }
+            if (IDLE_SOCKET_POOL.remove(s)) {
+                return s;
+            }
+        }
+        return null;
+    }
+
+    private static void offerSocketToPool(PooledEdgeSocket sock) {
+        if (sock == null || !sock.isHealthyForReuse(sock.fallbackEndpoint, System.currentTimeMillis())) {
+            if (sock != null) sock.closeQuietly();
+            return;
+        }
+        sock.currentTurn = null;
+        sock.lastUsedAtMs = System.currentTimeMillis();
+        if (IDLE_SOCKET_POOL.size() >= MAX_IDLE_POOL_SIZE) {
+            PooledEdgeSocket oldest = IDLE_SOCKET_POOL.pollFirst();
+            if (oldest != null) {
+                oldest.closeQuietly();
+            }
+        }
+        IDLE_SOCKET_POOL.offerLast(sock);
+    }
+
+    private static PooledEdgeSocket openNewPooledSocket(
+            final boolean useFallbackEndpoint,
             final CancelCheck cancel) throws IOException {
-
-        final String requestId = UUID.randomUUID().toString();
+        final String connectionId = randomHex32Lower();
         final String secMsGec = generateSecMsGec(System.currentTimeMillis() + clockOffsetMs);
-        final String url = WSS_URL
-                + "?Ocp-Apim-Subscription-Key=" + TRUSTED_CLIENT_TOKEN
-                + "&Sec-MS-GEC=" + secMsGec
-                + "&Sec-MS-GEC-Version=" + VERSION_MS_GEC
-                + "&ConnectionId=" + requestId;
-
-        final String safeVoice = (voiceName != null && !voiceName.trim().isEmpty())
-                ? voiceName.trim()
-                : "en-US-AndrewMultilingualNeural";
-
-        final float clampedSpeed = Math.max(0.25f, Math.min(2.5f, speed));
-        final int ratePct = Math.round((clampedSpeed - 1.0f) * 100f);
-        final String rateAttr = (ratePct >= 0 ? "+" : "") + ratePct + "%";
-
-        final float clampedPitch = Math.max(0.5f, Math.min(2.0f, pitch));
-        final int pitchHz = Math.round((clampedPitch - 1.0f) * 50f);
-        final String pitchAttr = (pitchHz >= 0 ? "+" : "") + pitchHz + "Hz";
+        final String url = useFallbackEndpoint
+                ? (WSS_FALLBACK_URL
+                    + "?TrustedClientToken=" + TRUSTED_CLIENT_TOKEN
+                    + "&Sec-MS-GEC=" + secMsGec
+                    + "&Sec-MS-GEC-Version=" + VERSION_MS_GEC
+                    + "&ConnectionId=" + connectionId)
+                : (WSS_URL
+                    + "?Ocp-Apim-Subscription-Key=" + TRUSTED_CLIENT_TOKEN
+                    + "&Sec-MS-GEC=" + secMsGec
+                    + "&Sec-MS-GEC-Version=" + VERSION_MS_GEC
+                    + "&ConnectionId=" + connectionId);
 
         final String timestamp = nowTimestamp();
         final String configMsg = "X-Timestamp:" + timestamp
@@ -233,18 +484,6 @@ public final class EdgeTtsClient {
                 + "\r\nPath:speech.config\r\n\r\n"
                 + "{\"context\":{\"synthesis\":{\"audio\":{\"metadataoptions\":{\"sentenceBoundaryEnabled\":true,\"wordBoundaryEnabled\":true},\"outputFormat\":\""
                 + OUTPUT_FORMAT + "\"}}}}";
-
-        final String ssml = "<speak version=\"1.0\" xmlns=\"http://www.w3.org/2001/10/synthesis\" "
-                + "xmlns:mstts=\"https://www.w3.org/2001/mstts\" xml:lang=\"en-US\">"
-                + "<voice name=\"" + escapeXml(safeVoice) + "\">"
-                + "<prosody pitch=\"" + pitchAttr + "\" rate=\"" + rateAttr + "\" volume=\"+0%\">"
-                + escapeXml(text)
-                + "</prosody></voice></speak>";
-
-        final String ssmlMsg = "X-RequestId:" + requestId
-                + "\r\nContent-Type:application/ssml+xml"
-                + "\r\nX-Timestamp:" + timestamp
-                + "\r\nPath:ssml\r\n\r\n" + ssml;
 
         final Request request = new Request.Builder()
                 .url(url)
@@ -256,30 +495,39 @@ public final class EdgeTtsClient {
                 .header("Cookie", "MUID=" + randomHex32Upper())
                 .build();
 
-        final CountDownLatch doneLatch = new CountDownLatch(1);
-        final ByteArrayOutputStream audioOut = new ByteArrayOutputStream(32768);
-        final List<WordBoundary> boundaries = Collections.synchronizedList(new ArrayList<WordBoundary>());
-        final AtomicReference<Throwable> failureRef = new AtomicReference<Throwable>();
-        final boolean[] opened = new boolean[]{false};
-
-        final WebSocket ws = WS_CLIENT.newWebSocket(request, new WebSocketListener() {
+        final PooledEdgeSocket holder = new PooledEdgeSocket(useFallbackEndpoint);
+        holder.ws = WS_CLIENT.newWebSocket(request, new WebSocketListener() {
             @Override
             public void onOpen(WebSocket webSocket, Response response) {
-                opened[0] = true;
                 if (cancel != null && cancel.isCancelled()) {
+                    holder.closed = true;
                     webSocket.cancel();
-                    doneLatch.countDown();
+                    holder.openErrorRef.compareAndSet(null, new IOException("Cancelled"));
+                    holder.openLatch.countDown();
                     return;
                 }
-                webSocket.send(configMsg);
-                webSocket.send(ssmlMsg);
+                boolean sent = webSocket.send(configMsg);
+                if (!sent) {
+                    holder.closed = true;
+                    holder.openErrorRef.compareAndSet(null, new IOException("Failed sending speech.config"));
+                } else {
+                    holder.open = true;
+                    holder.lastUsedAtMs = System.currentTimeMillis();
+                }
+                holder.openLatch.countDown();
             }
 
             @Override
             public void onMessage(WebSocket webSocket, String msgText) {
-                if (cancel != null && cancel.isCancelled()) {
-                    webSocket.cancel();
-                    doneLatch.countDown();
+                holder.lastUsedAtMs = System.currentTimeMillis();
+                ActiveWsTurn turn = holder.currentTurn;
+                if (turn == null) {
+                    return;
+                }
+                turn.lastActivityMs.set(holder.lastUsedAtMs);
+                if (turn.cancel != null && turn.cancel.isCancelled()) {
+                    holder.cancelHard();
+                    turn.doneLatch.countDown();
                     return;
                 }
                 int split = msgText.indexOf("\r\n\r\n");
@@ -287,18 +535,25 @@ public final class EdgeTtsClient {
                 String body = split >= 0 ? msgText.substring(split + 4) : "";
                 String path = extractPath(head);
                 if ("audio.metadata".equalsIgnoreCase(path)) {
-                    parseMetadata(body, boundaries);
+                    parseMetadata(body, turn.boundaries);
                 } else if ("turn.end".equalsIgnoreCase(path)) {
-                    webSocket.close(1000, "done");
-                    doneLatch.countDown();
+                    turn.turnEnded = true;
+                    holder.completedTurns++;
+                    turn.doneLatch.countDown();
                 }
             }
 
             @Override
             public void onMessage(WebSocket webSocket, ByteString bytes) {
-                if (cancel != null && cancel.isCancelled()) {
-                    webSocket.cancel();
-                    doneLatch.countDown();
+                holder.lastUsedAtMs = System.currentTimeMillis();
+                ActiveWsTurn turn = holder.currentTurn;
+                if (turn == null) {
+                    return;
+                }
+                turn.lastActivityMs.set(holder.lastUsedAtMs);
+                if (turn.cancel != null && turn.cancel.isCancelled()) {
+                    holder.cancelHard();
+                    turn.doneLatch.countDown();
                     return;
                 }
                 byte[] data = bytes.toByteArray();
@@ -314,8 +569,8 @@ public final class EdgeTtsClient {
                 if ("audio".equalsIgnoreCase(path)) {
                     int audioLen = data.length - 2 - headerLen;
                     if (audioLen > 0) {
-                        synchronized (audioOut) {
-                            audioOut.write(data, 2 + headerLen, audioLen);
+                        synchronized (turn.audioOut) {
+                            turn.audioOut.write(data, 2 + headerLen, audioLen);
                         }
                     }
                 }
@@ -323,59 +578,211 @@ public final class EdgeTtsClient {
 
             @Override
             public void onClosing(WebSocket webSocket, int code, String reason) {
-                webSocket.close(code, reason);
-                if (code != 1000 && code != 1005 && code != 1006 && audioOut.size() == 0) {
-                    failureRef.compareAndSet(null, new IOException("Edge TTS closed (" + code + "): " + reason));
+                holder.closed = true;
+                holder.open = false;
+                try {
+                    webSocket.close(code, reason);
+                } catch (Throwable ignored) {
                 }
-                doneLatch.countDown();
+                ActiveWsTurn turn = holder.currentTurn;
+                if (turn != null) {
+                    if (!turn.turnEnded) {
+                        turn.failureRef.compareAndSet(null,
+                                new IOException("Edge TTS closed prematurely (" + code + "): " + reason));
+                    }
+                    turn.doneLatch.countDown();
+                }
+                holder.openLatch.countDown();
             }
 
             @Override
             public void onClosed(WebSocket webSocket, int code, String reason) {
-                doneLatch.countDown();
+                holder.closed = true;
+                holder.open = false;
+                ActiveWsTurn turn = holder.currentTurn;
+                if (turn != null) {
+                    if (!turn.turnEnded) {
+                        turn.failureRef.compareAndSet(null,
+                                new IOException("Edge TTS closed before turn.end (" + code + "): " + reason));
+                    }
+                    turn.doneLatch.countDown();
+                }
+                holder.openLatch.countDown();
             }
 
             @Override
             public void onFailure(WebSocket webSocket, Throwable t, Response response) {
-                if (!opened[0] && response != null && (response.code() == 403 || response.code() == 401)) {
-                    failureRef.compareAndSet(null,
-                            new HandshakeRetryException("Edge TTS handshake " + response.code(), t));
+                boolean wasOpened = holder.open;
+                holder.closed = true;
+                holder.open = false;
+                Throwable mapped;
+                if (!wasOpened && response != null && (response.code() == 403 || response.code() == 401)) {
+                    mapped = new HandshakeRetryException("Edge TTS handshake " + response.code(), t);
                 } else {
-                    failureRef.compareAndSet(null, t != null ? t : new IOException("Edge TTS websocket error"));
+                    mapped = t != null ? t : new IOException("Edge TTS websocket error");
                 }
-                doneLatch.countDown();
+                holder.openErrorRef.compareAndSet(null, mapped);
+                ActiveWsTurn turn = holder.currentTurn;
+                if (turn != null) {
+                    turn.failureRef.compareAndSet(null, mapped);
+                    turn.doneLatch.countDown();
+                }
+                holder.openLatch.countDown();
             }
         });
 
         try {
-            long deadlineMs = System.currentTimeMillis() + 25_000L;
-            while (!doneLatch.await(150, TimeUnit.MILLISECONDS)) {
+            long openDeadline = System.currentTimeMillis() + 14_000L;
+            while (!holder.openLatch.await(120, TimeUnit.MILLISECONDS)) {
                 if (cancel != null && cancel.isCancelled()) {
-                    ws.cancel();
+                    holder.cancelHard();
                     throw new IOException("Cancelled");
                 }
-                if (System.currentTimeMillis() > deadlineMs) {
-                    ws.cancel();
-                    throw new IOException("Edge TTS synthesis timeout");
+                if (System.currentTimeMillis() > openDeadline) {
+                    holder.cancelHard();
+                    throw new IOException("Edge TTS handshake timeout");
                 }
             }
         } catch (InterruptedException e) {
-            ws.cancel();
+            holder.cancelHard();
             Thread.currentThread().interrupt();
-            throw new IOException("Interrupted", e);
+            throw new IOException("Cancelled", e);
         }
 
-        if (cancel != null && cancel.isCancelled()) {
-            throw new IOException("Cancelled");
+        Throwable openErr = holder.openErrorRef.get();
+        if (openErr instanceof HandshakeRetryException) {
+            throw (HandshakeRetryException) openErr;
         }
-        Throwable err = failureRef.get();
-        if (err instanceof HandshakeRetryException) {
-            throw (HandshakeRetryException) err;
+        if (openErr != null) {
+            throw new IOException(openErr.getMessage(), openErr);
         }
-        if (err != null && audioOut.size() == 0) {
-            throw new IOException(err.getMessage(), err);
+        if (!holder.open) {
+            throw new IOException("Edge TTS socket failed to open");
         }
-        byte[] mp3 = audioOut.toByteArray();
+        return holder;
+    }
+
+    private static SynthesisResult synthesizeOnce(
+            final String text,
+            final String voiceName,
+            final String ssmlXmlLangOverride,
+            final float speed,
+            final float pitch,
+            final File outFile,
+            final boolean useFallbackEndpoint,
+            final String diskCacheKey,
+            final CancelCheck cancel) throws IOException {
+
+        final String safeVoice = (voiceName != null && !voiceName.trim().isEmpty())
+                ? voiceName.trim()
+                : "en-US-AndrewMultilingualNeural";
+
+        final float clampedSpeed = Math.max(0.25f, Math.min(2.5f, speed));
+        final int ratePct = Math.round((clampedSpeed - 1.0f) * 100f);
+        final String rateAttr = (ratePct >= 0 ? "+" : "") + ratePct + "%";
+
+        final float clampedPitch = Math.max(0.5f, Math.min(2.0f, pitch));
+        final String pitchAttr;
+        if (Math.abs(clampedPitch - 1.0f) < 0.01f) {
+            pitchAttr = "+0Hz";
+        } else {
+            double semitones = 12.0 * Math.log(clampedPitch) / Math.log(2.0);
+            semitones = Math.max(-9.0, Math.min(9.0, semitones));
+            pitchAttr = String.format(Locale.US, "%+.1fst", semitones);
+        }
+
+        final String ssmlXmlLang = (ssmlXmlLangOverride != null && !ssmlXmlLangOverride.isEmpty())
+                ? ssmlXmlLangOverride
+                : resolveSsmlXmlLang(safeVoice, "", text);
+        final boolean needInnerLangWrap = safeVoice.contains("Multilingual")
+                && !safeVoice.toLowerCase(Locale.US).startsWith(ssmlXmlLang.toLowerCase(Locale.US).substring(0, 2) + "-");
+        final String innerBody = needInnerLangWrap
+                ? ("<lang xml:lang=\"" + escapeXml(ssmlXmlLang) + "\">" + escapeXml(text) + "</lang>")
+                : escapeXml(text);
+        final String ssml = "<speak version=\"1.0\" xmlns=\"http://www.w3.org/2001/10/synthesis\" "
+                + "xmlns:mstts=\"https://www.w3.org/2001/mstts\" xml:lang=\"" + escapeXml(ssmlXmlLang) + "\">"
+                + "<voice name=\"" + escapeXml(safeVoice) + "\">"
+                + "<prosody pitch=\"" + pitchAttr + "\" rate=\"" + rateAttr + "\" volume=\"+0%\">"
+                + innerBody
+                + "</prosody></voice></speak>";
+
+        // Fast path: reuse an already-open warm PooledEdgeSocket (0ms handshake); if stale, seamlessly
+        // fall back to a freshly opened socket on attempt 1 without wasting an outer retry.
+        ActiveWsTurn completedTurn = null;
+        for (int poolAttempt = 0; poolAttempt < 2; poolAttempt++) {
+            PooledEdgeSocket borrowed = (poolAttempt == 0) ? borrowIdleSocket(useFallbackEndpoint) : null;
+            final boolean wasPooled = (borrowed != null);
+            final PooledEdgeSocket sock = wasPooled
+                    ? borrowed
+                    : openNewPooledSocket(useFallbackEndpoint, cancel);
+
+            final String requestId = randomHex32Lower();
+            final String ssmlMsg = "X-RequestId:" + requestId
+                    + "\r\nContent-Type:application/ssml+xml"
+                    + "\r\nX-Timestamp:" + nowTimestamp()
+                    + "\r\nPath:ssml\r\n\r\n" + ssml;
+
+            final ActiveWsTurn turn = new ActiveWsTurn(requestId, cancel);
+            sock.currentTurn = turn;
+            boolean sentOk = sock.ws != null && sock.ws.send(ssmlMsg);
+            if (!sentOk) {
+                sock.cancelHard();
+                if (wasPooled) {
+                    continue; // Stale pooled socket -> retry immediately on a fresh socket!
+                }
+                throw new IOException("Failed sending SSML over Edge TTS WebSocket");
+            }
+
+            try {
+                long hardDeadlineMs = System.currentTimeMillis() + 60_000L;
+                while (!turn.doneLatch.await(120, TimeUnit.MILLISECONDS)) {
+                    if (cancel != null && cancel.isCancelled()) {
+                        sock.cancelHard();
+                        throw new IOException("Cancelled");
+                    }
+                    long now = System.currentTimeMillis();
+                    if (now > hardDeadlineMs || (now - turn.lastActivityMs.get() > 15_000L)) {
+                        sock.cancelHard();
+                        throw new IOException("Edge TTS synthesis timeout");
+                    }
+                }
+            } catch (InterruptedException e) {
+                sock.cancelHard();
+                Thread.currentThread().interrupt();
+                throw new IOException("Cancelled", e);
+            }
+
+            if (cancel != null && cancel.isCancelled()) {
+                sock.cancelHard();
+                throw new IOException("Cancelled");
+            }
+
+            Throwable err = turn.failureRef.get();
+            if (err != null || !turn.turnEnded) {
+                sock.cancelHard();
+                if (wasPooled && turn.audioOut.size() == 0) {
+                    // Server had silently idled out the warm socket before our turn -> instant fresh retry!
+                    continue;
+                }
+                if (err instanceof HandshakeRetryException) {
+                    throw (HandshakeRetryException) err;
+                }
+                if (err != null) {
+                    throw new IOException(err.getMessage(), err);
+                }
+                throw new IOException("Edge TTS stream incomplete (missing turn.end)");
+            }
+
+            // Turn succeeded cleanly! Return open socket back to the warm pool for the next clause!
+            offerSocketToPool(sock);
+            completedTurn = turn;
+            break;
+        }
+
+        if (completedTurn == null) {
+            throw new IOException("Edge TTS failed to execute turn");
+        }
+        byte[] mp3 = completedTurn.audioOut.toByteArray();
         if (mp3.length == 0) {
             throw new IOException("Edge TTS returned empty audio for voice " + safeVoice);
         }
@@ -388,8 +795,8 @@ public final class EdgeTtsClient {
             fos.write(mp3);
         }
         List<WordBoundary> sorted;
-        synchronized (boundaries) {
-            sorted = new ArrayList<WordBoundary>(boundaries);
+        synchronized (completedTurn.boundaries) {
+            sorted = new ArrayList<WordBoundary>(completedTurn.boundaries);
         }
         Collections.sort(sorted, new Comparator<WordBoundary>() {
             @Override
@@ -397,6 +804,9 @@ public final class EdgeTtsClient {
                 return Long.compare(a.offsetMs, b.offsetMs);
             }
         });
+        if (diskCacheKey != null && !diskCacheKey.isEmpty()) {
+            TtsPageDiskCache.putEdgeAudio(diskCacheKey, mp3, sorted);
+        }
         return new SynthesisResult(outFile, sorted);
     }
 
@@ -485,8 +895,11 @@ public final class EdgeTtsClient {
             detectedLang = detectLanguageFromText(sampleText);
         }
         if (gemmaRecommendedVoice != null && gemmaRecommendedVoice.contains("Neural")) {
-            if (detectedLang.isEmpty() || gemmaRecommendedVoice.toLowerCase(Locale.US).startsWith(detectedLang + "-")) {
-                return gemmaRecommendedVoice.trim();
+            String rec = gemmaRecommendedVoice.trim();
+            if (detectedLang.isEmpty()
+                    || rec.toLowerCase(Locale.US).startsWith(detectedLang + "-")
+                    || rec.contains("MultilingualNeural")) {
+                return rec;
             }
         }
         switch (detectedLang) {
@@ -517,6 +930,56 @@ public final class EdgeTtsClient {
         int under = l.indexOf('_');
         if (under > 0) l = l.substring(0, under);
         return l;
+    }
+
+    static String resolveSsmlXmlLang(String voiceName, String languageCode, String text) {
+        // 1. If Gemma explicitly detected the speaking languageCode (e.g. "en" on an English book while using
+        //    "de-DE-FlorianMultilingualNeural" for Einstein!), honor that exact language so numbers like "5"
+        //    are spoken in English ("five") and NOT German ("fünf")!
+        String normLang = normalizeLang(languageCode);
+        if (!normLang.isEmpty()) {
+            switch (normLang) {
+                case "ru": return "ru-RU";
+                case "en": return "en-US";
+                case "uk": return "uk-UA";
+                case "de": return "de-DE";
+                case "fr": return "fr-FR";
+                case "es": return "es-ES";
+                case "it": return "it-IT";
+                case "pt": return "pt-BR";
+                case "pl": return "pl-PL";
+                case "tr": return "tr-TR";
+                case "ar": return "ar-EG";
+                case "he": return "he-IL";
+                case "hi": return "hi-IN";
+                case "zh": return "zh-CN";
+                case "ja": return "ja-JP";
+                case "ko": return "ko-KR";
+            }
+        }
+        // 2. For non-Multilingual voices (e.g. "ru-RU-DmitryNeural", "de-DE-ConradNeural"), use the voice's own locale.
+        if (voiceName != null && !voiceName.contains("Multilingual")) {
+            String v = voiceName.trim();
+            int firstDash = v.indexOf('-');
+            if (firstDash > 0) {
+                int secondDash = v.indexOf('-', firstDash + 1);
+                if (secondDash > firstDash + 1) {
+                    return v.substring(0, secondDash);
+                }
+            }
+        }
+        // 3. For *MultilingualNeural voices without explicit languageCode, derive xml:lang from text script
+        String detected = detectLanguageFromText(text);
+        switch (detected) {
+            case "ru": return "ru-RU";
+            case "uk": return "uk-UA";
+            case "ja": return "ja-JP";
+            case "ko": return "ko-KR";
+            case "zh": return "zh-CN";
+            case "ar": return "ar-EG";
+            case "he": return "he-IL";
+            default: return "en-US";
+        }
     }
 
     private static String detectLanguageFromText(String text) {

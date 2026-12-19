@@ -22,7 +22,10 @@
         <FrameLayout
             android:id="@+id/documentView"
             android:layout_width="match_parent"
-            android:layout_height="match_parent" />
+            android:layout_height="match_parent"
+            android:layout_above="@+id/ttsActive"
+            android:layout_below="@+id/document_title_bar"
+            android:layout_alignWithParentIfMissing="true" />
 
         <LinearLayout
             android:id="@+id/musicButtonPanel"
@@ -138,13 +141,13 @@
             android:visibility="gone" />
 
         <include
-
             android:id="@+id/menuLayout"
             layout="@layout/document_title_buttons"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_below="@+id/document_title_bar"
-            android:layout_centerHorizontal="true" />
+            android:layout_centerHorizontal="true"
+            android:visibility="gone" />
 
         <TextView
             android:id="@+id/floatingBookmark"
@@ -184,28 +187,32 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_alignParentBottom="true"
-            android:background="#0000ff">
+            android:background="@color/editorial_bg_surface"
+            android:tag="no_tint"
+            android:visibility="gone">
 
             <FrameLayout
                 android:id="@+id/bottomBar"
                 android:layout_width="match_parent"
-                android:layout_height="wrap_content">
+                android:layout_height="wrap_content"
+                android:visibility="gone">
 
                 <include layout="@layout/document_footer" />
             </FrameLayout>
         </FrameLayout>
 
-        <!-- Where the controls are made; the screen moves them into the slot the panel keeps
-             for them, on the middle of the row it names the playlist in, so they stand with
-             the panels rather than over the words being read. -->
+        <!-- Hybrid Editorial + ElevenLabs AI Audio Player Dock -->
         <com.foobnix.tts.TTSControlsView
             android:id="@+id/ttsActive"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_above="@+id/bottomBar1"
             android:layout_alignParentBottom="true"
             android:layout_centerHorizontal="true"
-            android:layout_marginBottom="15dip" />
+            android:layout_marginLeft="0dip"
+            android:layout_marginRight="0dip"
+            android:layout_marginBottom="0dip"
+            android:elevation="12dp"
+            android:tag="no_tint" />
 
         <FrameLayout
             android:id="@+id/overlay"

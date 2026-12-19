@@ -843,7 +843,7 @@ public class DragingDialogs {
 
 
 
-        DragingPopup dialog = new DragingPopup(R.string.text_to_speech, anchor, 300, 480) {
+        DragingPopup dialog = new DragingPopup(R.string.text_to_speech, anchor, 310, 560) {
             @Override @SuppressLint("NewApi") public View getContentView(LayoutInflater inflater) {
 
                 final Activity activity = controller.getActivity();
@@ -883,6 +883,28 @@ public class DragingDialogs {
 
                 final TextView ttsPage = view.findViewById(R.id.ttsPage);
 
+                final View ttsOpenVoiceStudioBtn = view.findViewById(R.id.ttsOpenVoiceStudioBtn);
+                final TextView ttsCurrentVoiceSummary = view.findViewById(R.id.ttsCurrentVoiceSummary);
+                final Runnable refreshVoiceSummary = new Runnable() {
+                    @Override public void run() {
+                        if (ttsCurrentVoiceSummary != null) {
+                            ttsCurrentVoiceSummary.setText(com.foobnix.tts.VoiceSelectorDialog.getActivePersonaLabel(activity));
+                        }
+                    }
+                };
+                refreshVoiceSummary.run();
+                if (ttsOpenVoiceStudioBtn != null) {
+                    ttsOpenVoiceStudioBtn.setOnClickListener(new OnClickListener() {
+                        @Override public void onClick(View v) {
+                            com.foobnix.tts.VoiceSelectorDialog.show(activity, controller, new Runnable() {
+                                @Override public void run() {
+                                    refreshVoiceSummary.run();
+                                }
+                            });
+                        }
+                    });
+                }
+
                 final androidx.appcompat.widget.SwitchCompat ttsWordHighlightSwitch = view
                         .findViewById(R.id.ttsWordHighlightSwitch);
                 ttsWordHighlightSwitch.setChecked(AppState.get().ttsWordHighlight);
@@ -913,6 +935,142 @@ public class DragingDialogs {
                         AppState.get().save(activity);
                     }
                 });
+
+                // ---- Edge TTS + Gemma page preparation + custom Gemma reading prompt ----
+                final androidx.appcompat.widget.SwitchCompat ttsEdgeAiSwitch = view
+                        .findViewById(R.id.ttsEdgeAiSwitch);
+                final View ttsGemmaBlock = view.findViewById(R.id.ttsGemmaBlock);
+                final androidx.appcompat.widget.SwitchCompat ttsGemmaSwitch = view
+                        .findViewById(R.id.ttsGemmaSwitch);
+                final View ttsGemmaPromptContainer = view.findViewById(R.id.ttsGemmaPromptContainer);
+                final EditText ttsGemmaPromptInput = view.findViewById(R.id.ttsGemmaPromptInput);
+
+                final Runnable updateEdgeGemmaVisibility = new Runnable() {
+                    @Override public void run() {
+                        boolean edgeOn = AppState.get().ttsUseEdgeAi;
+                        boolean gemmaOn = AppState.get().ttsUseGemma;
+                        ttsGemmaBlock.setVisibility(edgeOn ? View.VISIBLE : View.GONE);
+                        ttsGemmaPromptContainer.setVisibility((edgeOn && gemmaOn) ? View.VISIBLE : View.GONE);
+                    }
+                };
+
+                final Runnable syncFromVoiceStudio = new Runnable() {
+                    @Override public void run() {
+                        refreshVoiceSummary.run();
+                        ttsEdgeAiSwitch.setChecked(AppState.get().ttsUseEdgeAi);
+                        ttsGemmaSwitch.setChecked(AppState.get().ttsUseGemma);
+                        String promptNow = AppState.get().ttsGemmaPrompt == null ? "" : AppState.get().ttsGemmaPrompt;
+                        if (!promptNow.equals(ttsGemmaPromptInput.getText().toString())) {
+                            ttsGemmaPromptInput.setText(promptNow);
+                        }
+                        updateEdgeGemmaVisibility.run();
+                    }
+                };
+                if (ttsOpenVoiceStudioBtn != null) {
+                    ttsOpenVoiceStudioBtn.setOnClickListener(new OnClickListener() {
+                        @Override public void onClick(View v) {
+                            com.foobnix.tts.VoiceSelectorDialog.show(activity, controller, syncFromVoiceStudio);
+                        }
+                    });
+                }
+
+                ttsEdgeAiSwitch.setChecked(AppState.get().ttsUseEdgeAi);
+                tintTtsSwitch(ttsEdgeAiSwitch);
+                ttsGemmaSwitch.setChecked(AppState.get().ttsUseGemma);
+                tintTtsSwitch(ttsGemmaSwitch);
+                updateEdgeGemmaVisibility.run();
+
+                ttsEdgeAiSwitch.setOnCheckedChangeListener(new android.widget.CompoundButton.OnCheckedChangeListener() {
+                    @Override public void onCheckedChanged(android.widget.CompoundButton buttonView, boolean isChecked) {
+                        AppState.get().ttsUseEdgeAi = isChecked;
+                        AppState.get().save(activity);
+                        com.foobnix.tts.TTSService.clearEdgeResumeStateStatic();
+                        updateEdgeGemmaVisibility.run();
+                        TTSEngine.get().stop();
+                    }
+                });
+
+                ttsGemmaSwitch.setOnCheckedChangeListener(new android.widget.CompoundButton.OnCheckedChangeListener() {
+                    @Override public void onCheckedChanged(android.widget.CompoundButton buttonView, boolean isChecked) {
+                        AppState.get().ttsUseGemma = isChecked;
+                        AppState.get().save(activity);
+                        com.foobnix.tts.GemmaPageReader.clearCache();
+                        com.foobnix.tts.TTSService.clearEdgeResumeStateStatic();
+                        updateEdgeGemmaVisibility.run();
+                        if (!isChecked) {
+                            Keyboards.close(ttsGemmaPromptInput);
+                        }
+                        TTSEngine.get().stop();
+                    }
+                });
+
+                ttsGemmaPromptInput.setText(AppState.get().ttsGemmaPrompt == null ? "" : AppState.get().ttsGemmaPrompt);
+                ttsGemmaPromptInput.addTextChangedListener(new SmallTextWatcher() {
+                    @Override public void onTextChanged(String text) {
+                        AppState.get().ttsGemmaPrompt = text == null ? "" : text;
+                        com.foobnix.tts.GemmaPageReader.clearCache();
+                        com.foobnix.tts.TTSService.clearEdgeResumeStateStatic();
+                    }
+                });
+
+                final int chipColor = TintUtil.isLightSurface(activity, android.R.attr.colorBackground)
+                        ? TintUtil.color : MagicHelper.getTextOrIconColor();
+                final TextView presetDefault = view.findViewById(R.id.ttsGemmaPresetDefault);
+                final TextView presetPhysics = view.findViewById(R.id.ttsGemmaPresetPhysics);
+                final TextView presetEinstein = view.findViewById(R.id.ttsGemmaPresetEinstein);
+                final TextView presetStory = view.findViewById(R.id.ttsGemmaPresetStoryteller);
+                for (TextView chip : new TextView[]{presetDefault, presetPhysics, presetEinstein, presetStory}) {
+                    if (chip != null) {
+                        chip.setTextColor(chipColor);
+                        TintUtil.asLinkButton(chip, 0);
+                    }
+                }
+                if (presetDefault != null) {
+                    presetDefault.setOnClickListener(new OnClickListener() {
+                        @Override public void onClick(View v) {
+                            ttsGemmaPromptInput.setText("");
+                            AppState.get().ttsGemmaPrompt = "";
+                            AppState.get().save(activity);
+                            com.foobnix.tts.GemmaPageReader.clearCache();
+                        }
+                    });
+                }
+                if (presetPhysics != null) {
+                    presetPhysics.setOnClickListener(new OnClickListener() {
+                        @Override public void onClick(View v) {
+                            String p = controller.getString(R.string.tts_gemma_preset_physics_prompt);
+                            ttsGemmaPromptInput.setText(p);
+                            ttsGemmaPromptInput.setSelection(p.length());
+                            AppState.get().ttsGemmaPrompt = p;
+                            AppState.get().save(activity);
+                            com.foobnix.tts.GemmaPageReader.clearCache();
+                        }
+                    });
+                }
+                if (presetEinstein != null) {
+                    presetEinstein.setOnClickListener(new OnClickListener() {
+                        @Override public void onClick(View v) {
+                            String p = controller.getString(R.string.tts_gemma_preset_einstein_prompt);
+                            ttsGemmaPromptInput.setText(p);
+                            ttsGemmaPromptInput.setSelection(p.length());
+                            AppState.get().ttsGemmaPrompt = p;
+                            AppState.get().save(activity);
+                            com.foobnix.tts.GemmaPageReader.clearCache();
+                        }
+                    });
+                }
+                if (presetStory != null) {
+                    presetStory.setOnClickListener(new OnClickListener() {
+                        @Override public void onClick(View v) {
+                            String p = controller.getString(R.string.tts_gemma_preset_storyteller_prompt);
+                            ttsGemmaPromptInput.setText(p);
+                            ttsGemmaPromptInput.setSelection(p.length());
+                            AppState.get().ttsGemmaPrompt = p;
+                            AppState.get().save(activity);
+                            com.foobnix.tts.GemmaPageReader.clearCache();
+                        }
+                    });
+                }
 
                 final TextView timerTime = view.findViewById(R.id.timerTime);
 
@@ -1031,6 +1189,42 @@ public class DragingDialogs {
                 ttsPage.setVisibility(View.GONE);
                 timerStart.setVisibility(View.GONE);
 
+                final androidx.appcompat.widget.SwitchCompat ttsBgMusicSwitch =
+                        view.findViewById(R.id.ttsBgMusicSwitch);
+                final CustomSeek seekBgMusicVolume = view.findViewById(R.id.seekBgMusicVolume);
+                if (ttsBgMusicSwitch != null) {
+                    ttsBgMusicSwitch.setChecked(AppState.get().ttsBgMusicEnabled);
+                    tintTtsSwitch(ttsBgMusicSwitch);
+                    if (seekBgMusicVolume != null) {
+                        seekBgMusicVolume.setVisibility(AppState.get().ttsBgMusicEnabled ? View.VISIBLE : View.GONE);
+                    }
+                    ttsBgMusicSwitch.setOnCheckedChangeListener(new android.widget.CompoundButton.OnCheckedChangeListener() {
+                        @Override public void onCheckedChanged(android.widget.CompoundButton buttonView, boolean isChecked) {
+                            AppState.get().ttsBgMusicEnabled = isChecked;
+                            if (isChecked && com.foobnix.tts.NarratorMusicCatalog.MODE_OFF.equalsIgnoreCase(AppState.get().ttsBgMusicMode)) {
+                                AppState.get().ttsBgMusicMode = com.foobnix.tts.NarratorMusicCatalog.MODE_AUTO;
+                            }
+                            if (seekBgMusicVolume != null) {
+                                seekBgMusicVolume.setVisibility(isChecked ? View.VISIBLE : View.GONE);
+                            }
+                            com.foobnix.tts.NarratorMusicCatalog.Player.get().refreshFromSettings();
+                            AppState.get().save(activity);
+                        }
+                    });
+                }
+                if (seekBgMusicVolume != null) {
+                    seekBgMusicVolume.init(5, 100, Math.max(5, Math.min(100, Math.round(AppState.get().ttsBgMusicVolume * 100f))));
+                    seekBgMusicVolume.setStep(5);
+                    seekBgMusicVolume.setOnSeekChanged(new IntegerResponse() {
+                        @Override public boolean onResultRecive(int result) {
+                            AppState.get().ttsBgMusicVolume = Math.max(5, Math.min(100, result)) / 100f;
+                            com.foobnix.tts.NarratorMusicCatalog.Player.get().refreshFromSettings();
+                            AppState.get().save(activity);
+                            return false;
+                        }
+                    });
+                }
+
                 final CustomSeek seekBarSpeed = view.findViewById(R.id.seekBarSpeed);
                 seekBarSpeed.init(0, 600, (int) (AppState.get().ttsSpeed * 100));
                 seekBarSpeed.setStep(10);
@@ -1105,6 +1299,28 @@ public class DragingDialogs {
 
                                                                   AppState.get().ttsPitch = (float) 1.0;
                                                                   AppState.get().ttsSpeed = (float) 1.0;
+                                                                  AppState.get().ttsUseEdgeAi = true;
+                                                                  AppState.get().ttsUseGemma = true;
+                                                                  AppState.get().ttsEdgeVoice = "";
+                                                                  AppState.get().ttsActivePersonaId = com.foobnix.tts.GemmaVoicePersona.ID_CLASSIC_BOOK;
+                                                                  AppState.get().ttsGemmaPrompt = "";
+                                                                  AppState.get().ttsBgMusicEnabled = true;
+                                                                  AppState.get().ttsBgMusicMode = com.foobnix.tts.NarratorMusicCatalog.MODE_AUTO;
+                                                                  AppState.get().ttsBgMusicVolume = 0.45f;
+                                                                  ttsEdgeAiSwitch.setChecked(true);
+                                                                  ttsGemmaSwitch.setChecked(true);
+                                                                  if (ttsBgMusicSwitch != null) {
+                                                                      ttsBgMusicSwitch.setChecked(true);
+                                                                  }
+                                                                  if (seekBgMusicVolume != null) {
+                                                                      seekBgMusicVolume.reset(45);
+                                                                      seekBgMusicVolume.setVisibility(View.VISIBLE);
+                                                                  }
+                                                                  ttsGemmaPromptInput.setText("");
+                                                                  refreshVoiceSummary.run();
+                                                                  updateEdgeGemmaVisibility.run();
+                                                                  com.foobnix.tts.GemmaPageReader.clearCache();
+                                                                  AppState.get().save(activity);
 
                                                                   TTSEngine.get().shutdown();
                                                                   TTSEngine.get().getTTS();
@@ -1119,6 +1335,15 @@ public class DragingDialogs {
                                                           });
                                 return false;
                             });
+                titlePopupMenu.getMenu()
+                              .add(controller.getString(R.string.tts_clear_page_cache))
+                              .setOnMenuItemClickListener(item -> {
+                                  TTSEngine.get().stop();
+                                  com.foobnix.tts.GemmaPageReader.clearCache();
+                                  com.foobnix.tts.TtsPageDiskCache.clearAll();
+                                  Toast.makeText(activity, R.string.tts_page_cache_cleared, Toast.LENGTH_SHORT).show();
+                                  return false;
+                              });
                 //
 
                 CheckBox stopReadingOnCall = view.findViewById(R.id.stopReadingOnCall);
@@ -1447,6 +1672,7 @@ public class DragingDialogs {
         };
         dialog.setOnCloseListener(new Runnable() {
             @Override public void run() {
+                AppState.get().save(controller.getActivity());
                 controller.stopTimer();
             }
         });
@@ -1957,29 +2183,17 @@ public class DragingDialogs {
                     @Override public void onClick(View v) {
                         TTSEngine.get().stop();
                         AppSP.get().lastBookParagraph = 0;
+                        String anchorTxt = editText.getText().toString().trim();
+                        controller.clearSelectedText();
+                        closeDialog();
                         if (TTSService.isTTSGranted(controller.getActivity())) {
-                            if (!TTSService.isServiceRunning(TTSService.class, controller.getActivity())) {
-                                Intent intent = new Intent(LibreraApp.context, TTSService.class);
-                                intent.setAction("TTSService.ACTION_INIT");
-
-                                PendingIntent play = PendingIntent.getService(LibreraApp.context,
-                                                                              0,
-                                                                              intent,
-                                                                              PendingIntent.FLAG_IMMUTABLE);
-                                try {
-                                    play.send();
-                                } catch (Exception e) {
-                                    LOG.e(e);
-                                }
-                            } else {
-                                TTSService.playBookPage(controller.getCurentPageFirst1() - 1,
-                                                        controller.getCurrentBook().getPath(),
-                                                        editText.getText().toString().trim(),
-                                                        controller.getBookWidth(),
-                                                        controller.getBookHeight(),
-                                                        BookCSS.get().fontSizeSp,
-                                                        controller.getTitle());
-                            }
+                            TTSService.playBookPage(controller.getCurentPageFirst1() - 1,
+                                                    controller.getCurrentBook().getPath(),
+                                                    anchorTxt,
+                                                    controller.getBookWidth(),
+                                                    controller.getBookHeight(),
+                                                    BookCSS.get().fontSizeSp,
+                                                    controller.getTitle());
                         }
                     }
                 });

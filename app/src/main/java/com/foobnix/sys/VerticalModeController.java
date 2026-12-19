@@ -202,6 +202,12 @@ public class VerticalModeController extends DocumentController {
      */
     @Override
     public void highlightTTSWord(final int page, final int wordIndex, final android.graphics.RectF rect) {
+        highlightTTSWord(page, wordIndex, rect, null);
+    }
+
+    @Override
+    public void highlightTTSWord(final int page, final int wordIndex, final android.graphics.RectF rect,
+                                 final java.util.List<android.graphics.RectF> sentenceRects) {
         try {
             if (ctr == null || ctr.getDocumentModel() == null || ctr.getDocumentController() == null) {
                 android.util.Log.i("TtsDiag",
@@ -215,8 +221,15 @@ public class VerticalModeController extends DocumentController {
                 return;
             }
             if (wordIndex < 0) {
-                if (!p.selectedText.isEmpty()) {
-                    p.selectedText.clear();
+                boolean hadAny = !p.selectedText.isEmpty()
+                        || p.ttsActiveWordRect != null
+                        || (p.ttsSentenceRects != null && !p.ttsSentenceRects.isEmpty());
+                p.selectedText.clear();
+                if (p.ttsSentenceRects != null) {
+                    p.ttsSentenceRects.clear();
+                }
+                p.ttsActiveWordRect = null;
+                if (hadAny) {
                     ctr.getDocumentController().redrawView();
                 }
                 return;
@@ -261,8 +274,31 @@ public class VerticalModeController extends DocumentController {
                         "tts word DRAW vertical SKIP: no box, page=" + page + " idx=" + wordIndex);
                 return;
             }
+            // Clear stale TTS highlight on adjacent loaded pages when advancing pages
+            Page[] allPages = ctr.getDocumentModel().getPages();
+            if (allPages != null) {
+                for (final Page other : allPages) {
+                    if (other != null && other != p && (other.ttsActiveWordRect != null
+                            || (other.ttsSentenceRects != null && !other.ttsSentenceRects.isEmpty()))) {
+                        other.ttsActiveWordRect = null;
+                        if (other.ttsSentenceRects != null) {
+                            other.ttsSentenceRects.clear();
+                        }
+                        other.selectedText.clear();
+                    }
+                }
+            }
             p.selectedText.clear();
             p.selectedText.add(found);
+            p.ttsActiveWordRect = new android.graphics.RectF(found);
+            p.ttsSentenceRects.clear();
+            if (sentenceRects != null) {
+                for (android.graphics.RectF sr : sentenceRects) {
+                    if (sr != null) {
+                        p.ttsSentenceRects.add(new android.graphics.RectF(sr));
+                    }
+                }
+            }
             ctr.getDocumentController().redrawView();
             android.util.Log.i("TtsDiag",
                     "tts word DRAW vertical: page=" + page + " idx=" + wordIndex + " rect=" + found);

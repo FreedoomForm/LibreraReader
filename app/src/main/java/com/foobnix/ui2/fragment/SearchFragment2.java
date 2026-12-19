@@ -30,6 +30,7 @@ import android.widget.ArrayAdapter;
 import android.widget.AutoCompleteTextView;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
+import android.widget.LinearLayout;
 import android.widget.ListView;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -83,6 +84,7 @@ import com.foobnix.ui2.AppDB;
 import com.foobnix.ui2.AppDB.SEARCH_IN;
 import com.foobnix.ui2.AppDB.SORT_BY;
 import com.foobnix.ui2.BooksService;
+import com.foobnix.ui2.MainTabs2;
 import com.foobnix.ui2.adapter.AuthorsAdapter2;
 import com.foobnix.ui2.adapter.FileMetaAdapter;
 import com.foobnix.work.CheckDeletedBooksWorker;
@@ -108,7 +110,7 @@ public class SearchFragment2 extends UIFragment<FileMeta> {
 
     public static final String EMPTY_ID = "\u00A0";
     public static final Pair<Integer, Integer> PAIR =
-            new Pair<Integer, Integer>(R.string.library, R.drawable.glyphicons_589_book_open);
+            new Pair<Integer, Integer>(R.string.library, R.drawable.ic_editorial_library_book);
     private static final String CMD_KEYCODE = "@@keycode_config";
     private static final String CMD_EDIT_AUTO_COMPLETE = "@@edit_autocomple";
     private static final String CMD_MARGIN = "@@keycode_margin";
@@ -120,10 +122,13 @@ public class SearchFragment2 extends UIFragment<FileMeta> {
     public int rememberPos = 0;
     FileMetaAdapter searchAdapter;
     AuthorsAdapter2 authorsAdapter;
-    TextView countBooks, layoutErrorOnRestart;
+    TextView countBooks, layoutErrorOnRestart, editorialFilterByTag, multiSelectCountText;
     Handler handler;
-    ImageView sortBy, sortOrder, myAutoCompleteImage, cleanFilter, menu2;
-    View onRefresh, secondTopPanel, layoutError;
+    ImageView sortBy, sortOrder, myAutoCompleteImage, cleanFilter, menu2, editorialSearchIcon,
+            editorialFilterFavorites, editorialFilterSeries, fabImportBook,
+            multiSelectClose, multiSelectAll, multiSelectStar, multiSelectTag, multiSelectDelete;
+    View onRefresh, secondTopPanel, layoutError, editorialSearchContainer, editorialEmptyLibraryState,
+            editorialMultiSelectBar, editorialSearchTopRow, editorialFilterStrip;
     AutoCompleteTextView searchEditText;
     int countTitles = 0;
     Runnable hideKeyboard = new Runnable() {
@@ -272,6 +277,11 @@ public class SearchFragment2 extends UIFragment<FileMeta> {
     }
 
     @Override public void onTintChanged() {
+        boolean isLightEditorial = AppState.get().appTheme == AppState.THEME_LIGHT && SlidingTabLayout.isFloating();
+        if (isLightEditorial && getId() == R.id.pager) {
+            styleEditorialLightHeader();
+            return;
+        }
         TintUtil.setBackgroundFillColor(secondTopPanel, TintUtil.color);
 
         int color =
@@ -287,6 +297,10 @@ public class SearchFragment2 extends UIFragment<FileMeta> {
         TintUtil.setTintImageNoAlpha(cleanFilter, colorTheme);
         TintUtil.setTintImageNoAlpha(myAutoCompleteImage, colorTheme);
 
+        if (editorialSearchContainer != null) {
+            editorialSearchContainer.setBackgroundColor(Color.TRANSPARENT);
+        }
+
         if (AppState.get().appTheme == AppState.THEME_DARK_OLED || (AppState.get().appTheme == AppState.THEME_DARK && TintUtil.color == Color.BLACK)) {
             searchEditText.setBackgroundResource(R.drawable.bg_search_edit_night);
             menu2.setBackgroundResource(R.drawable.bg_search_edit_night);
@@ -300,25 +314,66 @@ public class SearchFragment2 extends UIFragment<FileMeta> {
 
         TintUtil.setUITextColor(searchEditText, colorTheme);
 
-        // Ink is no exception here. The header is painted in the theme colour and carries the
-        // status bar, so black on it cannot be read whatever the page below is set in - the
-        // menu, the name of the shelf and its count are drawn in white as on every other
-        // theme. The page itself stays black on white.
         styleFilterLineOnTint();
-
     }
 
-    /**
-     * The field's prompt is set from a dozen places - what is being searched, what is still
-     * loading - and is drawn in capitals from every one of them, the way the shelf titles
-     * above it are.
-     */
+    private void styleEditorialLightHeader() {
+        int inkPrimary = Color.parseColor("#3D3839");
+        int inkSecondary = Color.parseColor("#555052");
+        int inkHint = Color.parseColor("#8A8385");
+        secondTopPanel.setBackgroundColor(Color.TRANSPARENT);
+        if (editorialSearchContainer != null) {
+            editorialSearchContainer.setBackgroundColor(Color.TRANSPARENT);
+        }
+        searchEditText.setBackgroundColor(Color.TRANSPARENT);
+        searchEditText.setTextColor(Color.parseColor("#231F20"));
+        searchEditText.setHintTextColor(inkHint);
+        countBooks.setTextColor(inkHint);
+        countBooks.setVisibility(View.GONE);
+        if (editorialSearchIcon != null) {
+            TintUtil.setTintImageNoAlpha(editorialSearchIcon, inkSecondary);
+        }
+        if (sortBy != null) sortBy.setImageResource(R.drawable.ic_editorial_sliders);
+        if (onGridlList != null) onGridlList.setImageResource(R.drawable.ic_editorial_grid_2x2);
+        for (ImageView icon : new ImageView[]{sortBy, onGridlList, (ImageView) onRefresh, menu2}) {
+            if (icon != null) {
+                TintUtil.setTintImageNoAlpha(icon, inkPrimary);
+            }
+        }
+        TintUtil.setTintImageNoAlpha(cleanFilter, inkSecondary);
+        TintUtil.setTintImageNoAlpha(myAutoCompleteImage, TintUtil.color);
+        if (editorialFilterFavorites != null) {
+            editorialFilterFavorites.setImageResource(R.drawable.ic_editorial_star_outline);
+            TintUtil.setTintImageNoAlpha(editorialFilterFavorites, inkSecondary);
+        }
+        if (editorialFilterSeries != null) {
+            editorialFilterSeries.setImageResource(R.drawable.ic_editorial_books_stack);
+            TintUtil.setTintImageNoAlpha(editorialFilterSeries, inkSecondary);
+        }
+        if (editorialFilterByTag != null) {
+            editorialFilterByTag.setTextColor(Color.parseColor("#6E6A6B"));
+        }
+        if (fabImportBook != null) {
+            TintUtil.setBackgroundFillColor(fabImportBook, TintUtil.color);
+            TintUtil.setTintImageNoAlpha(fabImportBook, Color.WHITE);
+        }
+    }
+
     private void setSearchHint(int resId) {
+        if (resId == R.string.library) {
+            setSearchHint(getString(R.string.editorial_search_books_hint));
+            return;
+        }
         setSearchHint(getString(resId));
     }
 
     private void setSearchHint(CharSequence hint) {
-        searchEditText.setHint(hint == null ? null : hint.toString().toUpperCase(Locale.getDefault()));
+        boolean isLightEditorial = AppState.get().appTheme == AppState.THEME_LIGHT && SlidingTabLayout.isFloating();
+        if (isLightEditorial) {
+            searchEditText.setHint(hint);
+        } else {
+            searchEditText.setHint(hint == null ? null : hint.toString().toUpperCase(Locale.getDefault()));
+        }
     }
 
     /**
@@ -406,6 +461,22 @@ public class SearchFragment2 extends UIFragment<FileMeta> {
         handler = new Handler(Looper.getMainLooper());
 
         secondTopPanel = view.findViewById(R.id.secondTopPanel);
+        editorialSearchContainer = view.findViewById(R.id.editorialSearchContainer);
+        editorialSearchIcon = (ImageView) view.findViewById(R.id.editorialSearchIcon);
+        editorialFilterFavorites = (ImageView) view.findViewById(R.id.editorialFilterFavorites);
+        editorialFilterSeries = (ImageView) view.findViewById(R.id.editorialFilterSeries);
+        editorialFilterByTag = (TextView) view.findViewById(R.id.editorialFilterByTag);
+        editorialEmptyLibraryState = view.findViewById(R.id.editorialEmptyLibraryState);
+        fabImportBook = (ImageView) view.findViewById(R.id.fabImportBook);
+        editorialMultiSelectBar = view.findViewById(R.id.editorialMultiSelectBar);
+        editorialSearchTopRow = view.findViewById(R.id.editorialSearchTopRow);
+        editorialFilterStrip = view.findViewById(R.id.editorialFilterStrip);
+        multiSelectCountText = (TextView) view.findViewById(R.id.multiSelectCountText);
+        multiSelectClose = (ImageView) view.findViewById(R.id.multiSelectClose);
+        multiSelectAll = (ImageView) view.findViewById(R.id.multiSelectAll);
+        multiSelectStar = (ImageView) view.findViewById(R.id.multiSelectStar);
+        multiSelectTag = (ImageView) view.findViewById(R.id.multiSelectTag);
+        multiSelectDelete = (ImageView) view.findViewById(R.id.multiSelectDelete);
         countBooks = (TextView) view.findViewById(R.id.countBooks);
         onRefresh = view.findViewById(R.id.onRefresh);
         onRefresh.setActivated(true);
@@ -418,7 +489,8 @@ public class SearchFragment2 extends UIFragment<FileMeta> {
         recyclerView = (RecyclerView) view.findViewById(R.id.recyclerView);
 
         View layoutOnGrant = view.findViewById(R.id.layoutOnGrant);
-        Views.visible(layoutOnGrant, !Android6.canWrite(getContext()) && getArguments()!=Bundle.EMPTY);
+        boolean isLightEditorialGrant = AppState.get().appTheme == AppState.THEME_LIGHT && SlidingTabLayout.isFloating();
+        Views.visible(layoutOnGrant, !isLightEditorialGrant && !Android6.canWrite(getContext()) && getArguments()!=Bundle.EMPTY);
         layoutOnGrant.setOnClickListener(v -> Android6.checkPermissions(getActivity(), false));
 
         layoutError = view.findViewById(R.id.layoutError);
@@ -540,6 +612,7 @@ public class SearchFragment2 extends UIFragment<FileMeta> {
         sortOrder.setVisibility(View.GONE);
 
         bindAdapter(searchAdapter);
+        setupMultiSelectBehavior();
 
         searchAdapter.setOnAuthorClickListener(onAuthorClick);
         searchAdapter.setOnSeriesClickListener(onSeriesClick);
@@ -591,14 +664,85 @@ public class SearchFragment2 extends UIFragment<FileMeta> {
 
         menu2.setOnClickListener(new OnClickListener() {
             @Override public void onClick(View view) {
-                if (view.getRootView()
-                        .findViewById(R.id.imageMenu1) != null) {
-                    view.getRootView()
-                        .findViewById(R.id.imageMenu1)
-                        .performClick();
-                }
+                showEditorialOverflowPopup(view);
             }
         });
+
+        cleanFilter.setOnClickListener(new OnClickListener() {
+            @Override public void onClick(View v) {
+                searchEditText.setText("");
+                searchAndOrderAsync();
+            }
+        });
+
+        if (editorialFilterFavorites != null) {
+            editorialFilterFavorites.setOnClickListener(new OnClickListener() {
+                @Override public void onClick(View v) {
+                    if (getActivity() instanceof MainTabs2) {
+                        int favIdx = com.foobnix.pdf.info.wrapper.UITab.getCurrentTabIndex(
+                                com.foobnix.pdf.info.wrapper.UITab.StarsFragment);
+                        androidx.viewpager.widget.ViewPager vp = getActivity().findViewById(R.id.pager);
+                        if (vp != null && favIdx >= 0 && favIdx < vp.getAdapter().getCount()) {
+                            vp.setCurrentItem(favIdx, true);
+                            return;
+                        }
+                    }
+                    List<FileMeta> stars = AppData.get().getAllFavoriteFiles(false);
+                    if (!stars.isEmpty()) {
+                        searchAdapter.clearItems();
+                        searchAdapter.getItemsList().addAll(stars);
+                        searchAdapter.notifyDataSetChanged();
+                        showBookCount();
+                    } else {
+                        Toast.makeText(getActivity(), R.string.favorites, Toast.LENGTH_SHORT).show();
+                    }
+                }
+            });
+        }
+
+        if (editorialFilterSeries != null) {
+            editorialFilterSeries.setOnClickListener(new OnClickListener() {
+                @Override public void onClick(View v) {
+                    if (AppState.get().libraryMode == AppState.MODE_AUTHORS) {
+                        AppState.get().libraryMode = AppState.MODE_GRID;
+                    } else {
+                        AppState.get().libraryMode = AppState.MODE_AUTHORS;
+                    }
+                    onGridList();
+                    searchAndOrderAsync();
+                }
+            });
+        }
+
+        if (editorialFilterByTag != null) {
+            editorialFilterByTag.setOnClickListener(new OnClickListener() {
+                @Override public void onClick(View v) {
+                    showEditorialTagFilterSheet();
+                }
+            });
+        }
+
+        if (fabImportBook != null) {
+            fabImportBook.setOnClickListener(new OnClickListener() {
+                @Override public void onClick(View v) {
+                    if (getActivity() == null) return;
+                    com.foobnix.pdf.info.widget.ChooserDialogFragment
+                            .chooseFile(getActivity(), "")
+                            .setOnSelectListener(new com.foobnix.android.utils.ResultResponse2<String, android.app.Dialog>() {
+                                @Override
+                                public boolean onResultRecive(String filePath, android.app.Dialog dialog) {
+                                    if (dialog != null) {
+                                        dialog.dismiss();
+                                    }
+                                    if (TxtUtils.isNotEmpty(filePath)) {
+                                        ExtUtils.openFile(getActivity(), new FileMeta(filePath));
+                                    }
+                                    return false;
+                                }
+                            });
+                }
+            });
+        }
 
         LocalBroadcastManager.getInstance(getActivity())
                              .registerReceiver(broadcastReceiver, new IntentFilter(BooksService.INTENT_NAME));
@@ -752,8 +896,14 @@ public class SearchFragment2 extends UIFragment<FileMeta> {
             return;
         }
         setSearchHint(R.string.msg_loading);
-        sortBy.setImageResource(AppState.get().isSortAsc ? R.drawable.glyphicons_476_sort_attributes :
-                R.drawable.glyphicons_477_sort_attributes_alt);
+        boolean isLightEditorial = AppState.get().appTheme == AppState.THEME_LIGHT && SlidingTabLayout.isFloating();
+        if (isLightEditorial) {
+            sortBy.setImageResource(R.drawable.ic_editorial_sliders);
+            TintUtil.setTintImageNoAlpha(sortBy, Color.parseColor("#3D3839"));
+        } else {
+            sortBy.setImageResource(AppState.get().isSortAsc ? R.drawable.glyphicons_476_sort_attributes :
+                    R.drawable.glyphicons_477_sort_attributes_alt);
+        }
 
         String order = getString(AppState.get().isSortAsc ? R.string.ascending : R.string.descending);
         // The mark alone says what it opens, so the field being sorted on is left to it.
@@ -1046,7 +1196,345 @@ public class SearchFragment2 extends UIFragment<FileMeta> {
 
     }
 
+    private void setupMultiSelectBehavior() {
+        final Runnable updateBar = new Runnable() {
+            @Override public void run() {
+                if (editorialMultiSelectBar == null) return;
+                boolean active = searchAdapter.isMultiSelectMode();
+                editorialMultiSelectBar.setVisibility(active ? View.VISIBLE : View.GONE);
+                if (editorialSearchTopRow != null) {
+                    editorialSearchTopRow.setVisibility(active ? View.GONE : View.VISIBLE);
+                }
+                if (editorialFilterStrip != null) {
+                    editorialFilterStrip.setVisibility(active ? View.GONE : View.VISIBLE);
+                }
+                if (multiSelectCountText != null) {
+                    multiSelectCountText.setText(searchAdapter.getSelectedPaths().size() + " selected");
+                }
+            }
+        };
+
+        searchAdapter.setOnItemLongClickListener(new com.foobnix.android.utils.ResultResponse<FileMeta>() {
+            @Override public boolean onResultRecive(FileMeta meta) {
+                if (meta != null && TxtUtils.isNotEmpty(meta.getPath())) {
+                    if (!searchAdapter.isMultiSelectMode()) {
+                        searchAdapter.setMultiSelectMode(true, updateBar);
+                    }
+                    searchAdapter.toggleSelectedPath(meta.getPath());
+                    updateBar.run();
+                }
+                return true;
+            }
+        });
+
+        if (multiSelectClose != null) {
+            multiSelectClose.setOnClickListener(new OnClickListener() {
+                @Override public void onClick(View v) {
+                    searchAdapter.setMultiSelectMode(false, updateBar);
+                    updateBar.run();
+                }
+            });
+        }
+        if (multiSelectAll != null) {
+            multiSelectAll.setOnClickListener(new OnClickListener() {
+                @Override public void onClick(View v) {
+                    searchAdapter.selectAllBooks();
+                    updateBar.run();
+                }
+            });
+        }
+        if (multiSelectStar != null) {
+            multiSelectStar.setOnClickListener(new OnClickListener() {
+                @Override public void onClick(View v) {
+                    for (String path : searchAdapter.getSelectedPaths()) {
+                        FileMeta m = AppDB.get().load(path);
+                        if (m != null) {
+                            boolean star = m.getIsStar() == null || !m.getIsStar();
+                            m.setIsStar(star);
+                            m.setIsStarTime(System.currentTimeMillis());
+                            AppDB.get().update(m);
+                        }
+                    }
+                    searchAdapter.setMultiSelectMode(false, updateBar);
+                    updateBar.run();
+                    searchAndOrderAsync();
+                }
+            });
+        }
+        if (multiSelectTag != null) {
+            multiSelectTag.setOnClickListener(new OnClickListener() {
+                @Override public void onClick(View v) {
+                    java.util.Iterator<String> it = searchAdapter.getSelectedPaths().iterator();
+                    if (it.hasNext() && getActivity() != null) {
+                        com.foobnix.pdf.info.view.Dialogs.showTagsDialog(
+                                getActivity(), new java.io.File(it.next()), false, new Runnable() {
+                                    @Override public void run() {
+                                        com.foobnix.model.Tags2.updateTagsDB();
+                                        searchAndOrderAsync();
+                                    }
+                                });
+                    }
+                }
+            });
+        }
+        if (multiSelectDelete != null) {
+            multiSelectDelete.setOnClickListener(new OnClickListener() {
+                @Override public void onClick(View v) {
+                    if (searchAdapter.getSelectedPaths().isEmpty() || getActivity() == null) return;
+                    AlertDialogs.showOkDialog(getActivity(), getString(R.string.do_you_want_to_delete_this_file_1), new Runnable() {
+                        @Override public void run() {
+                            for (String p : new ArrayList<String>(searchAdapter.getSelectedPaths())) {
+                                FileMeta m = AppDB.get().load(p);
+                                if (m != null) {
+                                    AppDB.get().delete(m);
+                                }
+                            }
+                            searchAdapter.setMultiSelectMode(false, updateBar);
+                            updateBar.run();
+                            searchAndOrderAsync();
+                        }
+                    });
+                }
+            });
+        }
+    }
+
+    private void showEditorialOverflowPopup(final View anchor) {
+        if (getActivity() == null) return;
+        MyPopupMenu menu = new MyPopupMenu(getActivity(), anchor);
+        menu.getMenu().add(R.string.select).setOnMenuItemClickListener(new OnMenuItemClickListener() {
+            @Override public boolean onMenuItemClick(MenuItem item) {
+                searchAdapter.setMultiSelectMode(true, new Runnable() {
+                    @Override public void run() {
+                        if (multiSelectCountText != null) {
+                            multiSelectCountText.setText(searchAdapter.getSelectedPaths().size() + " selected");
+                        }
+                    }
+                });
+                if (editorialMultiSelectBar != null) editorialMultiSelectBar.setVisibility(View.VISIBLE);
+                if (editorialSearchTopRow != null) editorialSearchTopRow.setVisibility(View.GONE);
+                if (editorialFilterStrip != null) editorialFilterStrip.setVisibility(View.GONE);
+                if (multiSelectCountText != null) multiSelectCountText.setText("0 selected");
+                return false;
+            }
+        });
+        menu.getMenu().add(R.string.update_library).setOnMenuItemClickListener(new OnMenuItemClickListener() {
+            @Override public boolean onMenuItemClick(MenuItem item) {
+                if (onRefresh != null) onRefresh.performClick();
+                return false;
+            }
+        });
+        menu.getMenu().add(R.string.cd_view_menu).setOnMenuItemClickListener(new OnMenuItemClickListener() {
+            @Override public boolean onMenuItemClick(MenuItem item) {
+                popupMenu(onGridlList);
+                return false;
+            }
+        });
+        menu.show();
+    }
+
+    private void showEditorialTagFilterSheet() {
+        if (getActivity() == null) return;
+        final android.app.Dialog sheet = new android.app.Dialog(getActivity());
+        sheet.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
+
+        LinearLayout root = new LinearLayout(getActivity());
+        root.setOrientation(LinearLayout.VERTICAL);
+        android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
+        bg.setColor(Color.WHITE);
+        float r = Dips.dpToPx(24);
+        bg.setCornerRadii(new float[]{r, r, r, r, 0, 0, 0, 0});
+        root.setBackground(bg);
+        root.setPadding(Dips.dpToPx(20), Dips.dpToPx(12), Dips.dpToPx(20), Dips.dpToPx(24));
+
+        // Drag handle
+        View handle = new View(getActivity());
+        android.graphics.drawable.GradientDrawable hBg = new android.graphics.drawable.GradientDrawable();
+        hBg.setColor(Color.parseColor("#DCD6D8"));
+        hBg.setCornerRadius(Dips.dpToPx(3));
+        handle.setBackground(hBg);
+        LinearLayout.LayoutParams hLp = new LinearLayout.LayoutParams(Dips.dpToPx(38), Dips.dpToPx(4));
+        hLp.gravity = android.view.Gravity.CENTER_HORIZONTAL;
+        hLp.bottomMargin = Dips.dpToPx(16);
+        root.addView(handle, hLp);
+
+        // Header: "Filter by tag" + "Clear"
+        LinearLayout header = new LinearLayout(getActivity());
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        TextView title = new TextView(getActivity());
+        title.setText(R.string.editorial_tag_sheet_title);
+        title.setTypeface(android.graphics.Typeface.SERIF, android.graphics.Typeface.NORMAL);
+        title.setTextSize(19);
+        title.setTextColor(Color.parseColor("#2A2728"));
+        header.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView clearBtn = new TextView(getActivity());
+        clearBtn.setText(R.string.tts_clear);
+        clearBtn.setTypeface(android.graphics.Typeface.SERIF, android.graphics.Typeface.NORMAL);
+        clearBtn.setTextSize(14);
+        clearBtn.setTextColor(TintUtil.color);
+        clearBtn.setPadding(Dips.dpToPx(8), Dips.dpToPx(4), Dips.dpToPx(4), Dips.dpToPx(4));
+        clearBtn.setOnClickListener(new OnClickListener() {
+            @Override public void onClick(View v) {
+                searchEditText.setText("");
+                AppState.get().libraryMode = AppState.MODE_GRID;
+                onGridList();
+                searchAndOrderAsync();
+                sheet.dismiss();
+            }
+        });
+        header.addView(clearBtn);
+        root.addView(header);
+
+        List<String> tags = com.foobnix.model.Tags2.getAllTags();
+        List<String> dbTags = AppDB.get().getAll(SEARCH_IN.TAGS);
+        java.util.Set<String> merged = new java.util.TreeSet<String>(String.CASE_INSENSITIVE_ORDER);
+        if (tags != null) merged.addAll(tags);
+        if (dbTags != null) {
+            for (String t : dbTags) {
+                if (TxtUtils.isNotEmpty(t)) merged.add(t.trim());
+            }
+        }
+
+        if (merged.isEmpty()) {
+            TextView empty = new TextView(getActivity());
+            empty.setText(R.string.editorial_tag_sheet_empty);
+            empty.setTypeface(android.graphics.Typeface.SERIF, android.graphics.Typeface.NORMAL);
+            empty.setTextColor(Color.parseColor("#8A8385"));
+            empty.setTextSize(15);
+            empty.setGravity(android.view.Gravity.CENTER);
+            empty.setPadding(0, Dips.dpToPx(28), 0, Dips.dpToPx(24));
+            root.addView(empty);
+        } else {
+            LinearLayout chipCol = new LinearLayout(getActivity());
+            chipCol.setOrientation(LinearLayout.VERTICAL);
+            chipCol.setPadding(0, Dips.dpToPx(14), 0, Dips.dpToPx(12));
+            for (final String tag : merged) {
+                TextView row = new TextView(getActivity());
+                row.setText("# " + tag);
+                row.setTypeface(android.graphics.Typeface.SERIF, android.graphics.Typeface.NORMAL);
+                row.setTextColor(Color.parseColor("#2A2728"));
+                row.setTextSize(15.5f);
+                row.setPadding(Dips.dpToPx(12), Dips.dpToPx(10), Dips.dpToPx(12), Dips.dpToPx(10));
+                row.setOnClickListener(new OnClickListener() {
+                    @Override public void onClick(View v) {
+                        searchEditText.setText("@tags " + tag);
+                        searchAndOrderAsync();
+                        sheet.dismiss();
+                    }
+                });
+                chipCol.addView(row);
+            }
+            root.addView(chipCol);
+        }
+
+        TextView newTagBtn = new TextView(getActivity());
+        newTagBtn.setText(R.string.editorial_tag_sheet_new);
+        newTagBtn.setTypeface(android.graphics.Typeface.SERIF, android.graphics.Typeface.NORMAL);
+        newTagBtn.setTextColor(Color.parseColor("#555052"));
+        newTagBtn.setTextSize(14.5f);
+        newTagBtn.setPadding(0, Dips.dpToPx(8), 0, Dips.dpToPx(4));
+        newTagBtn.setOnClickListener(new OnClickListener() {
+            @Override public void onClick(View v) {
+                sheet.dismiss();
+                final android.widget.EditText input = new android.widget.EditText(getActivity());
+                input.setHint(R.string.my_tags);
+                new AlertDialog.Builder(getActivity())
+                        .setTitle(R.string.create_tag)
+                        .setView(input)
+                        .setPositiveButton(R.string.add, new DialogInterface.OnClickListener() {
+                            @Override public void onClick(DialogInterface d, int w) {
+                                String name = input.getText().toString().trim();
+                                if (TxtUtils.isNotEmpty(name)) {
+                                    com.foobnix.model.Tags2.createTag(name);
+                                }
+                            }
+                        })
+                        .setNegativeButton(R.string.cancel, null)
+                        .show();
+            }
+        });
+        root.addView(newTagBtn);
+
+        sheet.setContentView(root);
+        if (sheet.getWindow() != null) {
+            sheet.getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
+            sheet.getWindow().setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            sheet.getWindow().setGravity(android.view.Gravity.BOTTOM);
+            sheet.getWindow().setDimAmount(0.38f);
+        }
+        sheet.show();
+    }
+
     private void sortByPopup(final View view) {
+        if (getActivity() != null && AppState.get().appTheme == AppState.THEME_LIGHT) {
+            final android.widget.PopupWindow pw = new android.widget.PopupWindow(getActivity());
+            LinearLayout card = new LinearLayout(getActivity());
+            card.setOrientation(LinearLayout.VERTICAL);
+            android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
+            bg.setColor(Color.parseColor("#FAF7F7"));
+            bg.setCornerRadius(Dips.dpToPx(14));
+            bg.setStroke(Dips.dpToPx(1), Color.parseColor("#E6DFE1"));
+            card.setBackground(bg);
+            card.setElevation(Dips.dpToPx(8));
+            card.setPadding(0, Dips.dpToPx(6), 0, Dips.dpToPx(6));
+
+            Object[][] opts = new Object[][]{
+                    {getString(R.string.editorial_sort_title_az), SORT_BY.TITLE.getIndex(), true},
+                    {getString(R.string.editorial_sort_title_za), SORT_BY.TITLE.getIndex(), false},
+                    {getString(R.string.editorial_sort_recently_opened), SORT_BY.RECENT_TIME.getIndex(), false},
+                    {getString(R.string.editorial_sort_recently_added), SORT_BY.DATA.getIndex(), false}
+            };
+            for (final Object[] opt : opts) {
+                final String label = (String) opt[0];
+                final int sortIdx = (Integer) opt[1];
+                final boolean asc = (Boolean) opt[2];
+                boolean isSel = (AppState.get().sortBy == sortIdx)
+                        && (sortIdx != SORT_BY.TITLE.getIndex() || AppState.get().isSortAsc == asc);
+
+                LinearLayout row = new LinearLayout(getActivity());
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                row.setGravity(android.view.Gravity.CENTER_VERTICAL);
+                row.setPadding(Dips.dpToPx(18), Dips.dpToPx(12), Dips.dpToPx(18), Dips.dpToPx(12));
+
+                TextView tv = new TextView(getActivity());
+                tv.setText(label);
+                tv.setTypeface(android.graphics.Typeface.SERIF, android.graphics.Typeface.NORMAL);
+                tv.setTextSize(15.5f);
+                tv.setTextColor(Color.parseColor("#2A2728"));
+                row.addView(tv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+                if (isSel) {
+                    ImageView chk = new ImageView(getActivity());
+                    chk.setImageResource(R.drawable.glyphicons_739_check);
+                    TintUtil.setTintImageNoAlpha(chk, Color.parseColor("#2A2728"));
+                    LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(Dips.dpToPx(18), Dips.dpToPx(18));
+                    clp.leftMargin = Dips.dpToPx(16);
+                    row.addView(chk, clp);
+                }
+
+                row.setOnClickListener(new OnClickListener() {
+                    @Override public void onClick(View v) {
+                        AppState.get().sortBy = sortIdx;
+                        AppState.get().isSortAsc = asc;
+                        pw.dismiss();
+                        searchAndOrderAsync();
+                    }
+                });
+                card.addView(row);
+            }
+
+            pw.setContentView(card);
+            pw.setWidth(Dips.dpToPx(220));
+            pw.setHeight(ViewGroup.LayoutParams.WRAP_CONTENT);
+            pw.setFocusable(true);
+            pw.setOutsideTouchable(true);
+            pw.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
+            pw.setElevation(Dips.dpToPx(8));
+            pw.showAsDropDown(view, -Dips.dpToPx(160), Dips.dpToPx(4));
+            return;
+        }
 
         MyPopupMenu popup = new MyPopupMenu(getActivity(), view);
         for (final SORT_BY sortBy : SORT_BY.values()) {
@@ -1149,8 +1637,20 @@ public class SearchFragment2 extends UIFragment<FileMeta> {
     }
 
     public void showBookCount() {
-        countBooks.setText("" + (recyclerView.getAdapter()
-                                             .getItemCount() - countTitles));
+        int total = (recyclerView != null && recyclerView.getAdapter() != null)
+                ? (recyclerView.getAdapter().getItemCount() - countTitles)
+                : 0;
+        countBooks.setText("" + Math.max(0, total));
+        boolean isLightEditorial = AppState.get().appTheme == AppState.THEME_LIGHT && SlidingTabLayout.isFloating();
+        if (isLightEditorial) {
+            countBooks.setVisibility(View.GONE);
+        }
+        if (editorialEmptyLibraryState != null) {
+            boolean showEmpty = total <= 0
+                    && !BooksService.isRunning
+                    && (searchEditText == null || TxtUtils.isEmpty(searchEditText.getText().toString()));
+            editorialEmptyLibraryState.setVisibility(showEmpty ? View.VISIBLE : View.GONE);
+        }
     }
 
     @Override public boolean isBackPressed() {

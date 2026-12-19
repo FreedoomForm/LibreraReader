@@ -8,6 +8,7 @@ public class AppBookmark implements MyPath.RelativePath {
     public String path;
     public String text;
     public String pt; // page text, to find the bookmark page when the book is re-laid out (font size change)
+    public String ptr; // exact last reading pointer / sentence context on this page when saved
 
     public float p;
     public long t;

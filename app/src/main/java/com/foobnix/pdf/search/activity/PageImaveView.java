@@ -49,6 +49,7 @@ import org.ebookdroid.droids.mupdf.codec.TextWord;
 import org.greenrobot.eventbus.EventBus;
 import org.greenrobot.eventbus.Subscribe;
 
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 
@@ -411,10 +412,18 @@ public class PageImaveView extends View {
                 canvas.drawLine(offset, 0, offset, drawableHeight, paintWrods);
             }
 
-            List<TextWord> selectedWords = PageImageState.get().getSelectedWords(pageNumber);
-            if (selectedWords != null) {
-                for (TextWord tw : selectedWords) {
-                    drawWord(canvas, tw);
+            RectF ttsActiveWord = PageImageState.get().getTtsActiveWordRect(pageNumber);
+            List<RectF> ttsSentenceLines = PageImageState.get().getTtsSentenceRects(pageNumber);
+            if (ttsActiveWord != null || (ttsSentenceLines != null && !ttsSentenceLines.isEmpty())) {
+                drawDualTtsHighlight(canvas, ttsActiveWord, ttsSentenceLines);
+            } else {
+                List<TextWord> selectedWords = PageImageState.get().getSelectedWords(pageNumber);
+                if (selectedWords != null) {
+                    paintWrods.setColor(AppState.get().isDayNotInvert ? Color.parseColor("#B46973") : Color.parseColor("#ECA8B2"));
+                    paintWrods.setAlpha(65);
+                    for (TextWord tw : selectedWords) {
+                        drawWord(canvas, tw);
+                    }
                 }
             }
 
@@ -424,8 +433,8 @@ public class PageImaveView extends View {
 
             if (!AppSP.get().isCut && isCropMappable(0)) {
 
-                paintWrods.setColor(AppState.get().isDayNotInvert ? Color.BLUE : Color.YELLOW);
-                paintWrods.setAlpha(60);
+                paintWrods.setColor(AppState.get().isDayNotInvert ? Color.parseColor("#B46973") : Color.parseColor("#ECA8B2"));
+                paintWrods.setAlpha(90);
 
                 if (!BookCSS.get().isTextFormat()) {
                     if (AppSP.get().isDouble) {
@@ -541,6 +550,80 @@ public class PageImaveView extends View {
     public void drawWord(Canvas c, TextWord t) {
         RectF o = transform(t, t.number);
         c.drawRect(o, paintWrods);
+    }
+
+    public void drawDualTtsHighlight(Canvas c, RectF activeWord, List<RectF> sentenceLines) {
+        final boolean day = AppState.get().isDayNotInvert;
+        final boolean underlineOnly = AppState.get().ttsUnderlineOnly;
+
+        // Detect warm sepia/rose paper vs clean white/cool paper (09-08-34 vs 09-10-41)
+        int bg = AppState.get().colorDayBg;
+        int r = Color.red(bg), g = Color.green(bg), b = Color.blue(bg);
+        boolean warmPaper = day && (r - b >= 10 || (r >= 245 && g <= 248 && b <= 246 && !(r >= 250 && g >= 249 && b >= 248)));
+
+        int sentenceFillColor;
+        int wordFillColor;
+        int wordAccentColor;
+        if (!day) {
+            sentenceFillColor = Color.parseColor("#35B46973");
+            wordFillColor = Color.parseColor("#8AB46973");
+            wordAccentColor = Color.parseColor("#E0ECA8B2");
+        } else if (warmPaper) {
+            sentenceFillColor = Color.parseColor("#42E5B8BF");
+            wordFillColor = Color.parseColor("#88D48791");
+            wordAccentColor = Color.parseColor("#B46973");
+        } else {
+            // Warm Editorial Rose dual highlight on crisp white pages
+            sentenceFillColor = Color.parseColor("#3BE5B8BF");
+            wordFillColor = Color.parseColor("#8AD48791");
+            wordAccentColor = Color.parseColor("#B46973");
+        }
+
+        if (underlineOnly) {
+            final Paint linePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+            linePaint.setStyle(Style.STROKE);
+            if (sentenceLines != null && !sentenceLines.isEmpty()) {
+                linePaint.setStrokeWidth(Dips.dpToPx(2));
+                linePaint.setColor(sentenceFillColor);
+                for (RectF sr : sentenceLines) {
+                    if (sr == null) continue;
+                    RectF o = transform(sr, 0);
+                    c.drawLine(o.left, o.bottom + Dips.dpToPx(1), o.right, o.bottom + Dips.dpToPx(1), linePaint);
+                }
+            }
+            if (activeWord != null) {
+                RectF w = transform(activeWord, 0);
+                linePaint.setStrokeWidth(Dips.dpToPx(3));
+                linePaint.setColor(wordAccentColor);
+                c.drawLine(w.left, w.bottom + Dips.dpToPx(1), w.right, w.bottom + Dips.dpToPx(1), linePaint);
+            }
+            return;
+        }
+
+        if (sentenceLines != null && !sentenceLines.isEmpty()) {
+            final Paint sentencePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+            sentencePaint.setStyle(Style.FILL);
+            sentencePaint.setColor(sentenceFillColor);
+            final float sentenceRadius = Dips.dpToPx(4);
+            final float padX = Dips.dpToPx(2);
+            final float padY = Dips.dpToPx(1);
+            for (RectF sr : sentenceLines) {
+                if (sr == null) continue;
+                RectF o = transform(sr, 0);
+                o.inset(-padX, -padY);
+                c.drawRoundRect(o, sentenceRadius, sentenceRadius, sentencePaint);
+            }
+        }
+        if (activeWord != null) {
+            RectF w = transform(activeWord, 0);
+            w.inset(-Dips.dpToPx(3), -Dips.dpToPx(1));
+
+            final Paint wordFill = new Paint(Paint.ANTI_ALIAS_FLAG);
+            wordFill.setStyle(Style.FILL);
+            wordFill.setColor(wordFillColor);
+            final float wordRadius = Dips.dpToPx(5);
+            c.drawRoundRect(w, wordRadius, wordRadius, wordFill);
+        }
     }
 
     public void drawLink(Canvas c, PageLink pl) {
@@ -762,6 +845,83 @@ public class PageImaveView extends View {
         AppState.get().selectedText = txt;
         invalidate();
         return txt;
+    }
+
+    /**
+     * If {@code (screenX, screenY)} hits a readable word on this page, places the TTS
+     * reading marker on that word (with dual sentence + word highlight) so pressing Play
+     * starts reading directly from there. Returns true if a word was hit.
+     */
+    public boolean tryPlaceTtsMarkerAtTap(float screenX, float screenY) {
+        if (AppSP.get().isCut || AppSP.get().isDouble || !isCropMappable(0)) {
+            return false;
+        }
+        TextWord[][] pageText = getPageText(0);
+        if (pageText == null) {
+            return false;
+        }
+        RectF tr = new RectF();
+        imageMatrix().mapRect(tr);
+        float[] f = new float[9];
+        imageMatrix().getValues(f);
+        float scaleX = f[Matrix.MSCALE_X];
+        if (scaleX <= 0.0001f) {
+            return false;
+        }
+        float localX = (screenX - tr.left) / scaleX;
+        float localY = (screenY - tr.top) / scaleX;
+        float padPx = Dips.dpToPx(4) / scaleX;
+        RectF tapRect = new RectF(localX - padPx, localY - padPx, localX + padPx, localY + padPx);
+
+        List<TextWord> flat = new ArrayList<TextWord>();
+        int hitFlatIdx = -1;
+        float bestDist = Float.MAX_VALUE;
+
+        for (TextWord[] line : pageText) {
+            if (line == null) continue;
+            for (TextWord tw : line) {
+                if (tw == null || TxtUtils.isEmpty(tw.getWord())) {
+                    continue;
+                }
+                if (!BookCSS.get().isTextFormat() && (tw.left < 0 || tw.top < 0)) {
+                    continue;
+                }
+                int idx = flat.size();
+                flat.add(tw);
+                RectF wordRect = transform(tw, 0);
+                if (RectF.intersects(wordRect, tapRect)) {
+                    float dx = wordRect.centerX() - localX;
+                    float dy = wordRect.centerY() - localY;
+                    float d2 = dx * dx + dy * dy;
+                    if (d2 < bestDist) {
+                        bestDist = d2;
+                        hitFlatIdx = idx;
+                    }
+                }
+            }
+        }
+        if (hitFlatIdx < 0 || hitFlatIdx >= flat.size()) {
+            return false;
+        }
+        TextWord hitWord = flat.get(hitFlatIdx);
+        List<RectF> sentenceRects = com.foobnix.tts.TTSEngine.computeSentenceLineRects(flat, hitFlatIdx);
+        com.foobnix.tts.TTSService.placeUserReadingMarker(
+                AppSP.get().lastBookPath,
+                pageNumber,
+                hitFlatIdx,
+                new RectF(hitWord),
+                sentenceRects);
+        if (com.foobnix.tts.TTSEngine.get().isPlaying()) {
+            com.foobnix.tts.TTSService.playBookPage(
+                    pageNumber,
+                    AppSP.get().lastBookPath,
+                    "",
+                    AppSP.get().lastBookWidth,
+                    AppSP.get().lastBookHeight,
+                    BookCSS.get().fontSizeSp,
+                    AppSP.get().lastBookTitle);
+        }
+        return true;
     }
 
     class ImageSimpleGestureListener extends SimpleTouchOnGestureListener {
@@ -1087,8 +1247,15 @@ public class PageImaveView extends View {
                     } else if (pageLink != null) {
                         EventBus.getDefault().post(new MessageEvent(MessageEvent.MESSAGE_GOTO_PAGE_BY_LINK, target, pageLink.url));
                     } else {
-                        LOG.d("PageImaveView MESSAGE_PERFORM_CLICK", 1);
-                        EventBus.getDefault().post(new MessageEvent(MessageEvent.MESSAGE_PERFORM_CLICK, event.getX(), event.getY()));
+                        clickUtils.init();
+                        boolean ttsDockOpen = !com.foobnix.tts.TTSEngine.get().isShutdown() || AppState.get().isEditMode;
+                        if (ttsDockOpen && clickUtils.isClickCenter(event.getX(), event.getY())
+                                && tryPlaceTtsMarkerAtTap(event.getX(), event.getY())) {
+                            LOG.d("PageImaveView placed TTS marker at", event.getX(), event.getY());
+                        } else {
+                            LOG.d("PageImaveView MESSAGE_PERFORM_CLICK", 1);
+                            EventBus.getDefault().post(new MessageEvent(MessageEvent.MESSAGE_PERFORM_CLICK, event.getX(), event.getY()));
+                        }
                     }
                 } else {
 

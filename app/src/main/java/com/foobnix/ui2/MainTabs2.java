@@ -397,8 +397,10 @@ public class MainTabs2 extends AdsFragmentActivity {
         // runs the whole height of the screen and they are drawn over it.
         // The page runs the whole height of the screen either way: the chrome floats over
         // it, at the head or at the foot, and carries the status bar itself.
-        DocumentController.applyEdgeToEdge(this, true,
-                                           SlidingTabLayout.floatingTint(TintUtil.color));
+        int statusTint = (AppState.get().appTheme == AppState.THEME_LIGHT && SlidingTabLayout.isFloating())
+                ? Color.parseColor("#FAF7F7")
+                : SlidingTabLayout.floatingTint(TintUtil.color);
+        DocumentController.applyEdgeToEdge(this, true, statusTint);
 
         imageMenu = findViewById(R.id.imageMenu1);
         imageMenuParent = findViewById(R.id.imageParent1);
@@ -666,6 +668,16 @@ public class MainTabs2 extends AdsFragmentActivity {
                 LOG.e(e);
             }
 
+            if (!AppState.get().migratedVerticalLockedScrollV1) {
+                AppState.get().migratedVerticalLockedScrollV1 = true;
+                AppState.get().isLockPDF = true;
+                AppState.get().lockBooksByDefault = true;
+                if (AppSP.get().readingMode == AppState.READING_MODE_BOOK) {
+                    AppSP.get().readingMode = AppState.READING_MODE_SCROLL;
+                }
+                AppState.get().save(MainTabs2.this);
+            }
+
             boolean isEasyMode = AppSP.get().readingMode == AppState.READING_MODE_BOOK;
             Safe.run(() -> {
 
@@ -779,7 +791,7 @@ public class MainTabs2 extends AdsFragmentActivity {
     public void checkGoToPage(Intent intent) {
         try {
             int pos = intent.getIntExtra(EXTRA_PAGE_NUMBER, -1);
-            if (pos != -1) {
+            if (pos >= 0 && pager != null && pager.getAdapter() != null && pos < pager.getAdapter().getCount()) {
                 pager.setCurrentItem(pos);
             }
         } catch (Exception e) {
@@ -999,10 +1011,21 @@ public class MainTabs2 extends AdsFragmentActivity {
                     // Through setTabsBackground, or the pill at the foot would be flattened
                     // into a plain rectangle of the new colour.
                     indicator.setTabsBackground(TintUtil.color);
-                    imageMenuParent.setBackgroundColor(SlidingTabLayout.floatingTint(TintUtil.color));
+                    boolean editorialLight = AppState.get().appTheme == AppState.THEME_LIGHT && SlidingTabLayout.isFloating();
+                    int barCol = editorialLight ? Color.parseColor("#FAF7F7") : SlidingTabLayout.floatingTint(TintUtil.color);
+                    imageMenuParent.setBackgroundColor(barCol);
                     View statusBarHack = findViewById(R.id.systemBarHack);
                     if (statusBarHack != null) {
-                        statusBarHack.setBackgroundColor(SlidingTabLayout.floatingTint(TintUtil.color));
+                        statusBarHack.setBackgroundColor(barCol);
+                    }
+                    try {
+                        androidx.core.view.WindowInsetsControllerCompat wic =
+                                androidx.core.view.WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView());
+                        if (wic != null) {
+                            wic.setAppearanceLightStatusBars(editorialLight);
+                            wic.setAppearanceLightNavigationBars(editorialLight);
+                        }
+                    } catch (Exception ignored) {
                     }
                 }
             }

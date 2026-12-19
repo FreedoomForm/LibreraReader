@@ -1,0 +1,7 @@
+{
+  "name": "librera-ai-router",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Librera Smart AI Router & Control Center (Vercel Edge + Cloudflare Workers)"
+}

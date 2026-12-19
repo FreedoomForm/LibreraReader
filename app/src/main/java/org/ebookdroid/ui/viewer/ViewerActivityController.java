@@ -206,6 +206,8 @@ public class ViewerActivityController extends ActionController<VerticalViewActiv
                                           }
 
                                           pageCount = controller.getPageCount();
+                                          com.foobnix.pdf.info.view.ReaderPageFrameHelper.syncReaderFrame(
+                                                  getManagedComponent(), controller);
 
 
 
@@ -335,6 +337,9 @@ public class ViewerActivityController extends ActionController<VerticalViewActiv
 
         wrapperControlls.setTitle(title);
         controller.setTitle(title);
+        if (getView() == null || getView().getScroller() == null || getView().getScroller().isFinished()) {
+            com.foobnix.pdf.info.view.ReaderPageFrameHelper.syncReaderFrame(getManagedComponent(), controller);
+        }
 
     }
 
@@ -370,6 +375,7 @@ public class ViewerActivityController extends ActionController<VerticalViewActiv
 
     public void onConfigChanged() {
         wrapperControlls.onConfigChanged();
+        com.foobnix.pdf.info.view.ReaderPageFrameHelper.syncReaderFrame(getManagedComponent(), controller);
     }
 
     @Override

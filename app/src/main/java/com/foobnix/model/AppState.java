@@ -93,22 +93,23 @@ public class AppState {
      * books reads as noise. Each of these clears 7:1 against the white the labels are set
      * in, with room to spare once the page lightens them.
      */
-    /** The theme colour a fresh install starts with: the indigo, second in STYLE_COLORS. */
-    public static final int DEFAULT_STYLE_COLOR = 1;
+    /** The theme colour a fresh install starts with: warm dusty rose (#B46973). */
+    public static final int DEFAULT_STYLE_COLOR = 0;
     public static final List<String> STYLE_COLORS = Arrays.asList(//
-            "#1B2A4A", // Oxford navy - the leather-bound blue
-            "#3949AB", // indigo - the blue Librera wore before the redesign
-            "#6B2131", // oxblood
-            "#7A5230", // bronze
-            "#000000" //
+            "#B46973", // Warm editorial dusty rose
+            "#8C4A54", // Deep vintage rosewood
+            "#96535C", // Dusty burgundy rose
+            "#6B2131", // Oxblood
+            "#7A5230", // Warm bronze
+            "#231F20" // Deep editorial ink
 
                                                                  );
     public static final List<String> ACCENT_COLORS = Arrays.asList(//
-            "#E3C800", //
+            "#B46973", //
             "#EA5964", //
-            "#00897B", //
-            "#FFFFFF", //
-            "#000000");
+            "#96535C", //
+            "#D97706", //
+            "#231F20");
     public final static String OPDS_DEFAULT = "" + //
 
             //"https://www.feedbooks.com/catalog.atom,Feedbooks,Free ebooks,assets://opds/feedbooks.ico;" + //
@@ -124,15 +125,19 @@ public class AppState {
             // end
             ;
     public final static String READ_COLORS_DEAFAUL =
-            // (name),(bg),(text),(0-day 1-nigth)
+            // (name),(bg),(text),(0-day 1-nigth) — Warm Editorial & AI Reader Theme Presets
             "" + //
-                    "1,#ffffff,#000000,0;" + //
-                    "2,#f2f0e9,#383226,0;" + //
-                    "3,#f9f5e8,#333333,0;" + //
+                    "Rose,#FAF7F7,#231F20,0;" + //
+                    "Paper,#F6F1E7,#352E24,0;" + //
+                    "Sepia,#F4ECD8,#433422,0;" + //
+                    "Mist,#EEF4F8,#1F2D3A,0;" + //
+                    "Sage,#EFF4EE,#233127,0;" + //
+                    "Light,#FFFFFF,#141416,0;" + //
                     //
-                    "A,#3a3a3a,#c8c8c8,1;" + //
-                    "B,#000000,#8cffb5,1;" + //
-                    "C,#000000,#ffffff,1;"; //
+                    "Dark,#1E1E22,#D8D5D7,1;" + //
+                    "Midnight,#131B2E,#CBD5E1,1;" + //
+                    "Forest,#16211B,#C8D9CE,1;" + //
+                    "OLED,#000000,#E5E5E5,1;"; //
     public static final String TTS_REPLACEMENTS =
 
             "{'*[()\"«»*”“/\\\\[\\\\]]':' ' , " +//
@@ -141,7 +146,7 @@ public class AppState {
                     "'#bla':'bla disabled' , " +//
                     "'*(L|l)ibre.':'$1ibréra'}";//
     public static final String TTS_PUNCUATIONS = ".;:!?";
-    public final static String DEFAULTS_TABS_ORDER = "0#1,1#1,2#1,3#1,4#1,5#0,6#0,7#0";
+    public final static String DEFAULTS_TABS_ORDER = "0#1,6#1,1#0,2#0,3#0,4#0,5#0,7#0";
     final public static List<Integer> WIDGET_SIZE = Arrays.asList(0, 70, 100, 150, 200, 250);
     public final static int MAX_SPEED = 149;
     public final static int MODE_GRID = 1;
@@ -318,7 +323,7 @@ public class AppState {
     public String tabsOrder9 = DEFAULTS_TABS_ORDER;
     public int tintThemeColor = Color.parseColor(STYLE_COLORS.get(DEFAULT_STYLE_COLOR));
     public boolean isUiTextColor = false;
-    public int uiTextColor = Color.BLUE;
+    public int uiTextColor = Color.parseColor("#B46973");
     public int uiTextColorUser = Color.MAGENTA;
     public int statusBarColorDay = Color.parseColor(TEXT_COLOR_DAY);
     public int statusBarColorNight = Color.parseColor(TEXT_COLOR_NIGHT);
@@ -334,6 +339,16 @@ public class AppState {
     public int flippingInterval = 10;
     public int ttsTimer = 240;
     public int ttsPauseDuration = 50;
+    public boolean ttsUnderlineOnly = false;
+    public boolean ttsLockProgressBar = false;
+    public boolean ttsAutoFullscreen = false;
+    public boolean ttsSkipPdfHeaders = true;
+    public int editorialGridCols = 3;
+    public int editorialPagesPerRow = 3;
+    public String ttsVoiceFavorites = "";
+    public String ttsVoiceRecents = "";
+    public String ttsActiveProfileName = "Default";
+    public String ttsCustomProfiles = "Default";
     public int transparencyUI = 250;
     @IgnoreHashCode public int pageNumberFormat = PAGE_NUMBER_FORMAT_NUMBER;
     @IgnoreHashCode public int chapterFormat = CHAPTER_FORMAT_3;
@@ -421,9 +436,26 @@ public class AppState {
     // abbreviations to full words, make numbers speech friendly and drop junk
     // lines (page numbers, watermarks, urls). A local deterministic pipeline.
     public volatile boolean ttsCleanText = true;
-    // Current-page Gemma 4 multimodal preparation + Microsoft Edge TTS reading
+    // Smart under-the-hood AI router (Cloudflare Worker -> Gemma 4 26B + 31B -> GLM-4.6V-Flash fallback)
+    public static final String AI_PROVIDER_AUTO = "auto";
+    public static final String AI_PROVIDER_ZAI = "zai";
+    public static final String AI_PROVIDER_GEMMA = "gemma";
+
     public volatile boolean ttsUseEdgeAi = true;
+    public volatile boolean ttsUseGemma = true;
+    public volatile String ttsAiProvider = AI_PROVIDER_AUTO;
+    public volatile String cfRouterUrl = "";
+    public volatile String ttsGemmaPrompt = "";
     public volatile String ttsEdgeVoice = "";
+    public volatile String ttsActivePersonaId = "";
+    public volatile String ttsCustomPersonasJson = "[]";
+    public volatile boolean ttsBgMusicEnabled = true;
+    public volatile String ttsBgMusicMode = "auto";
+    public volatile float ttsBgMusicVolume = 0.45f;
+    public volatile boolean ttsLiveMicLocked = false;
+    /** 0 = Smart Dynamic Auto (5s..9.5s based on context), -1 = Manual Only (infinite), >0 = user base seconds. */
+    public volatile int ttsLiveSilenceTimeoutSec = 0;
+    public volatile String zaiApiKey = "";
     public volatile String geminiApiKey = "";
     @IgnoreHashCode public boolean isEnalbeTTSReplacements = true;
     public boolean isReferenceMode = false;
@@ -473,7 +505,7 @@ public class AppState {
     public String annotationTextColor = COLORS.get(2);
     public int editAlphaColor = 100;
 
-    public String displayPath = AppProfile.DOWNLOADS_DIR.getPath();
+    public String displayPath = AppProfile.DOWNLOADS_DIR != null ? AppProfile.DOWNLOADS_DIR.getPath() : "";
 
     public float editLineWidth = 3;
     // A single tap opens the book in the mode it is set to - paged, as AppSP starts out -
@@ -559,7 +591,7 @@ public class AppState {
     public boolean isCustomizeBgAndColors = false;
     @IgnoreHashCode public boolean isVibration = true;
     public boolean isExperimental = false;
-    @IgnoreHashCode public boolean isLockPDF = false;
+    @IgnoreHashCode public boolean isLockPDF = true;
     @IgnoreHashCode public boolean isCropPDF = false;
     public boolean selectingByLetters = Arrays.asList("ja", "zh", "ko", "vi")
                                               .contains(Urls.getLangCode());
@@ -605,7 +637,8 @@ public class AppState {
     public String bookTags = "";
     public String recentTag = "";
     public boolean isRestoreSearchQuery = false;
-    public boolean lockBooksByDefault = false;
+    public boolean lockBooksByDefault = true;
+    public boolean migratedVerticalLockedScrollV1 = false;
     public String searchQuery = "";
     @IgnoreHashCode public int hashCode = 0;
     @IgnoreHashCode public boolean isSelectTexByTouch = false;
@@ -679,6 +712,8 @@ public class AppState {
         musicText = a.getString(R.string.musician);
 
         displayPath = AppProfile.DOWNLOADS_DIR.getPath();
+        tapPositionTop = false;
+        coverRadius = 3;
 
         appTheme = Dips.isDarkThemeOn() ? AppState.THEME_DARK : com.foobnix.model.AppState.THEME_LIGHT;
         if (Dips.isEInk()) {
@@ -704,15 +739,15 @@ public class AppState {
         }
 
         //if(!Android6.canWrite(a)){
-        //Nice BG
-            colorDayText = AppState.COLOR_BLACK;
-            isUseBGImageDay = true;
+        //Clean clean white / dark reading defaults matching reference 09-12-03
+            colorDayText = Color.parseColor("#2A2728");
+            isUseBGImageDay = false;
             colorDayBg = AppState.COLOR_WHITE;
             colorDayForeground = AppState.COLOR_DAY_FG;
 
-            isUseBGImageNight = true;
-            colorNigthText = AppState.COLOR_WHITE;
-            colorNigthBg = AppState.COLOR_BLACK;
+            isUseBGImageNight = false;
+            colorNigthText = Color.parseColor("#EAE6E7");
+            colorNigthBg = Color.parseColor("#18181A");
             colorNigthForeground = AppState.COLOR_NIGHT_FG;
        // }
     }
@@ -736,6 +771,19 @@ public class AppState {
             defaults(a);
 
             load(a);
+            // Migrate legacy pre-editorial blue/teal persisted tint colors to Warm Editorial Rose
+            if (tintThemeColor == Color.parseColor("#3949AB")
+                    || tintThemeColor == Color.parseColor("#1B2A4A")
+                    || tintThemeColor == Color.parseColor("#03A9F4")
+                    || tintThemeColor == Color.parseColor("#2196F3")
+                    || tintThemeColor == Color.parseColor("#009688")
+                    || tintThemeColor == Color.parseColor("#00897B")
+                    || tintThemeColor == Color.BLUE) {
+                tintThemeColor = Color.parseColor("#B46973");
+            }
+            if (uiTextColor == Color.BLUE || uiTextColor == Color.parseColor("#03A9F4")) {
+                uiTextColor = Color.parseColor("#B46973");
+            }
             if (AppState.get().isShowPanelBookNameBookMode && AppState.get().statusBarPosition == com.foobnix.model.AppState.STATUSBAR_POSITION_TOP) {
                 AppState.get().isShowPanelBookNameBookMode = false;
             }

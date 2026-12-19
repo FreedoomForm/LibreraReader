@@ -40,6 +40,8 @@ public class Page {
     List<PageLink> links;
     TextWord[][] texts;
     public List<TextWord> selectedText = new ArrayList<TextWord>();
+    public List<RectF> ttsSentenceRects = new ArrayList<RectF>();
+    public RectF ttsActiveWordRect;
     public List<Annotation> annotations;
 
     public RectF selectionAnnotion;

@@ -5,15 +5,17 @@
     android:layout_width="300dip"
     android:layout_height="wrap_content"
     android:layout_margin="2dip"
-    android:background="?android:attr/colorBackground"
-    android:elevation="4dp"
-    card_view:cardCornerRadius="@dimen/radius"
+    android:background="#FAF7F7"
+    android:elevation="10dp"
+    card_view:cardBackgroundColor="#FAF7F7"
+    card_view:cardCornerRadius="@dimen/popup_radius"
     card_view:cardUseCompatPadding="true" >
 
     <RelativeLayout
         xmlns:android="http://schemas.android.com/apk/res/android"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
+        android:background="#FAF7F7"
         android:orientation="vertical" >
 
         <LinearLayout
@@ -22,10 +24,13 @@
             android:layout_height="wrap_content"
             android:layout_alignParentTop="true"
             android:layout_weight="0"
-            android:background="#dd4E342E"
+            android:background="@color/editorial_rose_primary"
             android:gravity="center_vertical"
             android:orientation="horizontal"
-            android:padding="2dip" >
+            android:paddingLeft="10dip"
+            android:paddingRight="6dip"
+            android:paddingTop="6dip"
+            android:paddingBottom="6dip" >
 
             <ImageView
                 android:id="@+id/droid"
@@ -66,12 +71,13 @@
                 android:layout_width="match_parent"
                 android:layout_height="match_parent"
                 android:layout_weight="1"
+                android:fontFamily="serif"
                 android:gravity="center_vertical"
                 android:paddingLeft="10dip"
                 android:singleLine="true"
                 android:text="Search"
-                android:textAllCaps="true"
                 android:textColor="@color/white"
+                android:textSize="16sp"
                 android:textStyle="bold" >
             </TextView>
 

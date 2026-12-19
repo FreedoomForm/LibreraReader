@@ -94,6 +94,52 @@ public class FileMetaAdapter extends AppRecycleAdapter<FileMeta, RecyclerView.Vi
     private Runnable clearAllStarredFolders;
     private Runnable clearAllStarredBooks;
     private ResultResponse<ImageView> onGridOrList;
+    private boolean multiSelectMode = false;
+    private final java.util.Set<String> selectedPaths = new java.util.LinkedHashSet<String>();
+    private Runnable onSelectionChanged;
+
+    public void setMultiSelectMode(boolean enabled, Runnable onChanged) {
+        this.multiSelectMode = enabled;
+        this.onSelectionChanged = onChanged;
+        if (!enabled) {
+            selectedPaths.clear();
+        }
+        notifyDataSetChanged();
+    }
+
+    public boolean isMultiSelectMode() {
+        return multiSelectMode;
+    }
+
+    public java.util.Set<String> getSelectedPaths() {
+        return selectedPaths;
+    }
+
+    public void toggleSelectedPath(String path) {
+        if (TxtUtils.isEmpty(path)) return;
+        if (selectedPaths.contains(path)) {
+            selectedPaths.remove(path);
+        } else {
+            selectedPaths.add(path);
+        }
+        if (onSelectionChanged != null) {
+            onSelectionChanged.run();
+        }
+        notifyDataSetChanged();
+    }
+
+    public void selectAllBooks() {
+        for (int i = 0; i < getItemCount(); i++) {
+            FileMeta m = getItem(i);
+            if (m != null && (m.getCusType() == null || m.getCusType() == DISPLAY_TYPE_FILE) && TxtUtils.isNotEmpty(m.getPath())) {
+                selectedPaths.add(m.getPath());
+            }
+        }
+        if (onSelectionChanged != null) {
+            onSelectionChanged.run();
+        }
+        notifyDataSetChanged();
+    }
 
 
     @Override
@@ -610,13 +656,9 @@ public class FileMetaAdapter extends AppRecycleAdapter<FileMeta, RecyclerView.Vi
         }
 
         if (TxtUtils.isEmpty(fileMeta.getAuthor())) {
-            if (adapterType == ADAPTER_GRID) {
-                holder.author.setVisibility(View.INVISIBLE);
-            } else {
-                holder.author.setVisibility(View.GONE);
-            }
+            holder.author.setVisibility(View.GONE);
         } else {
-            holder.author.setVisibility(View.VISIBLE);
+            holder.author.setVisibility(adapterType == ADAPTER_GRID ? View.GONE : View.VISIBLE);
         }
 
         if (holder.series != null && onSeriesClickListener != null) {
@@ -754,15 +796,13 @@ public class FileMetaAdapter extends AppRecycleAdapter<FileMeta, RecyclerView.Vi
         }
 
         if (adapterType == ADAPTER_GRID && recentProgress > 0f) {
-            holder.idPercentText.setText("" + (int) (100 * recentProgress) + "%");
-            if (AppState.get().coverBigSize < IMG.TWO_LINE_COVER_SIZE) {
-                holder.browserExt.setVisibility(View.GONE);
-            } else {
-                holder.browserExt.setVisibility(View.VISIBLE);
-            }
+            holder.idPercentText.setText("");
+            holder.idPercentText.setVisibility(View.GONE);
+            holder.browserExt.setVisibility(TxtUtils.isEmpty(bookExt) ? View.GONE : View.VISIBLE);
         } else if (adapterType == ADAPTER_GRID) {
             holder.idPercentText.setText("");
-            holder.browserExt.setVisibility(View.VISIBLE);
+            holder.idPercentText.setVisibility(View.GONE);
+            holder.browserExt.setVisibility(TxtUtils.isEmpty(bookExt) ? View.GONE : View.VISIBLE);
         }
 
 
@@ -798,7 +838,7 @@ public class FileMetaAdapter extends AppRecycleAdapter<FileMeta, RecyclerView.Vi
                 }
             });
         }
-        holder.star.setVisibility(ExtUtils.isExteralSD(fileMeta.getPath()) ? View.GONE : View.VISIBLE);
+        holder.star.setVisibility(adapterType == ADAPTER_GRID || ExtUtils.isExteralSD(fileMeta.getPath()) ? View.GONE : View.VISIBLE);
 
         if (holder.signIcon != null) {
             holder.signIcon.setOnClickListener(new OnClickListener() {
@@ -925,8 +965,9 @@ public class FileMetaAdapter extends AppRecycleAdapter<FileMeta, RecyclerView.Vi
             // image is backed by would show wherever the cover does not fill it.
             if (holder.parent instanceof CardView) {
                 CardView card = (CardView) holder.parent;
-                card.setCardBackgroundColor(coversOnly ? Color.TRANSPARENT : holder.cardColor);
-                card.setCardElevation(coversOnly ? 0 : holder.cardElevation);
+                boolean transparentTile = coversOnly || adapterType == ADAPTER_GRID;
+                card.setCardBackgroundColor(transparentTile ? Color.TRANSPARENT : holder.cardColor);
+                card.setCardElevation(transparentTile ? 0 : holder.cardElevation);
             }
         }
 
@@ -949,7 +990,11 @@ public class FileMetaAdapter extends AppRecycleAdapter<FileMeta, RecyclerView.Vi
             }
         }
 
-        TintUtil.setTintImageWithAlpha(holder.menu, holder.parent.getContext() instanceof MainTabs2 ? TintUtil.getColorInDayNighth() : TintUtil.getColorInDayNighthBook());
+        if (adapterType == ADAPTER_GRID || adapterType == ADAPTER_COVERS) {
+            TintUtil.setTintImageWithAlpha(holder.menu, Color.WHITE, 230);
+        } else {
+            TintUtil.setTintImageWithAlpha(holder.menu, holder.parent.getContext() instanceof MainTabs2 ? TintUtil.getColorInDayNighth() : TintUtil.getColorInDayNighthBook());
+        }
 
         if (holder.remove != null) {
             // The cross that drops a book takes the same day/night colour as the heart beside it,
@@ -972,6 +1017,29 @@ public class FileMetaAdapter extends AppRecycleAdapter<FileMeta, RecyclerView.Vi
             }
         }
 
+        if (holder.editorialSelectBorder != null && holder.editorialSelectCheck != null) {
+            boolean isSelected = multiSelectMode && fileMeta != null && selectedPaths.contains(fileMeta.getPath());
+            if (isSelected) {
+                android.graphics.drawable.GradientDrawable ring = new android.graphics.drawable.GradientDrawable();
+                ring.setColor(Color.parseColor("#26B46973"));
+                ring.setCornerRadius(Dips.dpToPx(10));
+                ring.setStroke(Dips.dpToPx(2), TintUtil.color);
+                holder.editorialSelectBorder.setBackground(ring);
+                holder.editorialSelectBorder.setVisibility(View.VISIBLE);
+
+                android.graphics.drawable.GradientDrawable badge = new android.graphics.drawable.GradientDrawable();
+                badge.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+                badge.setColor(TintUtil.color);
+                badge.setStroke(Dips.DP_1, Color.WHITE);
+                holder.editorialSelectCheck.setBackground(badge);
+                TintUtil.setTintImageNoAlpha(holder.editorialSelectCheck, Color.WHITE);
+                holder.editorialSelectCheck.setVisibility(View.VISIBLE);
+            } else {
+                holder.editorialSelectBorder.setVisibility(View.GONE);
+                holder.editorialSelectCheck.setVisibility(View.GONE);
+            }
+        }
+
         holder.menu.setOnClickListener(new OnClickListener() {
 
             @Override
@@ -986,6 +1054,10 @@ public class FileMetaAdapter extends AppRecycleAdapter<FileMeta, RecyclerView.Vi
 
             @Override
             public void onClick(View v) {
+                if (multiSelectMode && fileMeta != null && TxtUtils.isNotEmpty(fileMeta.getPath())) {
+                    toggleSelectedPath(fileMeta.getPath());
+                    return;
+                }
                 onItemClickListener.onResultRecive(fileMeta);
             }
         });
@@ -1109,8 +1181,8 @@ public class FileMetaAdapter extends AppRecycleAdapter<FileMeta, RecyclerView.Vi
     public class FileMetaViewHolder extends ContextViewHolder {
         public TextView title, author, path, browserExt, size, date, series, idPercentText;
         public LinearLayout tags;
-        public ImageView image, star, signIcon, menu, cloudImage;
-        public View authorParent, progresLayout, parent, remove, layoutBootom, infoLayout, idProgressBg, imageParent;
+        public ImageView image, star, signIcon, menu, cloudImage, editorialSelectCheck;
+        public View authorParent, progresLayout, parent, remove, layoutBootom, infoLayout, idProgressBg, imageParent, editorialSelectBorder;
         /** What the card looks like when it carries a title, kept so covers can drop it. */
         private int cardColor;
         private float cardElevation;
@@ -1141,6 +1213,8 @@ public class FileMetaAdapter extends AppRecycleAdapter<FileMeta, RecyclerView.Vi
 
             menu = (ImageView) view.findViewById(R.id.itemMenu);
             remove = view.findViewById(R.id.delete);
+            editorialSelectBorder = view.findViewById(R.id.editorialSelectBorder);
+            editorialSelectCheck = (ImageView) view.findViewById(R.id.editorialSelectCheck);
 
             parent = view;
             if (parent instanceof CardView) {

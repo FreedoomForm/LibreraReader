@@ -2,35 +2,33 @@ package com.foobnix.tts;
 
 import android.graphics.RectF;
 
+import java.util.Collections;
+import java.util.List;
+
 /**
  * Fired by the TTS service when a word starts being spoken in the
- * word-by-word mode. The reader view highlights that word on the page.
+ * word-by-word mode. The reader view highlights both the active sentence
+ * lines (soft editorial wash) and the active word pill on the page.
  */
 public class MessageTTSWord {
     private final int page;
     private final int wordIndex;
-    /**
-     * Rectangle of the word in page coordinates, captured from the same word
-     * boxes the TTS aligns against. Delivering the rectangle directly removes
-     * any need for the reader view to re-read the page (which used to fail for
-     * reflowed books, where the TTS service and the viewer paginate
-     * differently). May be null - the index is then used as a fallback.
-     */
     private final RectF rect;
+    private final List<RectF> sentenceRects;
 
-    /**
-     * @param page      0-based index of the book page being read
-     * @param wordIndex flat index of the word in the page's reading-order word
-     *                  list; -1 means "clear the highlight"
-     */
     public MessageTTSWord(int page, int wordIndex) {
-        this(page, wordIndex, null);
+        this(page, wordIndex, null, null);
     }
 
     public MessageTTSWord(int page, int wordIndex, RectF rect) {
+        this(page, wordIndex, rect, null);
+    }
+
+    public MessageTTSWord(int page, int wordIndex, RectF rect, List<RectF> sentenceRects) {
         this.page = page;
         this.wordIndex = wordIndex;
         this.rect = rect;
+        this.sentenceRects = sentenceRects != null ? sentenceRects : Collections.<RectF>emptyList();
     }
 
     public int getPage() {
@@ -43,5 +41,9 @@ public class MessageTTSWord {
 
     public RectF getRect() {
         return rect;
+    }
+
+    public List<RectF> getSentenceRects() {
+        return sentenceRects;
     }
 }

@@ -1,9 +1,24 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <style name="StyledIndicatorsWhite" parent="Theme.AppCompat.Light">
+    <style name="StyledIndicatorsWhite" parent="Theme.AppCompat.Light.NoActionBar">
         <item name="android:windowNoTitle">true</item>
+        <item name="windowNoTitle">true</item>
         <item name="android:windowDisablePreview">true</item>
+        <item name="android:windowBackground">@color/editorial_bg_cream</item>
+        <item name="android:colorBackground">@color/editorial_bg_cream</item>
+        <item name="colorPrimary">@color/editorial_rose_primary</item>
+        <item name="colorPrimaryDark">@color/editorial_rose_dark</item>
+        <item name="colorAccent">@color/editorial_rose_primary</item>
+        <item name="colorControlActivated">@color/editorial_rose_primary</item>
+        <item name="colorControlHighlight">@color/editorial_rose_soft</item>
+        <item name="android:colorPrimary">@color/editorial_rose_primary</item>
+        <item name="android:colorAccent">@color/editorial_rose_primary</item>
+        <item name="android:colorControlActivated">@color/editorial_rose_primary</item>
+        <item name="android:colorControlHighlight">@color/editorial_rose_soft</item>
+        <item name="android:textColorPrimary">@color/editorial_ink_primary</item>
+        <item name="android:textColorSecondary">@color/editorial_ink_secondary</item>
+        <item name="android:textColorLink">@color/editorial_rose_primary</item>
         <item name="android:popupMenuStyle">@style/PopupMenuRound</item>
         <item name="android:actionOverflowMenuStyle">@style/PopupMenuRoundOverflow</item>
         <item name="android:listPopupWindowStyle">@style/ListPopupWindowRound</item>
@@ -16,7 +31,15 @@
 
     <style name="StyledIndicatorsBlack" parent="Theme.AppCompat.NoActionBar">
         <item name="android:windowNoTitle">true</item>
+        <item name="windowNoTitle">true</item>
         <item name="android:windowDisablePreview">true</item>
+        <item name="colorPrimary">@color/editorial_rose_primary</item>
+        <item name="colorAccent">@color/editorial_rose_primary</item>
+        <item name="colorControlActivated">@color/editorial_rose_primary</item>
+        <item name="android:colorPrimary">@color/editorial_rose_primary</item>
+        <item name="android:colorAccent">@color/editorial_rose_primary</item>
+        <item name="android:colorControlActivated">@color/editorial_rose_primary</item>
+        <item name="android:textColorLink">@color/editorial_rose_soft</item>
         <item name="android:popupMenuStyle">@style/PopupMenuRound</item>
         <item name="android:actionOverflowMenuStyle">@style/PopupMenuRoundOverflow</item>
         <item name="android:listPopupWindowStyle">@style/ListPopupWindowRound</item>

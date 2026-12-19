@@ -296,6 +296,13 @@ public class ShareDialog {
 
         items.add(iconText(a, "⎘", R.string.open_with));
         items.add(iconText(a, "➥", R.string.send_file));
+        final boolean canExportMp3 = !ExtUtils.isMediaContent(file.getPath())
+                && !file.getName().endsWith(Playlists.L_PLAYLIST);
+        if (canExportMp3) {
+            items.add(com.foobnix.tts.GemmaVoicePersona.isRussianLocale(a)
+                    ? "⬇ Скачать аудиокнигу (MP3)"
+                    : "⬇ Download Audiobook (MP3)");
+        }
 
         final boolean isExternalOrCloud = ExtUtils.isExteralSD(file.getPath()) || Clouds.isCloud(file.getPath());
         boolean canDelete1 =
@@ -453,6 +460,12 @@ public class ShareDialog {
                     ExtUtils.openWith(a, file);
                 } else if (which == i++) {
                     ExtUtils.sendFileTo(a, file);
+                } else if (canExportMp3 && which == i++) {
+                    if (dc != null) {
+                        com.foobnix.tts.Mp3ExportDialog.showForReader(a, dc);
+                    } else {
+                        com.foobnix.tts.Mp3ExportDialog.showForBookFile(a, file);
+                    }
                 } else if (isMainTabs && canDelete && which == i++) {
                     FileInformationDialog.dialogDelete(a, file, onDeleteAction);
                 } else if (isMainTabs && canCopy && which == i++) {

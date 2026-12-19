@@ -433,7 +433,7 @@ public class DocumentWrapperUI {
     public void onTTSWord(MessageTTSWord event) {
         try {
             if (dc != null) {
-                dc.highlightTTSWord(event.getPage(), event.getWordIndex(), event.getRect());
+                dc.highlightTTSWord(event.getPage(), event.getWordIndex(), event.getRect(), event.getSentenceRects());
             }
         } catch (Exception e) {
             LOG.e(e);
@@ -1235,8 +1235,6 @@ public class DocumentWrapperUI {
 
         ttsActive = a.findViewById(R.id.ttsActive);
         ttsActive.setDC(dc);
-        ttsActive.hideStop();
-        moveTtsControlsIntoPanel();
         ttsActive.addOnDialogRunnable(new Runnable() {
 
             @Override
@@ -1413,6 +1411,25 @@ public class DocumentWrapperUI {
 
         hideShowPrevNext();
         dc.initAnchor(anchor);
+        com.foobnix.pdf.info.view.EditorialReaderSheets.bindEditorialReaderHeader(
+                a,
+                dc,
+                anchor,
+                new Runnable() {
+                    @Override public void run() {
+                        closeAndRunList();
+                    }
+                },
+                new Runnable() {
+                    @Override public void run() {
+                        if (onRefresh != null) onRefresh.run();
+                        if (dc != null && dc.isTextFormat()) {
+                            dc.restartActivity();
+                        } else {
+                            updateUI();
+                        }
+                    }
+                });
         TxtUtils.updateAllLinks(parentParent);
     }
 
@@ -1440,6 +1457,8 @@ public class DocumentWrapperUI {
         TintUtil.setTintImageWithAlpha(batteryIcon, textColor).setImageAlpha(200);
 
         //int titleColor = AppState.get().isDayNotInvert ? MagicHelper.otherColor(AppState.get().colorDayBg, -0.05f) : MagicHelper.otherColor(AppState.get().colorNigthBg, 0.05f);
+        com.foobnix.pdf.info.view.EditorialReaderSheets.applyEditorialHeaderTheme(a);
+        com.foobnix.pdf.info.view.EditorialReaderSheets.updateEditorialHeaderTitle(a, dc, bookTitle);
         titleBar.setBackgroundColor(TintUtil.color);
 
         int progressColor = TintUtil.color;
@@ -1828,46 +1847,36 @@ public class DocumentWrapperUI {
 
     }
 
-    /**
-     * Puts the reading controls in the slot the recent panel keeps for them, on the middle of
-     * the row it names itself in - where the page-at-a-time screen stands them. They were a
-     * sheet of their own floating over the page.
-     */
     private void moveTtsControlsIntoPanel() {
-        final View slot = a.findViewById(R.id.ttsControlsSlot);
-        if (ttsActive == null || !(slot instanceof ViewGroup) || ttsActive.getParent() == slot) {
-            return;
-        }
-        if (ttsActive.getParent() instanceof ViewGroup) {
-            ((ViewGroup) ttsActive.getParent()).removeView(ttsActive);
-        }
-        final FrameLayout.LayoutParams lp =
-                new FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT,
-                                             FrameLayout.LayoutParams.WRAP_CONTENT);
-        lp.gravity = Gravity.CENTER;
-        ((ViewGroup) slot).addView(ttsActive, lp);
+        // Hybrid AI Audio Player dock remains anchored at the bottom of the reader screen.
     }
 
-    /**
-     * The reading controls stand with the panels, not over the page. They were shown for as
-     * long as speech was running, which left them lying across the words being read.
-     */
     private void showTtsControls() {
         if (ttsActive == null) {
             return;
         }
-        ttsActive.setVisibility(TxtUtils.visibleIf(!TTSEngine.get().isShutdown() && AppState.get().isEditMode));
+        boolean showDock = !TTSEngine.get().isShutdown() || AppState.get().isEditMode;
+        if (ttsActive.getLayoutParams() instanceof android.widget.RelativeLayout.LayoutParams) {
+            android.widget.RelativeLayout.LayoutParams lp =
+                    (android.widget.RelativeLayout.LayoutParams) ttsActive.getLayoutParams();
+            lp.addRule(android.widget.RelativeLayout.ABOVE, 0);
+            lp.addRule(android.widget.RelativeLayout.ALIGN_PARENT_BOTTOM);
+            ttsActive.setLayoutParams(lp);
+        }
+        ttsActive.setVisibility(TxtUtils.visibleIf(showDock));
+        com.foobnix.pdf.info.view.ReaderPageFrameHelper.syncReaderFrame(a, dc);
     }
 
     public void hide() {
         menuLayout.setVisibility(View.GONE);
         bottomBar.setVisibility(View.GONE);
-        //adFrame.setVisibility(View.GONE);
-        // adFrame.setClickable(false);
+        View editorialHeader = a != null ? a.findViewById(R.id.editorialReaderHeader) : null;
+        if (editorialHeader != null) {
+            editorialHeader.setVisibility(View.GONE);
+        }
+        showTtsControls();
+        com.foobnix.pdf.info.view.ReaderPageFrameHelper.syncReaderFrame(a, dc);
         imageMenuArrow.setImageResource(android.R.drawable.arrow_down_float);
-
-        // speedSeekBar.setVisibility(View.GONE);
-
     }
 
     public void _hideSeekBarInReadMode() {
@@ -1888,38 +1897,29 @@ public class DocumentWrapperUI {
 
     public void show() {
         showHideHistory();
-        menuLayout.setVisibility(View.VISIBLE);
-
-        titleBar.setVisibility(View.VISIBLE);
+        menuLayout.setVisibility(View.GONE);
+        View editorialHeader = a != null ? a.findViewById(R.id.editorialReaderHeader) : null;
+        if (editorialHeader != null) {
+            editorialHeader.setVisibility(View.VISIBLE);
+        }
+        com.foobnix.pdf.info.view.EditorialReaderSheets.updateEditorialHeaderTitle(a, dc, bookTitle);
+        titleBar.setVisibility(View.GONE);
 
         updateLock();
 
-        bottomBar.setVisibility(View.VISIBLE);
-        seekLine.setVisibility(AppState.get().isShowBottomSeekBar ? View.VISIBLE : View.GONE);
-        //adFrame.setVisibility(View.VISIBLE);
-        // adFrame.setClickable(true);
-        // adFrame.setTag(null);
-
+        bottomBar.setVisibility(View.GONE);
+        seekLine.setVisibility(View.GONE);
+        showTtsControls();
+        com.foobnix.pdf.info.view.ReaderPageFrameHelper.syncReaderFrame(a, dc);
         imageMenuArrow.setImageResource(android.R.drawable.arrow_up_float);
-
-        // if (AppState.get().isAutoScroll &&
-        // AppState.get().isEditMode) {
-        // seekSpeedLayot.setVisibility(View.VISIBLE);
-        // }
-
     }
 
     public void showSearchDialog() {
-        if (AppSP.get().isCut) {
-            onModeChange.setImageResource(R.drawable.my_glyphicons_two_page_one);
-            AppSP.get().isCut = !false;
-            onCut.onClick(null);
+        if (a != null) {
+            com.foobnix.pdf.info.view.EditorialReaderSheets.showSearchBookModal(a, dc);
+        } else {
+            DragingDialogs.dialogSearchText(anchor, dc, "");
         }
-        if (AppSP.get().isCrop) {
-            onCrop.onClick(null);
-        }
-
-        DragingDialogs.dialogSearchText(anchor, dc, "");
     }
 
     public void onAutoScrollClick() {
@@ -2053,6 +2053,7 @@ public class DocumentWrapperUI {
 
     public void setTitle(final String title) {
         this.bookTitle = title;
+        com.foobnix.pdf.info.view.EditorialReaderSheets.updateEditorialHeaderTitle(a, dc, title);
 
         hideShowEditIcon();
 

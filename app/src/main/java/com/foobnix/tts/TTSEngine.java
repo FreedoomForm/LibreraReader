@@ -3,6 +3,7 @@ package com.foobnix.tts;
 import android.annotation.TargetApi;
 import android.content.Context;
 import android.media.AudioManager;
+import android.media.AudioTrack;
 import android.media.MediaPlayer;
 import android.content.Intent;
 import android.content.pm.ResolveInfo;
@@ -107,11 +108,59 @@ public class TTSEngine {
         return INSTANCE;
     }
 
+    public static String resolveCurrentPagePointerSnippet(DocumentController dc, int page0) {
+        try {
+            String bookPath = (dc != null && dc.getCurrentBook() != null)
+                    ? dc.getCurrentBook().getPath()
+                    : AppSP.get().lastBookPath;
+            int totalPages = dc != null ? Math.max(1, dc.getPageCount()) : Math.max(1, AppSP.get().lastBookPageCount);
+            String rawPageText = "";
+            if (dc != null) {
+                try {
+                    rawPageText = TxtUtils.replaceHTMLforTTS(dc.getTextForPage(page0));
+                } catch (Throwable ignored) {}
+            }
+
+            if (TxtUtils.isNotEmpty(bookPath) && TTSEngine.get().hasReadingMarkerForPage(bookPath, page0)) {
+                int wIdx = TTSEngine.get().getReadingMarkerWordIndex();
+                if (wIdx >= TtsPageElementNavigator.IMAGE_MARKER_BASE_INDEX) {
+                    boolean ru = GemmaVoicePersona.isRussianLocale(dc != null ? dc.getActivity() : null);
+                    return ru ? "Иллюстрация / схема на странице " + (page0 + 1)
+                            : "Illustration / figure on page " + (page0 + 1);
+                }
+                List<org.ebookdroid.droids.mupdf.codec.TextWord> src = TTSEngine.get().getTTSSourceWords();
+                if (src != null && wIdx >= 0 && wIdx < src.size()) {
+                    int s = Math.max(0, wIdx - 10);
+                    int e = Math.min(src.size() - 1, wIdx + 14);
+                    StringBuilder sb = new StringBuilder();
+                    for (int k = s; k <= e; k++) {
+                        org.ebookdroid.droids.mupdf.codec.TextWord tw = src.get(k);
+                        if (tw != null && TxtUtils.isNotEmpty(tw.getWord())) {
+                            if (sb.length() > 0) sb.append(' ');
+                            if (k == wIdx) sb.append('▸').append(tw.getWord());
+                            else sb.append(tw.getWord());
+                        }
+                    }
+                    if (sb.length() > 0) {
+                        return "«" + sb.toString() + "»";
+                    }
+                }
+            }
+
+            NarratorContextTracker.StopSnapshot snap =
+                    NarratorContextTracker.get().captureSnapshot(page0, totalPages, rawPageText);
+            return NarratorContextTracker.buildPointerContextSnippet(snap, rawPageText);
+        } catch (Throwable t) {
+            return "";
+        }
+    }
+
     public static AppBookmark fastTTSBookmakr(DocumentController dc) {
         AppBookmark bookmark = fastTTSBookmakr(dc.getActivity(), dc.getCurrentBook()
                                                                    .getPath(), dc.getCurentPageFirst1(), dc.getPageCount());
         if (bookmark != null) {
             bookmark.pt = dc.getBookmarkText();
+            bookmark.ptr = resolveCurrentPagePointerSnippet(dc, Math.max(0, dc.getCurentPageFirst1() - 1));
             BookmarksData.get().add(bookmark);
         }
         return bookmark;
@@ -301,6 +350,7 @@ public class TTSEngine {
     public void stopDestroy() {
         LOG.d(TAG, "stop");
         stopEdgePlayback();
+        clearReadingMarker();
         TxtUtils.dictHash = "";
         ttsRangeIndex.clear();
         systemTtsReady = false;
@@ -348,6 +398,14 @@ public class TTSEngine {
      */
     private volatile java.util.List<org.ebookdroid.droids.mupdf.codec.TextWord> ttsSourceWords;
     private volatile int ttsSourceOffset = 0;
+    private volatile int ttsInitialPageWordOffset = 0;
+    /** Active reading marker (word where playback paused or where user tapped on page). */
+    private volatile String markerBookPath = null;
+    private volatile int markerPage = -1;
+    private volatile int markerWordIndex = -1;
+    private volatile android.graphics.RectF markerWordRect = null;
+    private volatile java.util.List<android.graphics.RectF> markerSentenceRects = null;
+
     /** bumped whenever the source word list is replaced (page change) - stale
      *  highlight events are dropped instead of marking the wrong page */
     private final java.util.concurrent.atomic.AtomicLong ttsWordEpoch =
@@ -359,11 +417,13 @@ public class TTSEngine {
     private volatile boolean edgeActive = false;
     private volatile boolean edgePreparing = false;
     private volatile MediaPlayer edgeMp = null;
+    private volatile AudioTrack edgeAudioTrack = null;
 
     public long beginEdgeSession() {
         long token = edgeSessionToken.incrementAndGet();
         synchronized (edgeLock) {
             releaseEdgeMediaPlayerLocked();
+            releaseEdgeAudioTrackLocked();
             edgeActive = true;
             edgePreparing = true;
         }
@@ -401,12 +461,46 @@ public class TTSEngine {
         }
     }
 
+    public void setEdgeAudioTrack(long token, AudioTrack track) {
+        synchronized (edgeLock) {
+            if (edgeSessionToken.get() != token || !edgeActive) {
+                try {
+                    if (track != null) track.release();
+                } catch (Throwable ignored) {}
+                return;
+            }
+            releaseEdgeAudioTrackLocked();
+            edgeAudioTrack = track;
+            edgePreparing = false;
+        }
+    }
+
+    public void clearEdgeAudioTrack(AudioTrack expected) {
+        synchronized (edgeLock) {
+            if (edgeAudioTrack == expected) {
+                edgeAudioTrack = null;
+            }
+        }
+    }
+
     public void stopEdgePlayback() {
         edgeSessionToken.incrementAndGet();
         synchronized (edgeLock) {
             edgeActive = false;
             edgePreparing = false;
             releaseEdgeMediaPlayerLocked();
+            releaseEdgeAudioTrackLocked();
+        }
+    }
+
+    private void releaseEdgeAudioTrackLocked() {
+        AudioTrack cur = edgeAudioTrack;
+        edgeAudioTrack = null;
+        if (cur != null) {
+            try {
+                cur.pause();
+                cur.flush();
+            } catch (Throwable ignored) {}
         }
     }
 
@@ -428,11 +522,77 @@ public class TTSEngine {
         }
     }
 
+    public void setReadingMarker(
+            String bookPath,
+            int page,
+            int wordIndex,
+            android.graphics.RectF wordRect,
+            java.util.List<android.graphics.RectF> sentenceRects) {
+        this.markerBookPath = bookPath;
+        this.markerPage = page;
+        this.markerWordIndex = wordIndex;
+        this.markerWordRect = wordRect != null ? new android.graphics.RectF(wordRect) : null;
+        if (sentenceRects != null && !sentenceRects.isEmpty()) {
+            java.util.List<android.graphics.RectF> copy = new java.util.ArrayList<android.graphics.RectF>(sentenceRects.size());
+            for (android.graphics.RectF r : sentenceRects) {
+                if (r != null) copy.add(new android.graphics.RectF(r));
+            }
+            this.markerSentenceRects = copy;
+        } else {
+            this.markerSentenceRects = null;
+        }
+    }
+
+    public void clearReadingMarker() {
+        this.markerBookPath = null;
+        this.markerPage = -1;
+        this.markerWordIndex = -1;
+        this.markerWordRect = null;
+        this.markerSentenceRects = null;
+    }
+
+    public boolean hasReadingMarkerForPage(String bookPath, int page) {
+        if (markerWordIndex < 0 || markerPage != page) {
+            return false;
+        }
+        if (bookPath == null || markerBookPath == null) {
+            return true;
+        }
+        return bookPath.equals(markerBookPath);
+    }
+
+    public int getReadingMarkerWordIndex() {
+        return markerWordIndex;
+    }
+
+    public int getReadingMarkerPage() {
+        return markerPage;
+    }
+
+    public android.graphics.RectF getReadingMarkerWordRect() {
+        return markerWordRect;
+    }
+
+    public java.util.List<android.graphics.RectF> getReadingMarkerSentenceRects() {
+        return markerSentenceRects;
+    }
+
     public void setTTSSourceWords(final java.util.List<org.ebookdroid.droids.mupdf.codec.TextWord> words,
                                   final int preTextTokens) {
+        setTTSSourceWords(words, preTextTokens, 0);
+    }
+
+    public void setTTSSourceWords(final java.util.List<org.ebookdroid.droids.mupdf.codec.TextWord> words,
+                                  final int preTextTokens,
+                                  final int initialPageWordOffset) {
         this.ttsSourceWords = words;
         this.ttsSourceOffset = Math.max(0, preTextTokens);
+        this.ttsInitialPageWordOffset = Math.max(0, initialPageWordOffset);
         this.ttsWordEpoch.incrementAndGet();
+    }
+
+    public java.util.List<org.ebookdroid.droids.mupdf.codec.TextWord> getTTSSourceWords() {
+        return ttsSourceWords;
     }
 
     /** epoch of the current page word list (changes on every page change) */
@@ -454,54 +614,405 @@ public class TTSEngine {
     }
 
     /**
-     * Finds the page word matching the spoken token starting at {@code ptr}.
-     * Tolerant matching (punctuation/case stripped, hyphenated line breaks
-     * joined by MuPdf on one side only). Returns -1 when nothing matches.
+     * Computes merged line rectangles for the active sentence containing {@code flat},
+     * enabling dual-layer TTS highlighting (soft sentence wash + active word pill).
      */
-    public int matchWordFrom(final String token, final int ptr, final int window) {
-        final java.util.List<org.ebookdroid.droids.mupdf.codec.TextWord> src = ttsSourceWords;
-        if (src == null || ptr < 0 || ptr >= src.size()) {
-            return -1;
+    public java.util.List<android.graphics.RectF> getTTSSentenceLineRects(final int flat) {
+        return computeSentenceLineRects(ttsSourceWords, flat);
+    }
+
+    public static java.util.List<android.graphics.RectF> computeSentenceLineRects(
+            final java.util.List<org.ebookdroid.droids.mupdf.codec.TextWord> src,
+            final int flat) {
+        final java.util.List<android.graphics.RectF> lines = new java.util.ArrayList<android.graphics.RectF>();
+        if (src == null || flat < 0 || flat >= src.size()) {
+            return lines;
         }
-        final String norm = normalizeWord(token);
-        if (norm.isEmpty()) {
+        int start = flat;
+        int minStart = Math.max(0, flat - 45);
+        while (start > minStart) {
+            String prev = src.get(start - 1).getWord();
+            if (endsSentenceToken(prev)) {
+                break;
+            }
+            start--;
+        }
+        int end = flat;
+        int maxEnd = Math.min(src.size() - 1, flat + 45);
+        while (end < maxEnd) {
+            String cur = src.get(end).getWord();
+            if (endsSentenceToken(cur)) {
+                break;
+            }
+            end++;
+        }
+        android.graphics.RectF curLine = null;
+        for (int i = start; i <= end; i++) {
+            org.ebookdroid.droids.mupdf.codec.TextWord w = src.get(i);
+            if (w == null || w.width() <= 0 || w.height() <= 0) {
+                continue;
+            }
+            if (curLine == null) {
+                curLine = new android.graphics.RectF(w);
+            } else {
+                float midY = (w.top + w.bottom) * 0.5f;
+                float lineH = Math.max(curLine.height(), w.height());
+                float curMidY = (curLine.top + curLine.bottom) * 0.5f;
+                if (Math.abs(midY - curMidY) <= lineH * 0.65f && w.left >= curLine.left - lineH * 2f) {
+                    curLine.union(w);
+                } else {
+                    lines.add(curLine);
+                    curLine = new android.graphics.RectF(w);
+                }
+            }
+        }
+        if (curLine != null) {
+            lines.add(curLine);
+        }
+        return lines;
+    }
+
+    /**
+     * Slices {@code pageHTML} so reading begins at the {@code targetWordIdx}-th
+     * word of {@code flatWords}, keeping word-highlight alignment 1:1 with the page.
+     *
+     * @return the sliced text starting at {@code targetWordIdx}, or {@code pageHTML}
+     *         unchanged when {@code targetWordIdx <= 0} or no match is found.
+     */
+    public static String sliceTextFromWordIndex(
+            final String pageHTML,
+            final java.util.List<org.ebookdroid.droids.mupdf.codec.TextWord> flatWords,
+            final int targetWordIdx,
+            final int[] matchedWordIdxOut) {
+        if (matchedWordIdxOut != null && matchedWordIdxOut.length > 0) {
+            matchedWordIdxOut[0] = 0;
+        }
+        if (TxtUtils.isEmpty(pageHTML) || flatWords == null || flatWords.isEmpty() || targetWordIdx <= 0) {
+            return pageHTML;
+        }
+        final int clampedTarget = Math.min(targetWordIdx, flatWords.size() - 1);
+        int pagePtr = 0;
+        int scan = 0;
+        final int len = pageHTML.length();
+        while (scan < len) {
+            while (scan < len && Character.isWhitespace(pageHTML.charAt(scan))) {
+                scan++;
+            }
+            if (scan >= len) {
+                break;
+            }
+            int tokenEnd = scan;
+            while (tokenEnd < len && !Character.isWhitespace(pageHTML.charAt(tokenEnd))) {
+                tokenEnd++;
+            }
+            String token = pageHTML.substring(scan, tokenEnd);
+            if (!token.equals(TxtUtils.TTS_PAUSE)
+                    && !token.equals(TxtUtils.TTS_SKIP)
+                    && !token.equals(TxtUtils.TTS_STOP)
+                    && !token.equals(TxtUtils.TTS_NEXT)) {
+                String norm = normalizeWord(token);
+                if (!norm.isEmpty()) {
+                    int matched = matchWordInList(flatWords, norm, pagePtr, 6);
+                    if (matched >= 0) {
+                        if (matched >= clampedTarget) {
+                            if (matchedWordIdxOut != null && matchedWordIdxOut.length > 0) {
+                                matchedWordIdxOut[0] = matched;
+                            }
+                            return pageHTML.substring(scan);
+                        }
+                        pagePtr = matched + 1;
+                    }
+                }
+            }
+            scan = tokenEnd;
+        }
+        return pageHTML;
+    }
+
+    public static int matchWordInList(
+            final java.util.List<org.ebookdroid.droids.mupdf.codec.TextWord> src,
+            final String normToken,
+            final int ptr,
+            final int window) {
+        if (src == null || normToken == null || normToken.isEmpty() || ptr < 0 || ptr >= src.size()) {
             return -1;
         }
         final int limit = Math.min(src.size(), ptr + Math.max(1, window));
         for (int k = ptr; k < limit; k++) {
-            String wn = normalizeWord(src.get(k).getWord());
-            if (wn.isEmpty()) {
-                continue;
-            }
-            if (wn.equals(norm) || (wn.length() >= 2 && norm.startsWith(wn))
-                    || (norm.length() >= 2 && wn.startsWith(norm))) {
+            org.ebookdroid.droids.mupdf.codec.TextWord tw = src.get(k);
+            if (tw == null) continue;
+            String wn = normalizeWord(tw.getWord());
+            if (wn.isEmpty()) continue;
+            if (tokensMatchAtOffset(normToken, wn, k - ptr)) {
                 return k;
             }
         }
         return -1;
     }
 
-    private int matchSourceWord(final String token, final int ptr) {
-        final java.util.List<org.ebookdroid.droids.mupdf.codec.TextWord> src = ttsSourceWords;
-        if (src == null || ptr < 0 || ptr >= src.size()) {
-            return -1;
+    /**
+     * Safe token comparison that prevents short words ("и", "в", "на", "по", "не", "of", "in", "to")
+     * or expanded numbers/abbreviations from prefix-matching unrelated longer words further down the page!
+     * Prefix matching is allowed strictly on adjacent/hyphen-split words (offset <= 2) or >=4-char stems.
+     */
+    static boolean tokensMatchAtOffset(final String spokenNorm, final String sourceNorm, final int offset) {
+        if (spokenNorm == null || sourceNorm == null || spokenNorm.isEmpty() || sourceNorm.isEmpty()) {
+            return false;
         }
-        final String norm = normalizeWord(token);
-        if (norm.isEmpty()) {
-            return -1;
+        if (spokenNorm.equals(sourceNorm)) {
+            return true;
         }
-        final int limit = Math.min(src.size(), ptr + 4);
-        for (int k = ptr; k < limit; k++) {
-            String wn = normalizeWord(src.get(k).getWord());
-            if (wn.isEmpty()) {
+        // Decimal integer equivalence (e.g. Gemma normalizes printed "5.0" / "5,0" -> spoken "5")
+        if (offset <= 2 && spokenNorm.length() < sourceNorm.length()
+                && isAllDigits(spokenNorm) && isAllDigits(sourceNorm)
+                && sourceNorm.startsWith(spokenNorm) && isAllZerosFrom(sourceNorm, spokenNorm.length())) {
+            return true;
+        }
+        final int minLen = Math.min(spokenNorm.length(), sourceNorm.length());
+        if (offset <= 2) {
+            // Immediate neighbor: allow >=3-char prefix (or 2-char hyphen fragment when the other half isn't huge)
+            if (minLen >= 3 && (spokenNorm.startsWith(sourceNorm) || sourceNorm.startsWith(spokenNorm))) {
+                return true;
+            }
+            if (minLen == 2 && Math.max(spokenNorm.length(), sourceNorm.length()) <= 7
+                    && (spokenNorm.startsWith(sourceNorm) || sourceNorm.startsWith(spokenNorm))) {
+                return true;
+            }
+            // Single-letter unit symbol expansion right at the unit position (e.g. "m" -> "meters",
+            // "м" -> "метров", "s" -> "seconds", "с" -> "секунд", "g" -> "grams")
+            if (minLen == 1 && sourceNorm.length() == 1 && spokenNorm.length() >= 4
+                    && Character.isLetter(sourceNorm.charAt(0))
+                    && spokenNorm.charAt(0) == sourceNorm.charAt(0)) {
+                return true;
+            }
+            return false;
+        }
+        // Beyond immediate neighbor (offset > 2): require substantial >=4-char shared stem to avoid jumping!
+        return minLen >= 4 && (spokenNorm.startsWith(sourceNorm) || sourceNorm.startsWith(spokenNorm));
+    }
+
+    private static boolean isAllDigits(final String s) {
+        if (s == null || s.isEmpty()) return false;
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (c < '0' || c > '9') return false;
+        }
+        return true;
+    }
+
+    private static boolean isAllZerosFrom(final String s, final int fromIdx) {
+        if (fromIdx >= s.length()) return false;
+        for (int i = fromIdx; i < s.length(); i++) {
+            if (s.charAt(i) != '0') return false;
+        }
+        return true;
+    }
+
+    /**
+     * Pre-aligns an ordered list of Edge TTS {@link EdgeTtsClient.WordBoundary} tokens for a single
+     * spoken {@code text} segment against the page's {@code TextWord} boxes starting at {@code startPtr}.
+     *
+     * <p>Why pre-alignment fixes paragraph jumping:
+     * <ul>
+     *   <li>Unmatched spoken tokens (numbers expanded into multiple words like "1905" -> "тысяча девятьсот пятом",
+     *       abbreviations, symbols) return {@code -1} (hold previous word pill) instead of scanning 25-35 words
+     *       into the next paragraph or flashing an imprecise paragraph {@code seg.box}.</li>
+     *   <li>Any candidate jump of {@code >= 4} source words (e.g. skipping an unread figure caption between
+     *       paragraphs) is accepted ONLY when corroborated by lookahead: at least one of the next two spoken
+     *       boundaries must match within the next 4 source words after the jump target! A stray short word
+     *       ("в", "на", "и", "the") in the next paragraph can never pull the highlight across paragraphs.</li>
+     *   <li>Guaranteed strictly monotonic non-decreasing page word indices across the entire segment and page.</li>
+     * </ul>
+     *
+     * @param src           page word boxes in reading order
+     * @param boundaries    Edge TTS word boundaries for the segment
+     * @param startPtr      current page word pointer (from end of previous text segment or marker)
+     * @param afterVisual   true if a {@code visual} illustration segment was spoken right before this segment
+     *                      (meaning a figure caption of up to ~40 words may have been intentionally skipped)
+     * @param nextPtrOut    optional 1-element array receiving the updated {@code alignPtr} after this segment
+     * @return array of length {@code boundaries.size()} mapping each boundary index to a {@code src} index or {@code -1}
+     */
+    public static int[] preAlignSegmentBoundaries(
+            final java.util.List<org.ebookdroid.droids.mupdf.codec.TextWord> src,
+            final java.util.List<EdgeTtsClient.WordBoundary> boundaries,
+            final int startPtr,
+            final boolean afterVisual,
+            final int[] nextPtrOut) {
+        final int n = boundaries == null ? 0 : boundaries.size();
+        final int[] mapped = new int[n];
+        java.util.Arrays.fill(mapped, -1);
+        int ptr = Math.max(0, startPtr);
+        if (nextPtrOut != null && nextPtrOut.length > 0) {
+            nextPtrOut[0] = ptr;
+        }
+        if (n == 0 || src == null || src.isEmpty() || ptr >= src.size()) {
+            return mapped;
+        }
+
+        final String[] norms = new String[n];
+        for (int i = 0; i < n; i++) {
+            EdgeTtsClient.WordBoundary wb = boundaries.get(i);
+            norms[i] = wb != null ? normalizeWord(wb.text) : "";
+        }
+
+        boolean allowCaptionSkip = afterVisual;
+        for (int i = 0; i < n && ptr < src.size(); i++) {
+            final String norm = norms[i];
+            if (norm.isEmpty()) {
                 continue;
             }
-            if (wn.equals(norm) || (wn.length() >= 2 && norm.startsWith(wn))
-                    || (norm.length() >= 2 && wn.startsWith(norm))) {
+
+            // 1. Tight local window [ptr, ptr + 4): normal word-by-word sequential progression
+            //    (handles joined hyphenations, punctuation tokens, and 1-2 word OCR splits).
+            //    Note: When `allowCaptionSkip` is true (the very first words of a paragraph right after
+            //    a `visual` segment where a figure caption at `ptr` may have been skipped), any jump of
+            //    >= 1 word (or any match inside a caption that starts with "Рис." / "Fig.") MUST still
+            //    pass phrase lookahead so a stray word inside the skipped caption never traps `ptr`!
+            int localWindow = allowCaptionSkip ? 1 : 4;
+            int localMatch = matchWordInList(src, norm, ptr, localWindow);
+            if (localMatch >= 0 && (!allowCaptionSkip || isCorroboratedByLookahead(src, norms, i, localMatch))) {
+                // Guard against a short common word ("и", "в", "the") at offset 2..3 stealing a match
+                // when the NEXT spoken token actually matches right at ptr or ptr + 1 (e.g. "1905" skipped)!
+                if (localMatch > ptr + 1 && norm.length() <= 3 && i + 1 < n && !norms[i + 1].isEmpty()) {
+                    int nextImmediate = matchWordInList(src, norms[i + 1], ptr, localMatch - ptr);
+                    if (nextImmediate >= 0) {
+                        continue;
+                    }
+                }
+                mapped[i] = localMatch;
+                ptr = localMatch + 1;
+                allowCaptionSkip = false;
+                continue;
+            }
+
+            // 2. Medium/wide resync window ONLY when corroborated by phrase lookahead!
+            //    - Normal text: up to 14 words ahead (handles multi-token citations/formulas or dropped junk).
+            //    - Right after a `visual` illustration segment: up to 48 words ahead so an intentionally
+            //      skipped figure caption ("Рис. 1.2: ...") is cleanly stepped over ONLY when the next
+            //      paragraph's opening phrase genuinely matches!
+            final int scanStart = allowCaptionSkip ? ptr : (ptr + 4);
+            final int maxWindow = allowCaptionSkip ? 48 : 14;
+            final int searchEnd = Math.min(src.size(), ptr + maxWindow);
+            int verifiedMatch = -1;
+            for (int cand = scanStart; cand < searchEnd; cand++) {
+                org.ebookdroid.droids.mupdf.codec.TextWord tw = src.get(cand);
+                if (tw == null) continue;
+                String wn = normalizeWord(tw.getWord());
+                if (wn.isEmpty()) continue;
+                if (!tokensMatchAtOffset(norm, wn, cand - ptr)) {
+                    continue;
+                }
+                if (isCorroboratedByLookahead(src, norms, i, cand)) {
+                    verifiedMatch = cand;
+                    break;
+                }
+            }
+            if (verifiedMatch >= 0) {
+                mapped[i] = verifiedMatch;
+                ptr = verifiedMatch + 1;
+                allowCaptionSkip = false;
+            }
+            // Otherwise: leave mapped[i] = -1! The spoken token is an expanded number ("тысяча", "девятьсот"),
+            // symbol, or minor TTS normalization; the highlight stays calmly on the current word until the
+            // next real printed word at `ptr` is spoken.
+        }
+
+        if (nextPtrOut != null && nextPtrOut.length > 0) {
+            nextPtrOut[0] = ptr;
+        }
+        return mapped;
+    }
+
+    private static boolean isCorroboratedByLookahead(
+            final java.util.List<org.ebookdroid.droids.mupdf.codec.TextWord> src,
+            final String[] norms,
+            final int curIdx,
+            final int candSrcIdx) {
+        // Collect the next up to 2 non-empty spoken tokens
+        int next1 = -1;
+        int next2 = -1;
+        for (int j = curIdx + 1; j < norms.length; j++) {
+            if (!norms[j].isEmpty()) {
+                if (next1 < 0) {
+                    next1 = j;
+                } else {
+                    next2 = j;
+                    break;
+                }
+            }
+        }
+        if (next1 < 0) {
+            // Last token of the segment: only allow a jump if the word itself is long & distinctive (>=7 chars)
+            return norms[curIdx].length() >= 7;
+        }
+        int m1 = matchWordInList(src, norms[next1], candSrcIdx + 1, 3);
+        if (m1 < 0) {
+            return false;
+        }
+        // If both matched words are very short (<=2 chars), require a 3rd word match too
+        if (norms[curIdx].length() <= 2 && norms[next1].length() <= 2 && next2 >= 0) {
+            return matchWordInList(src, norms[next2], m1 + 1, 3) >= 0;
+        }
+        return true;
+    }
+
+    public static String normalizeWordToken(String w) {
+        return normalizeWord(w);
+    }
+
+    private static boolean endsSentenceToken(String word) {
+        if (word == null || word.isEmpty()) {
+            return false;
+        }
+        for (int i = word.length() - 1; i >= 0; i--) {
+            char c = word.charAt(i);
+            if (c == '"' || c == '\'' || c == '”' || c == '»' || c == ')' || c == ']') {
+                continue;
+            }
+            return c == '.' || c == '!' || c == '?' || c == '…' || c == ';' || c == '\n';
+        }
+        return false;
+    }
+
+    /**
+     * Finds the first word index in {@code ttsSourceWords} at or after {@code minPtr} whose vertical
+     * center lies inside {@code [box.top - margin, box.bottom + margin]} (normalized 0..1 page coordinates).
+     * Used when transitioning from a skipped figure caption (after a {@code visual} segment) to the next
+     * real printed paragraph so word-by-word highlighting re-locks immediately onto the book text!
+     */
+    public int findFirstWordInBox(final android.graphics.RectF box, final int minPtr) {
+        final java.util.List<org.ebookdroid.droids.mupdf.codec.TextWord> src = ttsSourceWords;
+        if (src == null || box == null || src.isEmpty()) {
+            return -1;
+        }
+        final int start = Math.max(0, minPtr);
+        final float top = box.top - 0.025f;
+        final float bottom = box.bottom + 0.025f;
+        final float left = box.left - 0.05f;
+        final float right = box.right + 0.05f;
+        for (int k = start; k < src.size(); k++) {
+            org.ebookdroid.droids.mupdf.codec.TextWord tw = src.get(k);
+            if (tw == null) continue;
+            float cy = (tw.top + tw.bottom) * 0.5f;
+            float cx = (tw.left + tw.right) * 0.5f;
+            if (cy >= top && cy <= bottom && cx >= left && cx <= right) {
                 return k;
             }
         }
         return -1;
+    }
+
+    /**
+     * Finds the page word matching the spoken token starting at {@code ptr}.
+     * Tolerant matching (punctuation/case stripped, hyphenated line breaks
+     * joined by MuPdf on one side only). Returns -1 when nothing matches.
+     */
+    public int matchWordFrom(final String token, final int ptr, final int window) {
+        return matchWordInList(ttsSourceWords, normalizeWord(token), ptr, window);
+    }
+
+    private int matchSourceWord(final String token, final int ptr) {
+        return matchWordInList(ttsSourceWords, normalizeWord(token), ptr, 4);
     }
 
     private static String normalizeWord(String w) {
@@ -612,7 +1123,7 @@ public class TTSEngine {
         if (AppState.get().ttsPauseDuration > 0 && text.contains(TxtUtils.TTS_PAUSE)) {
             String[] parts = text.split(TxtUtils.TTS_PAUSE);
             ttsEngine.playSilence(0l, TextToSpeech.QUEUE_FLUSH, mapTemp);
-            final WordAlign sysAlign = new WordAlign(ttsSourceOffset);
+            final WordAlign sysAlign = new WordAlign(ttsSourceOffset, ttsInitialPageWordOffset);
             // resuming mid-page: advance the word matcher over the paragraphs
             // before the resume point (they belong to earlier highlights)
             for (int i = 0; i < AppSP.get().lastBookParagraph && i < parts.length; i++) {
@@ -660,7 +1171,7 @@ public class TTSEngine {
         } else {
             String textToPlay = text.replace(TxtUtils.TTS_PAUSE, "");
             LOG.d("pageHTML-parts-single", text);
-            final WordAlign sysAlign = new WordAlign(ttsSourceOffset);
+            final WordAlign sysAlign = new WordAlign(ttsSourceOffset, ttsInitialPageWordOffset);
             registerRangeIndex(UTTERANCE_ID_DONE, textToPlay, sysAlign);
             ttsEngine.speak(textToPlay, TextToSpeech.QUEUE_FLUSH, map);
         }
@@ -792,10 +1303,18 @@ public class TTSEngine {
             return mp != null && mp.isPlaying();
         }
         if (edgeActive) {
-            MediaPlayer curEdge = edgeMp;
             if (edgePreparing) {
                 return true;
             }
+            AudioTrack curTrack = edgeAudioTrack;
+            if (curTrack != null) {
+                try {
+                    if (curTrack.getPlayState() == AudioTrack.PLAYSTATE_PLAYING) {
+                        return true;
+                    }
+                } catch (Throwable ignored) {}
+            }
+            MediaPlayer curEdge = edgeMp;
             try {
                 return curEdge != null && curEdge.isPlaying();
             } catch (Throwable ignored) {
@@ -987,8 +1506,9 @@ public class TTSEngine {
         int pagePtr;
         int preLeft;
 
-        WordAlign(int preLeft) {
+        WordAlign(int preLeft, int initialPagePtr) {
             this.preLeft = preLeft;
+            this.pagePtr = Math.max(0, initialPagePtr);
         }
     }
 

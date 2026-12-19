@@ -24,6 +24,9 @@
             android:id="@+id/pager2"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
+            android:layout_above="@+id/ttsActive"
+            android:layout_below="@+id/actionBar"
+            android:layout_alignWithParentIfMissing="true"
             android:layout_centerInParent="false" />
 
         <LinearLayout
@@ -170,18 +173,25 @@
             android:id="@+id/actionBar"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:background="#96aa39"
+            android:layout_alignParentTop="true"
+            android:background="@color/editorial_bg_surface"
             android:clickable="true"
             android:gravity="center"
             android:orientation="vertical"
+            android:tag="no_tint"
             android:visibility="visible">
 
+            <include layout="@layout/editorial_reader_header" />
+
+            <!-- Legacy header row hidden while keeping every child ID intact for HorizontalViewActivity -->
             <RelativeLayout
+                android:id="@+id/legacyActionBarRow1"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_centerVertical="true"
                 android:gravity="center"
-                android:orientation="horizontal">
+                android:orientation="horizontal"
+                android:visibility="gone">
 
                 <LinearLayout
                     android:layout_width="match_parent"
@@ -229,18 +239,20 @@
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:ellipsize="end"
+                        android:fontFamily="serif"
                         android:gravity="center"
                         android:singleLine="true"
                         android:text="@string/msg_loading"
                         android:textColor="#ffffff"
                         android:textSize="16sp"
-                        android:textStyle="normal"></TextView>
+                        android:textStyle="bold"></TextView>
 
                     <TextView
                         android:id="@+id/chapter"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:ellipsize="end"
+                        android:fontFamily="serif"
                         android:gravity="center"
                         android:singleLine="true"
                         android:text="@string/msg_loading"
@@ -298,6 +310,7 @@
             </RelativeLayout>
 
             <LinearLayout
+                android:id="@+id/legacyActionBarRow2"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:gravity="center"
@@ -305,7 +318,8 @@
                 android:paddingTop="2dip"
                 android:paddingLeft="2dip"
                 android:paddingRight="2dip"
-                android:paddingBottom="6dip">
+                android:paddingBottom="6dip"
+                android:visibility="gone">
 
                 <ImageView
                     android:id="@+id/moveCenter"
@@ -446,7 +460,7 @@
             <include
                 android:id="@+id/showHypenLangPanel"
                 layout="@layout/layout_hypen_panel"
-                android:visibility="visible" />
+                android:visibility="gone" />
 
         </LinearLayout>
 
@@ -465,24 +479,29 @@
             android:tint="@color/white"
             android:visibility="gone" />
 
-        <com.foobnix.tts.TTSControlsView
-            android:id="@+id/ttsActive"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_above="@+id/bottomBar"
-            android:layout_alignParentBottom="true"
-            android:layout_centerHorizontal="true"
-            android:layout_marginBottom="15dip" />
-
         <FrameLayout
             android:id="@+id/bottomBar"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_alignParentBottom="true"
-            android:background="#96aa39">
+            android:background="@color/editorial_bg_surface"
+            android:tag="no_tint"
+            android:visibility="gone">
 
             <include layout="@layout/document_footer" />
         </FrameLayout>
+
+        <com.foobnix.tts.TTSControlsView
+            android:id="@+id/ttsActive"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_alignParentBottom="true"
+            android:layout_centerHorizontal="true"
+            android:layout_marginLeft="0dip"
+            android:layout_marginRight="0dip"
+            android:layout_marginBottom="0dip"
+            android:elevation="12dp"
+            android:tag="no_tint" />
 
 
         <FrameLayout

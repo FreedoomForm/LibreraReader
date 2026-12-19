@@ -46,9 +46,17 @@ public class AppProfile {
 
     public static final String PROFILE_PREFIX = "profile.";
     public static final String DEVICE_PREFIX = "device.";
-    public static File DOWNLOADS_DIR =
-            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
-    public static final String DEVICE_MODEL = DEVICE_PREFIX + Build.MODEL.replace(" ", "_");
+    public static File DOWNLOADS_DIR = initDownloadsDir();
+    public static final String DEVICE_MODEL = DEVICE_PREFIX + (Build.MODEL != null ? Build.MODEL.replace(" ", "_") : "Android");
+
+    private static File initDownloadsDir() {
+        try {
+            File f = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
+            if (f != null) return f;
+        } catch (Throwable ignored) {
+        }
+        return new File("/sdcard/Download");
+    }
     public static final String APP_STATE_JSON = "app-State.json";
     public static final String APP_CSS_JSON = "app-CSS.json";
     public static final String APP_RECENT_JSON = "app-Recent.json";

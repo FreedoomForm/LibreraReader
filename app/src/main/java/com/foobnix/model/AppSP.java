@@ -24,13 +24,16 @@ public class AppSP {
     public String lastBookTitle;
     public int lastBookWidth = 0;
     public int lastBookHeight = 0;
+    public transient String liveReaderPath = "";
+    public transient int liveReaderWidth = 0;
+    public transient int liveReaderHeight = 0;
     public int lastFontSize = 0;
     public String lastBookLang = "";
-    public boolean isLocked = false;
+    public boolean isLocked = true;
     public boolean isFirstTimeVertical = true;
     public boolean isFirstTimeHorizontal = true;
 
-    public int readingMode = AppState.READING_MODE_BOOK;
+    public int readingMode = AppState.READING_MODE_SCROLL;
     public long syncTime;
     public int syncTimeStatus;
     public String hypenLang = null;

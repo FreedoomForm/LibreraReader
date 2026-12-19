@@ -79,7 +79,7 @@ public abstract class AbstractScrollController extends AbstractViewController {
         LOG.d("onLayoutChanged");
         final AppBook bs = SettingsManager.getBookSettings();
         final int page = model != null ? model.getCurrentViewPageIndex() : -1;
-        final float offsetX = bs != null ? bs.x : 0;
+        final float offsetX = (!com.foobnix.model.AppSP.get().isLocked && bs != null) ? bs.x : 0f;
         final float offsetY = bs != null ? bs.y : 0;
 
         if (super.onLayoutChanged(layoutChanged)) {

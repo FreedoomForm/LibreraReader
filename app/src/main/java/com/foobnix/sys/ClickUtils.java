@@ -17,8 +17,16 @@ public class ClickUtils {
         WIDHT_X = Dips.screenWidth();
         HEIGHT_Y = Dips.screenHeight();
 
-        border_side = Dips.screenWidth() / 100 * AppState.get().tapzoneSize;
-        border_top = Dips.screenHeight() / 100 * AppState.get().tapzoneSize;
+        border_side = WIDHT_X / 100f * AppState.get().tapzoneSize;
+        border_top = HEIGHT_Y / 100f * AppState.get().tapzoneSize;
+    }
+
+    public void initForView(int viewW, int viewH) {
+        WIDHT_X = viewW > 0 ? viewW : Dips.screenWidth();
+        HEIGHT_Y = viewH > 0 ? viewH : Dips.screenHeight();
+
+        border_side = AppSP.get().readingMode == AppState.READING_MODE_MUSICIAN ? 0 : WIDHT_X / 100f * AppState.get().tapzoneSize;
+        border_top = AppSP.get().readingMode == AppState.READING_MODE_MUSICIAN ? 0 : HEIGHT_Y / 100f * AppState.get().tapzoneSize;
     }
 
 

@@ -56,14 +56,249 @@
     <ScrollView
         android:id="@+id/scroll"
         android:layout_width="match_parent"
-        android:layout_height="match_parent">
-
+        android:layout_height="match_parent"
+        android:background="@color/editorial_bg_surface"
+        android:tag="no_tint">
 
         <LinearLayout
             android:layout_width="match_parent"
-            android:layout_height="match_parent"
-            android:orientation="vertical"
-            android:padding="3dip">
+            android:layout_height="wrap_content"
+            android:orientation="vertical">
+
+            <!-- Warm Editorial Rose "More" Screen (Screenshot 09-09-55) -->
+            <LinearLayout
+                android:id="@+id/editorialMoreRoot"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:background="@color/editorial_bg_surface"
+                android:orientation="vertical"
+                android:paddingLeft="20dip"
+                android:paddingTop="18dip"
+                android:paddingRight="20dip"
+                android:paddingBottom="24dip"
+                android:tag="no_tint">
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:fontFamily="serif"
+                    android:paddingBottom="20dip"
+                    android:text="@string/editorial_tab_more"
+                    android:textColor="#2A2728"
+                    android:textSize="26sp" />
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:fontFamily="serif"
+                    android:letterSpacing="0.08"
+                    android:paddingBottom="10dip"
+                    android:text="@string/editorial_more_about"
+                    android:textColor="#6E6A6B"
+                    android:textSize="11.5sp" />
+
+                <!-- Privacy Policy row -->
+                <LinearLayout
+                    android:id="@+id/editorialRowPrivacy"
+                    android:layout_width="match_parent"
+                    android:layout_height="52dip"
+                    android:background="?android:attr/selectableItemBackground"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <ImageView
+                        android:layout_width="22dip"
+                        android:layout_height="22dip"
+                        android:src="@drawable/ic_editorial_shield"
+                        android:tint="#555052" />
+
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginLeft="14dip"
+                        android:layout_weight="1"
+                        android:fontFamily="serif"
+                        android:text="@string/editorial_more_privacy"
+                        android:textColor="#2A2728"
+                        android:textSize="16sp" />
+
+                    <ImageView
+                        android:layout_width="18dip"
+                        android:layout_height="18dip"
+                        android:src="@drawable/ic_editorial_chevron_right"
+                        android:tint="#8E888A" />
+                </LinearLayout>
+
+                <View
+                    android:layout_width="match_parent"
+                    android:layout_height="1dp"
+                    android:layout_marginBottom="18dip"
+                    android:background="@color/editorial_divider_hairline" />
+
+                <!-- Card 1: Enjoying the app? -->
+                <LinearLayout
+                    android:id="@+id/editorialCardReview"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="14dip"
+                    android:background="@drawable/bg_editorial_rose_card"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal"
+                    android:paddingLeft="18dip"
+                    android:paddingTop="16dip"
+                    android:paddingRight="16dip"
+                    android:paddingBottom="16dip">
+
+                    <ImageView
+                        android:layout_width="24dip"
+                        android:layout_height="24dip"
+                        android:src="@drawable/ic_editorial_star_outline"
+                        android:tint="@color/editorial_rose_primary" />
+
+                    <LinearLayout
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginLeft="14dip"
+                        android:layout_weight="1"
+                        android:orientation="vertical">
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:fontFamily="serif"
+                            android:text="@string/editorial_more_enjoying"
+                            android:textColor="#2A2728"
+                            android:textSize="15.5sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="2dip"
+                            android:fontFamily="serif"
+                            android:text="@string/editorial_more_rate_sub"
+                            android:textColor="#6E6A6B"
+                            android:textSize="13sp" />
+                    </LinearLayout>
+
+                    <ImageView
+                        android:layout_width="18dip"
+                        android:layout_height="18dip"
+                        android:src="@drawable/ic_editorial_chevron_right"
+                        android:tint="@color/editorial_rose_primary" />
+                </LinearLayout>
+
+                <!-- Card 2: Have feedback or found a bug? -->
+                <LinearLayout
+                    android:id="@+id/editorialCardFeedback"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="22dip"
+                    android:background="@drawable/bg_editorial_rose_card"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal"
+                    android:paddingLeft="18dip"
+                    android:paddingTop="16dip"
+                    android:paddingRight="16dip"
+                    android:paddingBottom="16dip">
+
+                    <ImageView
+                        android:layout_width="24dip"
+                        android:layout_height="24dip"
+                        android:src="@drawable/ic_editorial_mail"
+                        android:tint="@color/editorial_rose_primary" />
+
+                    <LinearLayout
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginLeft="14dip"
+                        android:layout_weight="1"
+                        android:orientation="vertical">
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:fontFamily="serif"
+                            android:text="@string/editorial_more_feedback_title"
+                            android:textColor="#2A2728"
+                            android:textSize="15.5sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="2dip"
+                            android:fontFamily="serif"
+                            android:text="@string/editorial_more_feedback_sub"
+                            android:textColor="#6E6A6B"
+                            android:textSize="13sp" />
+                    </LinearLayout>
+
+                    <ImageView
+                        android:layout_width="18dip"
+                        android:layout_height="18dip"
+                        android:src="@drawable/ic_editorial_chevron_right"
+                        android:tint="@color/editorial_rose_primary" />
+                </LinearLayout>
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:fontFamily="serif"
+                    android:letterSpacing="0.08"
+                    android:paddingBottom="8dip"
+                    android:text="@string/editorial_more_navigation"
+                    android:textColor="#6E6A6B"
+                    android:textSize="11.5sp" />
+
+                <!-- Expandable All Reader Settings row -->
+                <LinearLayout
+                    android:id="@+id/editorialToggleAllSettings"
+                    android:layout_width="match_parent"
+                    android:layout_height="52dip"
+                    android:background="?android:attr/selectableItemBackground"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <ImageView
+                        android:layout_width="22dip"
+                        android:layout_height="22dip"
+                        android:src="@drawable/ic_editorial_gear"
+                        android:tint="#555052" />
+
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginLeft="14dip"
+                        android:layout_weight="1"
+                        android:fontFamily="serif"
+                        android:text="@string/editorial_more_all_settings"
+                        android:textColor="#2A2728"
+                        android:textSize="16sp" />
+
+                    <ImageView
+                        android:layout_width="18dip"
+                        android:layout_height="18dip"
+                        android:src="@drawable/ic_editorial_chevron_right"
+                        android:tint="#8E888A" />
+                </LinearLayout>
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/legacyPrefContainer"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:padding="3dip"
+                android:visibility="gone">
 
 
             <TextView
@@ -1955,6 +2190,7 @@
             </LinearLayout>
 
 
+        </LinearLayout>
         </LinearLayout>
 
     </ScrollView>

@@ -23,6 +23,28 @@ public class Android6 {
 
     public static final int MY_PERMISSIONS_REQUEST_WES = 1;
     public static final int MY_PERMISSIONS_REQUEST_FINGER_PRINT = 2;
+    public static final int MY_PERMISSIONS_REQUEST_RECORD_AUDIO = 3;
+    public static volatile Runnable pendingRecordAudioGrantedCallback = null;
+
+    public static boolean ensureRecordAudioPermission(Activity activity, Runnable onGranted) {
+        if (activity == null) {
+            return false;
+        }
+        if (Build.VERSION.SDK_INT < 23
+                || ContextCompat.checkSelfPermission(activity, Manifest.permission.RECORD_AUDIO)
+                == PackageManager.PERMISSION_GRANTED) {
+            if (onGranted != null) {
+                onGranted.run();
+            }
+            return true;
+        }
+        pendingRecordAudioGrantedCallback = onGranted;
+        ActivityCompat.requestPermissions(
+                activity,
+                new String[]{Manifest.permission.RECORD_AUDIO},
+                MY_PERMISSIONS_REQUEST_RECORD_AUDIO);
+        return false;
+    }
 
     public static final int ANDROID_12_INT = 30;//30
 
@@ -132,6 +154,22 @@ public class Android6 {
             permissions[], int[] grantResults) {
         LOG.d("onRequestPermissionsResult", requestCode);
         switch (requestCode) {
+            case MY_PERMISSIONS_REQUEST_RECORD_AUDIO: {
+                Runnable cb = pendingRecordAudioGrantedCallback;
+                pendingRecordAudioGrantedCallback = null;
+                if (grantResults != null && grantResults.length > 0
+                        && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+                    if (cb != null) {
+                        cb.run();
+                    }
+                } else if (a != null) {
+                    android.widget.Toast.makeText(
+                            a,
+                            com.foobnix.pdf.info.R.string.ai_live_permission_needed,
+                            android.widget.Toast.LENGTH_SHORT).show();
+                }
+                return;
+            }
             case MY_PERMISSIONS_REQUEST_WES: {
                 if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
                     if (Build.VERSION.SDK_INT <= 22) {// kill to restart 22 ????fa
