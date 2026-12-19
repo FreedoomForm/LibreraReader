@@ -628,20 +628,28 @@ public class TTSEngine {
         if (src == null || flat < 0 || flat >= src.size()) {
             return lines;
         }
+        // On pages whose text layer carries no sentence punctuation (scans, broken
+        // extractions) a plain punctuation walk would wash the whole window - several
+        // sentences at once. Clamp the span to one sentence's worth of words and stop
+        // at paragraph gaps as well as at sentence punctuation.
+        final int window = 16;
         int start = flat;
-        int minStart = Math.max(0, flat - 45);
+        int minStart = Math.max(0, flat - window);
         while (start > minStart) {
             String prev = src.get(start - 1).getWord();
-            if (endsSentenceToken(prev)) {
+            if (endsSentenceToken(prev) || isParagraphGap(src.get(start - 1), src.get(start))) {
                 break;
             }
             start--;
         }
         int end = flat;
-        int maxEnd = Math.min(src.size() - 1, flat + 45);
+        int maxEnd = Math.min(src.size() - 1, flat + window);
         while (end < maxEnd) {
             String cur = src.get(end).getWord();
             if (endsSentenceToken(cur)) {
+                break;
+            }
+            if (isParagraphGap(src.get(end), src.get(end + 1))) {
                 break;
             }
             end++;
@@ -649,14 +657,14 @@ public class TTSEngine {
         android.graphics.RectF curLine = null;
         for (int i = start; i <= end; i++) {
             org.ebookdroid.droids.mupdf.codec.TextWord w = src.get(i);
-            if (w == null || w.width() <= 0 || w.height() <= 0) {
+            if (w == null || w.right - w.left <= 0 || w.bottom - w.top <= 0) {
                 continue;
             }
             if (curLine == null) {
                 curLine = new android.graphics.RectF(w);
             } else {
                 float midY = (w.top + w.bottom) * 0.5f;
-                float lineH = Math.max(curLine.height(), w.height());
+                float lineH = Math.max(curLine.bottom - curLine.top, w.bottom - w.top);
                 float curMidY = (curLine.top + curLine.bottom) * 0.5f;
                 if (Math.abs(midY - curMidY) <= lineH * 0.65f && w.left >= curLine.left - lineH * 2f) {
                     curLine.union(w);
@@ -670,6 +678,18 @@ public class TTSEngine {
             lines.add(curLine);
         }
         return lines;
+    }
+
+    /** true when the vertical gap between two stacked words is a paragraph break,
+     *  not a line wrap - a reliable sentence-ish boundary on pages with no
+     *  sentence punctuation in the text layer */
+    private static boolean isParagraphGap(final org.ebookdroid.droids.mupdf.codec.TextWord a,
+                                          final org.ebookdroid.droids.mupdf.codec.TextWord b) {
+        if (a == null || b == null) {
+            return false;
+        }
+        float h = Math.max(a.bottom - a.top, b.bottom - b.top);
+        return h > 0 && (b.top - a.bottom) > h * 1.2f;
     }
 
     /**

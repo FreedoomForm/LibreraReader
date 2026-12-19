@@ -61,7 +61,15 @@ public class VScrollController extends AbstractScrollController {
 
         final int bottom = lpo != null ? Math.max(0, (int) Math.ceil(lpo.getBounds(zoom).bottom - height)) : 0;
 
-        final boolean lockHorizontal = com.foobnix.model.AppSP.get().isLocked || zoom <= 1.001f;
+        // Below fit-width the page would stick to the left edge with dead space on
+        // the right; pin the horizontal offset so it sits centred instead. Zoomed in,
+        // scrolling works as before (and can still be locked).
+        if (zoom <= 1.001f) {
+            final int centered = Math.round((width * zoom - width) / 2f);
+            return new Rect(centered, 0, centered, bottom);
+        }
+
+        final boolean lockHorizontal = com.foobnix.model.AppSP.get().isLocked;
         final int left = 0;
         final int right = lockHorizontal ? 0 : Math.max(0, Math.round(width * zoom) - width);
 

@@ -44,6 +44,33 @@ public class FileMetaCore {
         return in;
     }
 
+    /**
+     * Full metadata extraction opens the whole document (MuPDF parse + page count +
+     * accelerator write) and on a heavy scanned PDF that is tens of seconds. The
+     * reader only needs it to label the book, so it must never run on the open path:
+     * warm the row on a background thread after the book has settled instead.
+     */
+    private static final java.util.Set<String> metaWarmupQueued =
+            java.util.Collections.synchronizedSet(new java.util.HashSet<String>());
+
+    public static void createMetaInBackground(final String path) {
+        if (path == null || !metaWarmupQueued.add(path)) {
+            return;
+        }
+        new Thread(new Runnable() {
+            @Override public void run() {
+                try {
+                    android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);
+                    // let the book load win the race for CPU and the document store
+                    Thread.sleep(3000);
+                } catch (InterruptedException ignored) {
+                    return;
+                }
+                createMetaIfNeedSafe(path, false);
+            }
+        }, "meta-warmup").start();
+    }
+
     public static void checkOrCreateMetaInfo(Activity a) {
         try {
 
@@ -51,16 +78,7 @@ public class FileMetaCore {
 
             LOG.d("checkOrCreateMetaInfo", path);
             if (new File(path).isFile()) {
-                FileMeta fileMeta = AppDB.get().getOrCreate(path);
-                if (fileMeta.getState() != FileMetaCore.STATE_FULL) {
-                    EbookMeta ebookMeta = FileMetaCore.get().getEbookMeta(path, CacheDir.ZipApp, true);
-
-                    FileMetaCore.get().upadteBasicMeta(fileMeta, new File(path));
-                    FileMetaCore.get().udpateFullMeta(fileMeta, ebookMeta);
-
-                    AppDB.get().update(fileMeta);
-                    LOG.d("checkOrCreateMetaInfo", "UPDATE", path);
-                }
+                createMetaInBackground(path);
             }
         } catch (Exception e) {
             LOG.e(e);

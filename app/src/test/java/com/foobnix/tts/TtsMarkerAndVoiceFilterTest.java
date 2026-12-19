@@ -60,6 +60,47 @@ public class TtsMarkerAndVoiceFilterTest {
     }
 
     @Test
+    public void sentenceWashStopsAtSentencePunctuation() {
+        // one word per line so every spanned word becomes its own wash rect
+        String[] toks = {"This", "is", "one", "sentence", ".", "And", "this", "is", "another", "."};
+        List<TextWord> words = new ArrayList<TextWord>();
+        for (int i = 0; i < toks.length; i++) {
+            float y = 0.10f + i * 0.05f;
+            words.add(word(toks[i], 0.10f, y, 0.20f, y + 0.03f));
+        }
+        List<RectF> rects = TTSEngine.computeSentenceLineRects(words, 2);
+        assertEquals("only the first sentence is washed: " + rects.size(), 5, rects.size());
+    }
+
+    @Test
+    public void sentenceWashIsClampedWhenPunctuationIsMissing() {
+        // 60 unpunctuated words (a scan's text layer), 8 per line: without the
+        // clamp the +/-45-word window washes every line of the page
+        List<TextWord> words = new ArrayList<TextWord>();
+        for (int i = 0; i < 60; i++) {
+            float x = 0.05f + (i % 8) * 0.11f;
+            float y = 0.02f + (i / 8) * 0.06f;
+            words.add(word("w" + i, x, y, x + 0.10f, y + 0.04f));
+        }
+        List<RectF> rects = TTSEngine.computeSentenceLineRects(words, 30);
+        assertTrue("wash must stay within a sentence's worth of lines: " + rects.size(),
+                rects.size() >= 2 && rects.size() <= 6);
+    }
+
+    @Test
+    public void sentenceWashStopsAtParagraphGaps() {
+        List<TextWord> words = new ArrayList<TextWord>();
+        for (int i = 0; i < 20; i++) {
+            // a full-line gap separates word 9 from word 10: two paragraphs
+            float y = i < 10 ? 0.10f + i * 0.02f : 0.50f + (i - 10) * 0.02f;
+            words.add(word("w" + i, 0.10f, y, 0.20f, y + 0.015f));
+        }
+        List<RectF> rects = TTSEngine.computeSentenceLineRects(words, 12);
+        assertEquals("the wash must not leak into the previous paragraph: " + rects.size(),
+                10, rects.size());
+    }
+
+    @Test
     public void findAudioSeekMsForBoundaryIndex_seeksRightBeforePausedWord() {
         List<EdgeTtsClient.WordBoundary> boundaries = new ArrayList<EdgeTtsClient.WordBoundary>();
         boundaries.add(new EdgeTtsClient.WordBoundary(50L, 180L, "Imagination"));

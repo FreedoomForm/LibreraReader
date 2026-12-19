@@ -529,8 +529,9 @@ public abstract class DocumentController {
                         statusBarHack.setLayoutParams(statusBarHackLayoutParams);
                     }
                     // With the status bar put away, all the strip still keeps clear of is the
-                    // camera, and that is boxed off in black the way the system used to do it.
-                    statusBarHack.setBackgroundColor(barsShown(a, windowInsets).top > 0 ? barColor : Color.BLACK);
+                    // camera. Painted in the chrome colour it reads as part of the reader; the
+                    // old black box-off left a dead band across the head of every page.
+                    statusBarHack.setBackgroundColor(barColor);
                 }
 
                 if (isReader(a)) {

@@ -33,6 +33,7 @@ import com.foobnix.sys.VerticalModeController;
 import com.foobnix.tts.TTSEngine;
 import com.foobnix.tts.TTSNotification;
 import com.foobnix.ui2.AdsFragmentActivity;
+import com.foobnix.ui2.AppDB;
 import com.foobnix.ui2.FileMetaCore;
 
 import org.ebookdroid.BookType;
@@ -130,11 +131,14 @@ public class ViewerActivityController extends ActionController<VerticalViewActiv
             m_fileName = filePath;
             codecType = BookType.getByUri(m_fileName);
 
-            FileMeta meta = FileMetaCore.createMetaIfNeed(m_fileName, false);
-            title = meta.getTitle();
+            FileMeta meta = AppDB.get().load(m_fileName);
+            title = meta != null ? meta.getTitle() : null;
             if (TxtUtils.isEmpty(title)) {
                 title = ExtUtils.getFileName(m_fileName);
             }
+            // Full metadata extraction opens the document itself - it must never sit
+            // on the reader's open path; warm it in the background for the library.
+            FileMetaCore.createMetaInBackground(m_fileName);
             LOG.d("Book-title", title);
 
             if (codecType == null) {
@@ -572,7 +576,10 @@ public class ViewerActivityController extends ActionController<VerticalViewActiv
         }
 
         if (diff.isFirstTime()) {
-            getZoomModel().initZoom(newSettings.getZoom());
+            // A saved zoom below fit-width used to restore a half-width page hugging
+            // the left edge. Reading zoom is remembered only for zooming IN; opening
+            // always starts at fit-width.
+            getZoomModel().initZoom(Math.max(1.0f, newSettings.getZoom()));
         }
 
         final IViewController dc = getDocumentController();
@@ -595,6 +602,17 @@ public class ViewerActivityController extends ActionController<VerticalViewActiv
         return wrapperControlls;
     }
 
+    /** Book loads run on their own thread: the default serial AsyncTask queue would
+     *  make an open wait behind unrelated library tasks. */
+    static final java.util.concurrent.Executor BOOK_LOAD_EXECUTOR =
+            java.util.concurrent.Executors.newSingleThreadExecutor(new java.util.concurrent.ThreadFactory() {
+                @Override public Thread newThread(final Runnable r) {
+                    final Thread t = new Thread(r, "book-load");
+                    t.setPriority(Thread.NORM_PRIORITY - 1);
+                    return t;
+                }
+            });
+
     final class BookLoadTask extends BaseAsyncTask<String, Throwable> implements IProgressIndicator, Runnable {
 
         private String m_fileName;
@@ -609,7 +627,7 @@ public class ViewerActivityController extends ActionController<VerticalViewActiv
         }
 
         @Override public void run() {
-            execute();
+            executeOnExecutor(BOOK_LOAD_EXECUTOR);
         }
 
         @Override public void onBookCancel() {
