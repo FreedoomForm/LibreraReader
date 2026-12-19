@@ -2617,6 +2617,14 @@ public class TtsMarkerAndVoiceFilterTest {
         assertTrue("zai prompt needs completeness guarantee", zai[0].contains("COMPLETENESS GUARANTEE"));
     }
 
+    private static EdgeTtsClient.WordBoundary wb(String w) {
+        return new EdgeTtsClient.WordBoundary(0L, 60L, w);
+    }
+
+    private static TextWord tw(String w, float left, float top) {
+        return word(w, left, top, left + 0.09f, top + 0.04f);
+    }
+
     @Test
     public void expansionTokensAttachToTheirSourceWordNotToPrintedLookalikes() {
         // Drift fix v2 (provenance mapping): expansion-injected spoken words ("больше или
@@ -2625,9 +2633,9 @@ public class TtsMarkerAndVoiceFilterTest {
         // against printed words on the page.
         List<String> srcRaw = Arrays.asList("Пусть", "x", "≥", "5", "м");
         List<EdgeTtsClient.WordBoundary> spokens = Arrays.asList(
-                word("Пусть"), word("x"),
-                word("больше"), word("или"), word("равно"),
-                word("5"), word("метров"));
+                wb("Пусть"), wb("x"),
+                wb("больше"), wb("или"), wb("равно"),
+                wb("5"), wb("метров"));
         int[] srcIdx = TTSEngine.mapBoundariesToSourceWords(srcRaw, spokens);
         // big/or/equals all ride the symbol source word "≥" (idx 2); "5" lands on 3;
         // "metres" rides the unit source word "м" (idx 4). Parent words are NOT consumed.
@@ -2635,13 +2643,13 @@ public class TtsMarkerAndVoiceFilterTest {
 
         List<String> src2 = Arrays.asList("В", "1905", "году");
         List<EdgeTtsClient.WordBoundary> spoken2 = Arrays.asList(
-                word("В"), word("тысяча"), word("девятьсот"), word("пятом"), word("году"));
+                wb("В"), wb("тысяча"), wb("девятьсот"), wb("пятом"), wb("году"));
         assertArrayEquals(new int[]{0, 1, 1, 1, 2}, TTSEngine.mapBoundariesToSourceWords(src2, spoken2));
 
         // Decimal token spoken as several number words collapses to its one source word.
         List<String> src3 = Arrays.asList("Точность", "5.0", "мм");
         List<EdgeTtsClient.WordBoundary> spoken3 = Arrays.asList(
-                word("Точность"), word("5"), word("ноль"), word("миллиметров"));
+                wb("Точность"), wb("5"), wb("ноль"), wb("миллиметров"));
         assertArrayEquals(new int[]{0, 1, 1, 2}, TTSEngine.mapBoundariesToSourceWords(src3, spoken3));
     }
 
@@ -2651,12 +2659,14 @@ public class TtsMarkerAndVoiceFilterTest {
         // contains printed lookalikes ("или", "равно", "метров") further down. The highlight
         // must stay on the formula's own boxes and never race onto those lookalikes.
         List<TextWord> words = new ArrayList<TextWord>(Arrays.asList(
-                word("Пусть"), word("x"), word("≥"), word("5"), word("м"),
-                word("или"), word("равно"), word("метров"), word("году")));
+                tw("Пусть", 0.10f, 0.12f), tw("x", 0.25f, 0.12f), tw("≥", 0.40f, 0.12f),
+                tw("5", 0.55f, 0.12f), tw("м", 0.70f, 0.12f),
+                tw("или", 0.10f, 0.55f), tw("равно", 0.25f, 0.55f), tw("метров", 0.40f, 0.55f),
+                tw("году", 0.55f, 0.55f)));
         List<EdgeTtsClient.WordBoundary> spokens = Arrays.asList(
-                word("Пусть"), word("x"),
-                word("больше"), word("или"), word("равно"),
-                word("5"), word("метров"));
+                wb("Пусть"), wb("x"),
+                wb("больше"), wb("или"), wb("равно"),
+                wb("5"), wb("метров"));
         int[] mapped = TTSEngine.mapSegmentBoundariesToPage(
                 words, spokens, "Пусть x ≥ 5 м", 0, false, null);
         // "больше/или/равно" ride the "≥" box (2) and "метров" rides the "м" box (4):
