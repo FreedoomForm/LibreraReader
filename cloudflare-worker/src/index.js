@@ -730,9 +730,11 @@ async function handleAdminKeysMutation(request, env) {
       if (provider === "auto") {
         // FREE-FORMAT API KEYS (2026-12): token format is NOT constrained for either
         // service. "auto" is only a best-effort lane guess for the classic formats
-        // ("id.secret" -> Z.ai, everything else -> Google); the explicit provider
+        // (Google AI Studio: "AIza..." and the newer "AQ...." tokens -> Google;
+        // "id.secret" -> Z.ai, everything else -> Google); the explicit provider
         // choice above is always authoritative for keys of ANY format.
-        provider = keyVal.includes(".") && !keyVal.startsWith("AIza") ? "zai" : "google";
+        const looksGoogle = keyVal.startsWith("AIza") || keyVal.startsWith("AQ.");
+        provider = !looksGoogle && keyVal.includes(".") ? "zai" : "google";
       }
       if (cfg.keys.some((existing) => existing.key === keyVal)) {
         continue;
