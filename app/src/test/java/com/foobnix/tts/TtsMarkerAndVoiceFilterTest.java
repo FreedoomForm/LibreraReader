@@ -2654,6 +2654,68 @@ public class TtsMarkerAndVoiceFilterTest {
     }
 
     @Test
+    public void alignmentRecoversAcrossLargeGapsAndOvershotCursor() {
+        // Section-2 death scenario A: the model did not speak printed filler text between the
+        // continuous-text section and the "homework" section, so the section words are 20 page
+        // words ahead of the cursor - far beyond the 14-word resync window. Without recovery
+        // every boundary maps to -1 and the highlight freezes ("works on top, dies below").
+        List<TextWord> page = new ArrayList<TextWord>();
+        for (int i = 0; i < 10; i++) {
+            page.add(tw("Абзац" + (i + 1), 0.05f + (i % 5) * 0.18f, 0.05f + (i / 5) * 0.05f));
+        }
+        for (int i = 0; i < 20; i++) {
+            page.add(tw("лишнее" + (i + 1), 0.05f + (i % 5) * 0.18f, 0.20f + (i / 5) * 0.04f));
+        }
+        for (int i = 0; i < 5; i++) {
+            page.add(tw(Arrays.asList("Упражнения", "и", "задания", "для", "дома").get(i),
+                    0.05f + i * 0.18f, 0.60f));
+        }
+        List<EdgeTtsClient.WordBoundary> spokens = Arrays.asList(
+                wb("Упражнения"), wb("и"), wb("задания"), wb("для"), wb("дома"));
+        String source = "Упражнения и задания для дома";
+
+        // cursor sits right after section 1 (word 10): the section words are 20 words further
+        int[] mapped = TTSEngine.mapSegmentBoundariesToPage(page, spokens, source, 10, false, null);
+        assertArrayEquals(new int[]{30, 31, 32, 33, 34}, mapped);
+
+        // cursor overshot PAST the section (trap word raced it forward): must snap back
+        int[] mapped2 = TTSEngine.mapSegmentBoundariesToPage(page, spokens, source, 45, false, null);
+        assertArrayEquals(new int[]{30, 31, 32, 33, 34}, mapped2);
+    }
+
+    @Test
+    public void regionColumnSplitAlignsInterleavedTwoColumnSection() {
+        // Section-2 death scenario B: the homework section is two-column; mupdf extraction
+        // interleaves the columns (L1 R1 L2 R2 ...) while the speech reads them column by
+        // column (L1 L2 ... R1 R2 ...). Cursor-based monotonic alignment freezes after the
+        // left column; the segment-box region tier must recover in column-split order.
+        List<TextWord> page = new ArrayList<TextWord>();
+        String[] left = new String[]{"Решите", "уравнение", "хорошо", "запомните"};
+        String[] right = new String[]{"Запишите", "ответ", "сдача", "проверьте"};
+        for (int i = 0; i < 4; i++) {
+            page.add(tw(left[i], 0.06f, 0.10f + i * 0.06f));   // left column  (global 0,2,4,6)
+            page.add(tw(right[i], 0.56f, 0.10f + i * 0.06f));  // right column (global 1,3,5,7)
+        }
+        android.graphics.RectF bothCols = new android.graphics.RectF(0.02f, 0.05f, 0.98f, 0.40f);
+        // speech reads the whole section left column first, then right column
+        List<EdgeTtsClient.WordBoundary> spokens = new ArrayList<EdgeTtsClient.WordBoundary>();
+        for (String w : left) {
+            spokens.add(wb(w));
+        }
+        for (String w : right) {
+            spokens.add(wb(w));
+        }
+        String source = "Решите уравнение хорошо запомните Запишите ответ сдача проверьте";
+        int[] mapped = TTSEngine.mapSegmentBoundariesToPage(
+                page, spokens, source, 0, false, null, 0, bothCols);
+        assertArrayEquals(new int[]{0, 2, 4, 6, 1, 3, 5, 7}, mapped);
+        // the highlight must never freeze: every spoken word lands on its own box
+        for (int v : mapped) {
+            assertTrue("unmapped spoken word in two-column section", v >= 0);
+        }
+    }
+
+    @Test
     public void provenanceMappingKeepsHighlightOnFormulaAwayFromLookalikes() {
         // End-to-end: "Пусть x ≥ 5 м" is spoken with ALL expansions injected while the page
         // contains printed lookalikes ("или", "равно", "метров") further down. The highlight
