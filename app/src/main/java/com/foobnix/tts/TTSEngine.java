@@ -834,6 +834,8 @@ public class TTSEngine {
             srcNorms[k] = normalizeWord(srcRaw.get(k));
         }
         int i = 0;
+        int lastMatch = -1;
+        boolean lastMatchLoose = false;
         for (int j = 0; j < m; j++) {
             EdgeTtsClient.WordBoundary wb = boundaries.get(j);
             String bn = wb != null ? normalizeWord(wb.text) : "";
@@ -841,6 +843,8 @@ public class TTSEngine {
                 continue;
             }
             if (i < n && diffWordsLooselyEqual(srcNorms[i], bn)) {
+                lastMatchLoose = !srcNorms[i].equals(bn); // loose = decimal-tail/stem ("5.0" -> "5")
+                lastMatch = i;
                 srcIdx[j] = i;
                 i++;
                 continue;
@@ -854,8 +858,15 @@ public class TTSEngine {
                 }
             }
             if (found >= 0) {
+                lastMatchLoose = !srcNorms[found].equals(bn);
+                lastMatch = found;
                 srcIdx[j] = found;
                 i = found + 1;
+            } else if (lastMatchLoose && lastMatch == i - 1) {
+                // Tail of a loose/decimal match: "5.0" is spoken "5" + "\u043d\u043e\u043b\u044c" - the tail words ride
+                // the ALREADY-consumed parent ("5.0"), not the upcoming word ("\u043c\u043c").
+                srcIdx[j] = lastMatch;
+                lastMatchLoose = false;
             } else {
                 // Expansion-injected (or TTS-split) token: attach to the CURRENT source word
                 // without consuming it - several injected words share one parent ("\u0431\u043e\u043b\u044c\u0448\u0435", "\u0438\u043b\u0438",
