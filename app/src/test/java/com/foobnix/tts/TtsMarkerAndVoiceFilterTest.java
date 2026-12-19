@@ -2696,7 +2696,12 @@ public class TtsMarkerAndVoiceFilterTest {
             page.add(tw(left[i], 0.06f, 0.10f + i * 0.06f));   // left column  (global 0,2,4,6)
             page.add(tw(right[i], 0.56f, 0.10f + i * 0.06f));  // right column (global 1,3,5,7)
         }
-        android.graphics.RectF bothCols = new android.graphics.RectF(0.02f, 0.05f, 0.98f, 0.40f);
+        // NOTE: unit tests stub the RectF constructor (returnDefaultValues=true) - assign fields!
+        android.graphics.RectF bothCols = new android.graphics.RectF();
+        bothCols.left = 0.02f;
+        bothCols.top = 0.05f;
+        bothCols.right = 0.98f;
+        bothCols.bottom = 0.40f;
         // speech reads the whole section left column first, then right column
         List<EdgeTtsClient.WordBoundary> spokens = new ArrayList<EdgeTtsClient.WordBoundary>();
         for (String w : left) {
