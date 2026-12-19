@@ -15,6 +15,7 @@ import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 /**
@@ -2615,6 +2616,9 @@ public class TtsMarkerAndVoiceFilterTest {
         assertTrue("zai prompt needs glued-word repair rule", zai[0].contains("GLUED-WORD REPAIR"));
         assertTrue("zai prompt needs formula completeness rule", zai[0].contains("EVERY FORMULA MUST BE SPOKEN"));
         assertTrue("zai prompt needs completeness guarantee", zai[0].contains("COMPLETENESS GUARANTEE"));
+        assertTrue("gemma prompt needs highlight-anchor rule", gemma.contains("HIGHLIGHT ANCHORS"));
+        assertTrue("zai prompt needs highlight-anchor rule", zai[0].contains("HIGHLIGHT ANCHORS"));
+        assertTrue("gemma schema needs hl field", gemma.contains("\"hl\":["));
     }
 
     private static EdgeTtsClient.WordBoundary wb(String w) {
@@ -2651,6 +2655,88 @@ public class TtsMarkerAndVoiceFilterTest {
         List<EdgeTtsClient.WordBoundary> spoken3 = Arrays.asList(
                 wb("Точность"), wb("5"), wb("ноль"), wb("миллиметров"));
         assertArrayEquals(new int[]{0, 1, 1, 2}, TTSEngine.mapBoundariesToSourceWords(src3, spoken3));
+    }
+
+    @Test
+    public void aiHighlightPlanLocatesVerbatimAnchorsOnPage() {
+        List<TextWord> page = new ArrayList<TextWord>(Arrays.asList(
+                tw("Пусть", 0.05f, 0.10f), tw("x", 0.20f, 0.10f), tw("≥", 0.30f, 0.10f),
+                tw("5", 0.40f, 0.10f), tw("м", 0.50f, 0.10f),
+                tw("Тогда", 0.05f, 0.16f), tw("скорость", 0.20f, 0.16f), tw("растёт", 0.40f, 0.16f),
+                tw("быстро", 0.60f, 0.16f),
+                tw("Упражнения", 0.05f, 0.30f), tw("и", 0.25f, 0.30f), tw("задания", 0.32f, 0.30f),
+                tw("для", 0.50f, 0.30f), tw("дома", 0.60f, 0.30f)));
+
+        // verbatim first + last phrase -> full segment range
+        int[] range = TTSEngine.resolveAnchorWordRange(page,
+                new String[]{"Пусть x", "для дома"}, 0);
+        assertNotNull(range);
+        assertArrayEquals(new int[]{0, 13}, range);
+
+        // repeated phrase: the occurrence nearest the expected cursor wins
+        List<TextWord> page2 = new ArrayList<TextWord>(Arrays.asList(
+                tw("В", 0.05f, 0.10f), tw("1905", 0.15f, 0.10f), tw("году", 0.30f, 0.10f),
+                tw("опубликовал", 0.05f, 0.16f), tw("статью", 0.25f, 0.16f),
+                tw("В", 0.05f, 0.22f), tw("1905", 0.15f, 0.22f), tw("году", 0.30f, 0.22f)));
+        int[] range2 = TTSEngine.resolveAnchorWordRange(page2,
+                new String[]{"В 1905 году"}, 7);
+        assertNotNull(range2);
+        assertArrayEquals(new int[]{5, 7}, range2);
+
+        // a mangled anchor is unverifiable -> null (heuristics take over)
+        assertNull(TTSEngine.resolveAnchorWordRange(page,
+                new String[]{"абракадабра"}, 0));
+        assertNull(TTSEngine.resolveAnchorWordRange(page,
+                new String[]{"Пусть x", "абракадабра"}, 0));
+    }
+
+    @Test
+    public void aiHighlightPlanOverridesBadCursorOnInterleavedColumns() {
+        // Same two-column homework block as the region test, but with NO box and a WRONG cursor:
+        // the verbatim anchors alone must steer the highlight (model quotes are extraction-order
+        // contiguous, so "Решите Запишите" is the printed opening of the block).
+        List<TextWord> page = new ArrayList<TextWord>();
+        String[] left = new String[]{"Решите", "уравнение", "хорошо", "запомните"};
+        String[] right = new String[]{"Запишите", "ответ", "сдача", "проверьте"};
+        for (int i = 0; i < 4; i++) {
+            page.add(tw(left[i], 0.06f, 0.10f + i * 0.06f));
+            page.add(tw(right[i], 0.56f, 0.10f + i * 0.06f));
+        }
+        List<EdgeTtsClient.WordBoundary> spokens = new ArrayList<EdgeTtsClient.WordBoundary>();
+        for (String w : left) {
+            spokens.add(wb(w));
+        }
+        for (String w : right) {
+            spokens.add(wb(w));
+        }
+        String source = "Решите уравнение хорошо запомните Запишите ответ сдача проверьте";
+        int[] mapped = TTSEngine.mapSegmentBoundariesToPage(
+                page, spokens, source, 100, false, null, 0, null,
+                new String[]{"Решите Запишите", "запомните проверьте"});
+        assertArrayEquals(new int[]{0, 2, 4, 6, 1, 3, 5, 7}, mapped);
+    }
+
+    @Test
+    public void mangledAnchorsFallBackToHeuristicRecovery() {
+        // Unverifiable AI plan must never make things worse: the gap scenario still heals
+        // through the heuristic recovery.
+        List<TextWord> page = new ArrayList<TextWord>();
+        for (int i = 0; i < 10; i++) {
+            page.add(tw("Абзац" + (i + 1), 0.05f + (i % 5) * 0.18f, 0.05f + (i / 5) * 0.05f));
+        }
+        for (int i = 0; i < 20; i++) {
+            page.add(tw("лишнее" + (i + 1), 0.05f + (i % 5) * 0.18f, 0.20f + (i / 5) * 0.04f));
+        }
+        for (int i = 0; i < 5; i++) {
+            page.add(tw(Arrays.asList("Упражнения", "и", "задания", "для", "дома").get(i),
+                    0.05f + i * 0.18f, 0.60f));
+        }
+        List<EdgeTtsClient.WordBoundary> spokens = Arrays.asList(
+                wb("Упражнения"), wb("и"), wb("задания"), wb("для"), wb("дома"));
+        int[] mapped = TTSEngine.mapSegmentBoundariesToPage(
+                page, spokens, "Упражнения и задания для дома", 10, false, null, 0, null,
+                new String[]{"абракадабра", "фываpro"});
+        assertArrayEquals(new int[]{30, 31, 32, 33, 34}, mapped);
     }
 
     @Test

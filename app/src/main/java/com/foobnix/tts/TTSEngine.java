@@ -931,6 +931,27 @@ public class TTSEngine {
             final int[] nextPtrOut,
             final int startBoundaryIdx,
             final android.graphics.RectF segBox) {
+        return mapSegmentBoundariesToPage(pageWords, boundaries, sourceText, startPtr,
+                afterVisual, nextPtrOut, startBoundaryIdx, segBox, null);
+    }
+
+    /**
+     * @param hlAnchors the AI highlight plan: 2-4 phrases copied verbatim from the printed page
+     *                  (the segment's first/last printed words). When they verify against the
+     *                  page, they are AUTHORITATIVE: the segment's words are confined to the
+     *                  resolved range and aligned there in four orders. Unverifiable plans fall
+     *                  back to the heuristic pipeline below.
+     */
+    public static int[] mapSegmentBoundariesToPage(
+            final java.util.List<org.ebookdroid.droids.mupdf.codec.TextWord> pageWords,
+            final java.util.List<EdgeTtsClient.WordBoundary> boundaries,
+            final String sourceText,
+            final int startPtr,
+            final boolean afterVisual,
+            final int[] nextPtrOut,
+            final int startBoundaryIdx,
+            final android.graphics.RectF segBox,
+            final String[] hlAnchors) {
         final int m = boundaries == null ? 0 : boundaries.size();
         final int[] mapped = new int[m];
         java.util.Arrays.fill(mapped, -1);
@@ -967,43 +988,65 @@ public class TTSEngine {
 
         // Resume anchor: the earliest source word spoken from startBoundaryIdx onward.
         int s0 = Integer.MAX_VALUE;
-        for (int j = Math.max(0, Math.min(startBoundaryIdx, m - 1)); j < m; j++) {
-            if (srcIdx[j] >= 0 && srcIdx[j] < s0) {
-                s0 = srcIdx[j];
+        for (int j2 = Math.max(0, Math.min(startBoundaryIdx, m - 1)); j2 < m; j2++) {
+            if (srcIdx[j2] >= 0 && srcIdx[j2] < s0) {
+                s0 = srcIdx[j2];
             }
         }
         if (s0 == Integer.MAX_VALUE) {
             s0 = 0;
         }
 
-        // PASS 1: source words [s0..] -> page words. Source words include symbol tokens
-        // ("\u2265", "\u00b2"), matched positionally against identical symbol words on the page
+        // PASS 1 input: source words [s0..] as pseudo boundaries. Source words include symbol
+        // tokens (">=", "^2"), matched positionally against identical symbol words on the page
         // (empty-norm zip inside preAlignSegmentBoundaries).
         java.util.List<EdgeTtsClient.WordBoundary> pseudo =
                 new java.util.ArrayList<EdgeTtsClient.WordBoundary>(srcRaw.size() - s0);
         for (int k = s0; k < srcRaw.size(); k++) {
             pseudo.add(new EdgeTtsClient.WordBoundary(0L, 0L, srcRaw.get(k)));
         }
-        final int[] nextPtr1 = new int[]{0};
-        int[] pageOfSrcTail = preAlignSegmentBoundaries(pageWords, pseudo, startPtr, afterVisual, nextPtr1);
+        final String[] srcNormsTail = new String[pseudo.size()];
+        for (int t = 0; t < pseudo.size(); t++) {
+            srcNormsTail[t] = normalizeWord(pseudo.get(t).text);
+        }
 
-        // TIER 2 - region confinement: if the cursor-based alignment froze (section boundary,
-        // overshot cursor, or a two-column exercise list whose extraction order interleaves the
-        // columns while the speech reads column-by-column), re-align the source words inside the
-        // segment's own box. Four orders are tried: extraction, visual line order, left column
-        // first, right column first - the one that matches most words wins.
-        if (segBox != null) {
-            String[] srcNormsTail = new String[pseudo.size()];
-            for (int t = 0; t < pseudo.size(); t++) {
-                srcNormsTail[t] = normalizeWord(pseudo.get(t).text);
+        // TIER 0 - AI highlight plan (authoritative when verifiable): the model attached
+        // verbatim phrases of the printed page to this segment; they locate the segment's own
+        // words exactly - including two-column exercise blocks and sections after big gaps -
+        // so no cursor guessing is involved at all.
+        int[] planMap = null;
+        int planEnd = -1;
+        if (hlAnchors != null && hlAnchors.length > 0 && pageWords != null) {
+            int[] range = resolveAnchorWordRange(pageWords, hlAnchors, startPtr);
+            if (range != null) {
+                java.util.ArrayList<Integer> planRegion = new java.util.ArrayList<Integer>();
+                for (int g = Math.max(0, range[0]); g <= range[1] && g < pageWords.size(); g++) {
+                    if (pageWords.get(g) != null) {
+                        planRegion.add(g);
+                    }
+                }
+                planMap = bestRegionAlignment(pageWords, planRegion, pseudo, afterVisual, srcNormsTail);
+                planEnd = range[1];
             }
-            if (alignmentNeedsRecovery(pageOfSrcTail, srcNormsTail)) {
+        }
+
+        final int[] nextPtr1 = new int[]{0};
+        int[] pageOfSrcTail;
+        if (planMap != null && !alignmentNeedsRecovery(planMap, srcNormsTail)) {
+            pageOfSrcTail = planMap;
+            nextPtr1[0] = Math.max(startPtr, planEnd + 1);
+        } else {
+            pageOfSrcTail = preAlignSegmentBoundaries(pageWords, pseudo, startPtr, afterVisual, nextPtr1);
+
+            // TIER 2 - region confinement: if the cursor-based alignment froze (section boundary,
+            // overshot cursor, or a two-column exercise list whose extraction order interleaves the
+            // columns while the speech reads column-by-column), re-align the source words inside
+            // the segment's own box in four orders.
+            if (segBox != null && alignmentNeedsRecovery(pageOfSrcTail, srcNormsTail)) {
                 final float pad = 0.012f;
                 final float cl = segBox.left - pad, cr = segBox.right + pad;
                 final float ct = segBox.top - pad, cb = segBox.bottom + pad;
                 final java.util.ArrayList<Integer> regionGlobal = new java.util.ArrayList<Integer>();
-                final java.util.ArrayList<org.ebookdroid.droids.mupdf.codec.TextWord> regionWords =
-                        new java.util.ArrayList<org.ebookdroid.droids.mupdf.codec.TextWord>();
                 for (int g = 0; g < pageWords.size(); g++) {
                     org.ebookdroid.droids.mupdf.codec.TextWord tw = pageWords.get(g);
                     if (tw == null) {
@@ -1013,94 +1056,34 @@ public class TTSEngine {
                     float cy = (tw.top + tw.bottom) / 2f;
                     if (cx >= cl && cx <= cr && cy >= ct && cy <= cb) {
                         regionGlobal.add(g);
-                        regionWords.add(tw);
                     }
                 }
-                if (regionWords.size() >= 2) {
-                    final float xmid = (segBox.left + segBox.right) / 2f;
-                    int[] bestMap = null;
-                    int bestMatched = matchedNonEmptyCount(pageOfSrcTail, srcNormsTail);
-                    for (int order = 0; order < 4; order++) {
-                        final java.util.ArrayList<Integer> ordGlobal = new java.util.ArrayList<Integer>();
-                        final java.util.ArrayList<org.ebookdroid.droids.mupdf.codec.TextWord> ordWords =
-                                new java.util.ArrayList<org.ebookdroid.droids.mupdf.codec.TextWord>();
-                        if (order == 0) {
-                            // extraction order
-                            ordGlobal.addAll(regionGlobal);
-                            ordWords.addAll(regionWords);
-                        } else if (order == 1) {
-                            // visual line order (top band, then left)
-                            java.util.ArrayList<Integer> sorted = new java.util.ArrayList<Integer>(regionGlobal);
-                            java.util.Collections.sort(sorted, new java.util.Comparator<Integer>() {
-                                @Override
-                                public int compare(Integer a, Integer b) {
-                                    org.ebookdroid.droids.mupdf.codec.TextWord wa = pageWords.get(a);
-                                    org.ebookdroid.droids.mupdf.codec.TextWord wb = pageWords.get(b);
-                                    long la = Math.round(wa.top * 60.0);
-                                    long lb = Math.round(wb.top * 60.0);
-                                    if (la != lb) {
-                                        return Long.compare(la, lb);
-                                    }
-                                    return Float.compare(wa.left, wb.left);
-                                }
-                            });
-                            for (int gi : sorted) {
-                                ordGlobal.add(gi);
-                                ordWords.add(pageWords.get(gi));
-                            }
-                        } else {
-                            // column split: left column first (order 2) or right first (order 3)
-                            java.util.ArrayList<Integer> leftCol = new java.util.ArrayList<Integer>();
-                            java.util.ArrayList<Integer> rightCol = new java.util.ArrayList<Integer>();
-                            for (int gi : regionGlobal) {
-                                org.ebookdroid.droids.mupdf.codec.TextWord tw = pageWords.get(gi);
-                                if ((tw.left + tw.right) / 2f < xmid) {
-                                    leftCol.add(gi);
-                                } else {
-                                    rightCol.add(gi);
-                                }
-                            }
-                            java.util.ArrayList<Integer> first = (order == 2) ? leftCol : rightCol;
-                            java.util.ArrayList<Integer> second = (order == 2) ? rightCol : leftCol;
-                            for (int gi : first) {
-                                ordGlobal.add(gi);
-                                ordWords.add(pageWords.get(gi));
-                            }
-                            for (int gi : second) {
-                                ordGlobal.add(gi);
-                                ordWords.add(pageWords.get(gi));
-                            }
-                        }
-                        int[] local = preAlignSegmentBoundaries(ordWords, pseudo, 0, afterVisual, null);
-                        int candMatched = matchedNonEmptyCount(local, srcNormsTail);
-                        if (candMatched > bestMatched) {
-                            bestMatched = candMatched;
-                            int[] asGlobal = new int[local.length];
-                            for (int t = 0; t < local.length; t++) {
-                                asGlobal[t] = local[t] >= 0 ? ordGlobal.get(local[t]) : -1;
-                            }
-                            bestMap = asGlobal;
+                int[] regionMap = bestRegionAlignment(pageWords, regionGlobal, pseudo, afterVisual, srcNormsTail);
+                if (regionMap != null
+                        && matchedNonEmptyCount(regionMap, srcNormsTail)
+                                > matchedNonEmptyCount(pageOfSrcTail, srcNormsTail)) {
+                    pageOfSrcTail = regionMap;
+                    int maxG = -1;
+                    for (int v : pageOfSrcTail) {
+                        if (v > maxG) {
+                            maxG = v;
                         }
                     }
-                    if (bestMap != null) {
-                        pageOfSrcTail = bestMap;
-                        if (nextPtrOut != null && nextPtrOut.length > 0) {
-                            int maxG = -1;
-                            for (int v : pageOfSrcTail) {
-                                if (v > maxG) {
-                                    maxG = v;
-                                }
-                            }
-                            nextPtrOut[0] = Math.max(nextPtr1[0], maxG + 1);
-                        }
-                    }
+                    nextPtr1[0] = Math.max(nextPtr1[0], maxG + 1);
                 }
+            }
+
+            // If the AI plan produced MORE matches than the heuristic pipeline (e.g. the box was
+            // wrong but the anchors were right), the plan still wins.
+            if (planMap != null
+                    && matchedNonEmptyCount(planMap, srcNormsTail)
+                            > matchedNonEmptyCount(pageOfSrcTail, srcNormsTail)) {
+                pageOfSrcTail = planMap;
+                nextPtr1[0] = Math.max(nextPtr1[0], planEnd + 1);
             }
         }
-        if (nextPtrOut != null && nextPtrOut.length > 0 && pageOfSrcTail != null) {
-            if (nextPtrOut[0] < nextPtr1[0]) {
-                nextPtrOut[0] = nextPtr1[0];
-            }
+        if (nextPtrOut != null && nextPtrOut.length > 0) {
+            nextPtrOut[0] = Math.max(nextPtrOut[0], nextPtr1[0]);
         }
 
         // Compose: boundary -> source word -> page word.
@@ -1283,6 +1266,193 @@ public class TTSEngine {
             nextPtrOut[0] = ptr;
         }
         return mapped;
+    }
+
+    /**
+     * Resolves the AI highlight plan to an inclusive page word range: every anchor phrase must
+     * appear VERBATIM (after normalization) as a contiguous run of page words. Runs are chained
+     * in order with minimal spread, preferring a chain near {@code preferPtr}. Returns
+     * {@code {firstWordIdx, lastWordIdx}} or {@code null} when the plan cannot be verified on
+     * this page (the caller then falls back to the heuristic alignment).
+     */
+    public static int[] resolveAnchorWordRange(
+            final java.util.List<org.ebookdroid.droids.mupdf.codec.TextWord> pageWords,
+            final String[] anchors,
+            final int preferPtr) {
+        if (pageWords == null || pageWords.isEmpty() || anchors == null || anchors.length == 0) {
+            return null;
+        }
+        final String[] pn = new String[pageWords.size()];
+        for (int i = 0; i < pn.length; i++) {
+            org.ebookdroid.droids.mupdf.codec.TextWord tw = pageWords.get(i);
+            pn[i] = tw != null ? normalizeWord(tw.getWord()) : "";
+        }
+        java.util.ArrayList<java.util.ArrayList<int[]>> occ = new java.util.ArrayList<java.util.ArrayList<int[]>>();
+        int nonEmptyAnchors = 0;
+        for (String a : anchors) {
+            java.util.ArrayList<String> at = new java.util.ArrayList<String>();
+            if (a != null) {
+                for (String w : a.trim().split("\\s+")) {
+                    String nw = normalizeWord(w);
+                    if (!nw.isEmpty()) {
+                        at.add(nw);
+                    }
+                }
+            }
+            if (at.isEmpty()) {
+                continue;
+            }
+            nonEmptyAnchors++;
+            occ.add(findRunOccurrences(pn, at));
+        }
+        if (nonEmptyAnchors == 0) {
+            return null;
+        }
+        // Chain occurrences in increasing order: maximize matched anchors, then minimize the
+        // covered span, then prefer a start near the expected cursor.
+        int[] best = new int[]{-1, -1, 0, Integer.MAX_VALUE}; // start, end, matched, spread
+        long bestScore = Long.MIN_VALUE;
+        int cap = Math.min(occ.size(), 4);
+        for (int c0 = 0; c0 < occ.size(); c0++) {
+            for (int[] first : occ.get(c0)) {
+                int start = first[0], end = first[1], matched = 1;
+                int lastEnd = end;
+                for (int c = c0 + 1; c < cap; c++) {
+                    int[] foundNext = null;
+                    for (int[] cand : occ.get(c)) {
+                        if (cand[0] > lastEnd && (foundNext == null || cand[0] < foundNext[0])) {
+                            foundNext = cand;
+                        }
+                    }
+                    if (foundNext == null) {
+                        continue; // mangled anchor - skip it, keep chaining
+                    }
+                    matched++;
+                    lastEnd = foundNext[1];
+                    end = foundNext[1];
+                }
+                int spread = Math.max(0, end - start);
+                long score = matched * 1_000_000L - spread * 100L
+                        - Math.min(3000L, Math.abs((long) start - (long) Math.max(0, preferPtr)));
+                if (score > bestScore) {
+                    bestScore = score;
+                    best[0] = start;
+                    best[1] = end;
+                    best[2] = matched;
+                    best[3] = spread;
+                }
+            }
+        }
+        // Accept only a verifiable plan: >= 2 anchors confirmed, or every requested anchor.
+        if (best[0] < 0 || (best[2] < 2 && best[2] < nonEmptyAnchors)) {
+            return null;
+        }
+        return new int[]{best[0], best[1]};
+    }
+
+    /** All contiguous page-word runs matching the normalized anchor tokens, as {start,end}. */
+    private static java.util.ArrayList<int[]> findRunOccurrences(final String[] pn, final java.util.List<String> at) {
+        java.util.ArrayList<int[]> out = new java.util.ArrayList<int[]>();
+        final int runLen = at.size();
+        for (int i = 0; i + runLen <= pn.length; i++) {
+            boolean ok = true;
+            for (int j = 0; j < runLen; j++) {
+                if (pn[i + j].isEmpty() || !tokensMatchAtOffset(at.get(j), pn[i + j], j)) {
+                    ok = false;
+                    break;
+                }
+            }
+            if (ok) {
+                out.add(new int[]{i, i + runLen - 1});
+                if (out.size() >= 40) {
+                    break;
+                }
+            }
+        }
+        return out;
+    }
+
+    /**
+     * Best alignment of {@code boundaries} inside a confined region of the page (the AI plan
+     * range or the segment box). Four orders are tried - extraction, visual line order, left
+     * column first, right column first - and the one that matches most tokens wins. Returns
+     * page indices parallel to {@code boundaries} (-1 = unmatched) or null when nothing matched.
+     */
+    static int[] bestRegionAlignment(
+            final java.util.List<org.ebookdroid.droids.mupdf.codec.TextWord> pageWords,
+            final java.util.List<Integer> regionGlobal,
+            final java.util.List<EdgeTtsClient.WordBoundary> boundaries,
+            final boolean afterVisual,
+            final String[] norms) {
+        if (regionGlobal == null || regionGlobal.size() < 2 || boundaries == null || boundaries.isEmpty()) {
+            return null;
+        }
+        float minX = Float.MAX_VALUE, maxX = -Float.MAX_VALUE;
+        for (int gi : regionGlobal) {
+            org.ebookdroid.droids.mupdf.codec.TextWord tw = pageWords.get(gi);
+            float cx = (tw.left + tw.right) / 2f;
+            minX = Math.min(minX, cx);
+            maxX = Math.max(maxX, cx);
+        }
+        final float xmid = (minX + maxX) / 2f;
+        int[] bestMap = null;
+        int bestMatched = -1;
+        for (int order = 0; order < 4; order++) {
+            final java.util.ArrayList<Integer> ordGlobal = new java.util.ArrayList<Integer>();
+            final java.util.ArrayList<org.ebookdroid.droids.mupdf.codec.TextWord> ordWords =
+                    new java.util.ArrayList<org.ebookdroid.droids.mupdf.codec.TextWord>();
+            if (order == 0) {
+                ordGlobal.addAll(regionGlobal);
+            } else if (order == 1) {
+                java.util.ArrayList<Integer> sorted = new java.util.ArrayList<Integer>(regionGlobal);
+                java.util.Collections.sort(sorted, new java.util.Comparator<Integer>() {
+                    @Override
+                    public int compare(Integer a, Integer b) {
+                        org.ebookdroid.droids.mupdf.codec.TextWord wa = pageWords.get(a);
+                        org.ebookdroid.droids.mupdf.codec.TextWord wb = pageWords.get(b);
+                        long la = Math.round(wa.top * 60.0);
+                        long lb = Math.round(wb.top * 60.0);
+                        if (la != lb) {
+                            return Long.compare(la, lb);
+                        }
+                        return Float.compare(wa.left, wb.left);
+                    }
+                });
+                ordGlobal.addAll(sorted);
+            } else {
+                java.util.ArrayList<Integer> first = new java.util.ArrayList<Integer>();
+                java.util.ArrayList<Integer> second = new java.util.ArrayList<Integer>();
+                for (int gi : regionGlobal) {
+                    org.ebookdroid.droids.mupdf.codec.TextWord tw = pageWords.get(gi);
+                    if ((tw.left + tw.right) / 2f < xmid) {
+                        first.add(gi);
+                    } else {
+                        second.add(gi);
+                    }
+                }
+                if (order == 3) {
+                    java.util.ArrayList<Integer> tmp = first;
+                    first = second;
+                    second = tmp;
+                }
+                ordGlobal.addAll(first);
+                ordGlobal.addAll(second);
+            }
+            for (int gi : ordGlobal) {
+                ordWords.add(pageWords.get(gi));
+            }
+            int[] local = preAlignSegmentBoundaries(ordWords, boundaries, 0, afterVisual, null);
+            int candMatched = matchedNonEmptyCount(local, norms);
+            if (candMatched > bestMatched) {
+                bestMatched = candMatched;
+                int[] asGlobal = new int[local.length];
+                for (int t = 0; t < local.length; t++) {
+                    asGlobal[t] = local[t] >= 0 ? ordGlobal.get(local[t]) : -1;
+                }
+                bestMap = asGlobal;
+            }
+        }
+        return bestMatched > 0 ? bestMap : null;
     }
 
     /** Normalized words of a boundary list ("" for null/empty-norm tokens). */
