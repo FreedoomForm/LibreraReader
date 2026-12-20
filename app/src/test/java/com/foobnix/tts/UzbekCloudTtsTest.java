@@ -48,7 +48,8 @@ public class UzbekCloudTtsTest {
                 UzbekTranslit.cyrillicToLatin("Математика фанидан масалалар тўплами"));
         assertEquals("Oʻzbekiston Respublikasi",
                 UzbekTranslit.cyrillicToLatin("Ўзбекистон Республикаси"));
-        assertEquals("moʻjiza", UzbekTranslit.cyrillicToLatin("мўъжиза"));
+        // ъ (tutuq belgisi) maps to the apostrophe, like in "ma'lumot"
+        assertEquals("moʻ'jiza", UzbekTranslit.cyrillicToLatin("мўъжиза"));
         assertEquals("Toshkent shahri", UzbekTranslit.cyrillicToLatin("Тошкент шаҳри"));
         assertEquals("muallim", UzbekTranslit.cyrillicToLatin("муаллим"));
         assertEquals("GʻALLA", UzbekTranslit.cyrillicToLatin("ҒАЛЛА"));
