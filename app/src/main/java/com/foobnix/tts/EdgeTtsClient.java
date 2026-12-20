@@ -204,7 +204,7 @@ public final class EdgeTtsClient {
     }
 
     public static SynthesisResult synthesize(
-            final String text,
+            String text,
             final String voiceName,
             final String languageCode,
             final float speed,
@@ -217,6 +217,13 @@ public final class EdgeTtsClient {
         }
         if (cancel != null && cancel.isCancelled()) {
             throw new IOException("Cancelled");
+        }
+        // The Uzbek neural voices (uz-UZ-...) are trained on the Latin script:
+        // transliterate Uzbek Cyrillic before synthesis so the pronunciation is
+        // right. The mapping is letter-by-letter, so the word count - and with
+        // it the word-boundary sync - stays unchanged.
+        if (wantsUzbekLatin(voiceName, languageCode, text)) {
+            text = UzbekTranslit.cyrillicToLatin(text);
         }
         final String resolvedLang = resolveSsmlXmlLang(voiceName, languageCode, text);
         final String primaryCacheKey = TtsPageDiskCache.buildEdgeAudioKey(
@@ -891,6 +898,11 @@ public final class EdgeTtsClient {
             return configuredVoice.trim();
         }
         String detectedLang = normalizeLang(languageCode);
+        // Uzbek text evidence wins: a book may carry another language tag while
+        // its text is Uzbek (Cyrillic or Latin).
+        if (!"uz".equals(detectedLang) && "uz".equals(detectLanguageFromText(sampleText))) {
+            detectedLang = "uz";
+        }
         if (detectedLang.isEmpty()) {
             detectedLang = detectLanguageFromText(sampleText);
         }
@@ -903,6 +915,7 @@ public final class EdgeTtsClient {
             }
         }
         switch (detectedLang) {
+            case "uz": return "uz-UZ-SardorNeural";
             case "ru": return "ru-RU-DmitryNeural";
             case "uk": return "uk-UA-OstapNeural";
             case "de": return "de-DE-ConradNeural";
@@ -920,6 +933,17 @@ public final class EdgeTtsClient {
             case "ko": return "ko-KR-SunHiNeural";
             default: return "en-US-AndrewMultilingualNeural";
         }
+    }
+
+    /** True when the synthesis should use the Uzbek Latin script. */
+    private static boolean wantsUzbekLatin(final String voiceName, final String languageCode, final String text) {
+        if (voiceName != null && voiceName.startsWith("uz-UZ")) {
+            return true;
+        }
+        if (languageCode != null && "uz".equals(normalizeLang(languageCode))) {
+            return true;
+        }
+        return "uz".equals(detectLanguageFromText(text));
     }
 
     private static String normalizeLang(String lang) {
@@ -955,6 +979,7 @@ public final class EdgeTtsClient {
                 case "zh": return "zh-CN";
                 case "ja": return "ja-JP";
                 case "ko": return "ko-KR";
+                case "uz": return "uz-UZ";
             }
         }
         // 2. For non-Multilingual voices (e.g. "ru-RU-DmitryNeural", "de-DE-ConradNeural"), use the voice's own locale.
@@ -978,13 +1003,15 @@ public final class EdgeTtsClient {
             case "zh": return "zh-CN";
             case "ar": return "ar-EG";
             case "he": return "he-IL";
+            case "uz": return "uz-UZ";
             default: return "en-US";
         }
     }
 
-    private static String detectLanguageFromText(String text) {
+    static String detectLanguageFromText(String text) {
         if (text == null || text.isEmpty()) return "en";
         int cyr = 0, ukr = 0, cjk = 0, jp = 0, ko = 0, ar = 0, he = 0, latin = 0;
+        int uzStrong = 0, uzWeak = 0, uzLatin = 0, rus = 0;
         int limit = Math.min(text.length(), 1500);
         for (int i = 0; i < limit; i++) {
             char c = text.charAt(i);
@@ -992,6 +1019,14 @@ public final class EdgeTtsClient {
                 cyr++;
                 if (c == 'і' || c == 'І' || c == 'ї' || c == 'Ї' || c == 'є' || c == 'Є' || c == 'ґ' || c == 'Ґ') {
                     ukr++;
+                }
+                char cl = Character.toLowerCase(c);
+                if (cl == 'ғ' || cl == 'ҳ' || cl == 'қ') {
+                    uzStrong++;
+                } else if (cl == 'ў') {
+                    uzWeak++;
+                } else if (cl == 'ы' || cl == 'э') {
+                    rus++;
                 }
             } else if ((c >= '\u3040' && c <= '\u30FF')) {
                 jp++;
@@ -1005,8 +1040,20 @@ public final class EdgeTtsClient {
                 he++;
             } else if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')) {
                 latin++;
+                if ((c == 'o' || c == 'O' || c == 'g' || c == 'G') && i + 1 < limit) {
+                    char nx = text.charAt(i + 1);
+                    if (nx == '\u02BB' || nx == '\u02BC' || nx == '\'') {
+                        uzLatin++;
+                    }
+                }
             }
         }
+        // Uzbek: Cyrillic (ў ғ ҳ қ) or Latin (oʻ/gʻ) - before the generic Cyrillic rule.
+        // ғ ҳ қ never occur in Russian/Ukrainian/Belarusian texts; ў also exists in
+        // Belarusian, so it only counts when ы/і are absent.
+        if (uzStrong >= 2 || (uzStrong >= 1 && cyr > 4)) return "uz";
+        if (uzWeak >= 2 && rus == 0 && ukr == 0 && cyr > 4) return "uz";
+        if (uzLatin >= 2) return "uz";
         if (cyr > latin && cyr > 4) return ukr >= 2 ? "uk" : "ru";
         if (jp > 3) return "ja";
         if (ko > 3) return "ko";

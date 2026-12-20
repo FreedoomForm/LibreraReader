@@ -157,7 +157,7 @@ jobs:
       - name: Build APK (fdroid flavor, release-optimized R8) + TTS/VoiceFilter unit tests
         run: |
           chmod +x gradlew
-          ./gradlew :app:testFdroidDebugUnitTest --tests "com.foobnix.tts.TtsMarkerAndVoiceFilterTest" --tests "com.foobnix.pdf.info.TocFromTextParserTest" --tests "com.foobnix.pdf.info.BookmarksPageFilterTest" --no-daemon --stacktrace 2>&1 | tee -a gradle-build.log
+          ./gradlew :app:testFdroidDebugUnitTest --tests "com.foobnix.tts.TtsMarkerAndVoiceFilterTest" --tests "com.foobnix.pdf.info.TocFromTextParserTest" --tests "com.foobnix.pdf.info.BookmarksPageFilterTest" --tests "com.foobnix.tts.UzbekCloudTtsTest" --no-daemon --stacktrace 2>&1 | tee -a gradle-build.log
           test "${PIPESTATUS[0]}" -eq 0
           ./gradlew :app:assembleFdroidRelease --no-daemon --stacktrace 2>&1 | tee -a gradle-build.log
           test "${PIPESTATUS[0]}" -eq 0
