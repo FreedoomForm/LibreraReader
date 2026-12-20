@@ -1083,7 +1083,7 @@ public class VerticalModeController extends DocumentController {
                 }
                 if (outline.isEmpty()) {
                     outline = new ArrayList<OutlineLinkWrapper>(
-                            OutlineHelper.buildSyntheticOutline(this));
+                            OutlineHelper.buildSyntheticOutline(VerticalModeController.this));
                 }
 
                 CacheZipUtils.savaJavaCache(outline, getCurrentBook());
