@@ -24,6 +24,7 @@ import com.foobnix.pdf.info.ExtUtils;
 import com.foobnix.pdf.info.PageUrl;
 import com.foobnix.pdf.info.model.AnnotationType;
 import com.foobnix.pdf.info.model.BookCSS;
+import com.foobnix.pdf.info.OutlineHelper;
 import com.foobnix.pdf.info.model.OutlineLinkWrapper;
 import com.foobnix.pdf.info.wrapper.DocumentController;
 import com.foobnix.pdf.search.activity.msg.InvalidateMessage;
@@ -621,7 +622,9 @@ public abstract class HorizontalModeController extends DocumentController {
 
         if (outline == null) {
             outline = (ArrayList<OutlineLinkWrapper>) CacheZipUtils.loadJavaCache(getCurrentBook());
-            if (outline != null) {
+            // An empty cached outline (books without PDF bookmarks) must be rebuilt:
+            // the contents dialog may fill it from the printed Contents pages.
+            if (outline != null && !outline.isEmpty()) {
                 outlineResonse.onResultRecive(outline);
                 return;
             }
@@ -654,6 +657,11 @@ public abstract class HorizontalModeController extends DocumentController {
                                         new OutlineLinkWrapper(ol.getTitle(), "#" + page, ol.getLevel(), ol.linkUri));
                             }
                         }
+                    }
+
+                    if (outline.isEmpty()) {
+                        outline = new ArrayList<OutlineLinkWrapper>(
+                                OutlineHelper.buildSyntheticOutline(codeDocument, codeDocument.getPageCount()));
                     }
 
                     CacheZipUtils.savaJavaCache(outline, getCurrentBook());

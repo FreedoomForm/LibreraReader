@@ -3373,6 +3373,7 @@ public class DragingDialogs {
                 final ListView contentList = view.findViewById(R.id.contentList);
                 contentList.setSelector(android.R.color.transparent);
                 contentList.setVerticalScrollBarEnabled(false);
+                contentList.setEmptyView(view.findViewById(R.id.contentEmptyText));
 
                 final Runnable showOutline = new Runnable() {
                     @Override public void run() {

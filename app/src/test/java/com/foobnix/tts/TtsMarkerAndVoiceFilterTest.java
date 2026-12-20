@@ -11,9 +11,11 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 
+import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 /**
@@ -55,6 +57,47 @@ public class TtsMarkerAndVoiceFilterTest {
         assertEquals(6, matchedIdx[0]);
         assertTrue("Expected slice to start from 'the look-out...': " + sliced,
                 sliced.startsWith("the look-out at Notre-Dame"));
+    }
+
+    @Test
+    public void sentenceWashStopsAtSentencePunctuation() {
+        // one word per line so every spanned word becomes its own wash rect
+        String[] toks = {"This", "is", "one", "sentence", ".", "And", "this", "is", "another", "."};
+        List<TextWord> words = new ArrayList<TextWord>();
+        for (int i = 0; i < toks.length; i++) {
+            float y = 0.10f + i * 0.05f;
+            words.add(word(toks[i], 0.10f, y, 0.20f, y + 0.03f));
+        }
+        List<RectF> rects = TTSEngine.computeSentenceLineRects(words, 2);
+        assertEquals("only the first sentence is washed: " + rects.size(), 5, rects.size());
+    }
+
+    @Test
+    public void sentenceWashIsClampedWhenPunctuationIsMissing() {
+        // 60 unpunctuated words (a scan's text layer), 8 per line: without the
+        // clamp the +/-45-word window washes every line of the page
+        List<TextWord> words = new ArrayList<TextWord>();
+        for (int i = 0; i < 60; i++) {
+            float x = 0.05f + (i % 8) * 0.11f;
+            float y = 0.02f + (i / 8) * 0.06f;
+            words.add(word("w" + i, x, y, x + 0.10f, y + 0.04f));
+        }
+        List<RectF> rects = TTSEngine.computeSentenceLineRects(words, 30);
+        assertTrue("wash must stay within a sentence's worth of lines: " + rects.size(),
+                rects.size() >= 2 && rects.size() <= 6);
+    }
+
+    @Test
+    public void sentenceWashStopsAtParagraphGaps() {
+        List<TextWord> words = new ArrayList<TextWord>();
+        for (int i = 0; i < 20; i++) {
+            // a full-line gap separates word 9 from word 10: two paragraphs
+            float y = i < 10 ? 0.10f + i * 0.02f : 0.50f + (i - 10) * 0.02f;
+            words.add(word("w" + i, 0.10f, y, 0.20f, y + 0.015f));
+        }
+        List<RectF> rects = TTSEngine.computeSentenceLineRects(words, 12);
+        assertEquals("the wash must not leak into the previous paragraph: " + rects.size(),
+                10, rects.size());
     }
 
     @Test
@@ -2614,122 +2657,223 @@ public class TtsMarkerAndVoiceFilterTest {
         assertTrue("zai prompt needs glued-word repair rule", zai[0].contains("GLUED-WORD REPAIR"));
         assertTrue("zai prompt needs formula completeness rule", zai[0].contains("EVERY FORMULA MUST BE SPOKEN"));
         assertTrue("zai prompt needs completeness guarantee", zai[0].contains("COMPLETENESS GUARANTEE"));
+        assertTrue("gemma prompt needs highlight-anchor rule", gemma.contains("HIGHLIGHT ANCHORS"));
+        assertTrue("zai prompt needs highlight-anchor rule", zai[0].contains("HIGHLIGHT ANCHORS"));
+        assertTrue("gemma schema needs hl field", gemma.contains("\"hl\":["));
+    }
+
+    private static EdgeTtsClient.WordBoundary wb(String w) {
+        return new EdgeTtsClient.WordBoundary(0L, 60L, w);
+    }
+
+    private static TextWord tw(String w, float left, float top) {
+        return word(w, left, top, left + 0.09f, top + 0.04f);
     }
 
     @Test
-    public void classifySyntheticBoundaries_marksExpansionPhrasesAndSpokenNumbersSynthetic() {
-        // Symbol/unit expansion ("≥" -> "больше или равно", "м" -> "метров") and spoken numbers
-        // ("1905" -> "тысяча девятьсот пятом") must classify as SYNTHETIC - they may never be
-        // text-matched against printed page words (2026-12-19 highlight drift fix).
-        String source = "Пусть x ≥ 5 м. Тогда скорость растёт.";
-        List<EdgeTtsClient.WordBoundary> boundaries = Arrays.asList(
-                new EdgeTtsClient.WordBoundary(0L, 80L, "Пусть"),
-                new EdgeTtsClient.WordBoundary(90L, 60L, "x"),
-                new EdgeTtsClient.WordBoundary(160L, 120L, "больше"),
-                new EdgeTtsClient.WordBoundary(290L, 90L, "или"),
-                new EdgeTtsClient.WordBoundary(390L, 120L, "равно"),
-                new EdgeTtsClient.WordBoundary(520L, 80L, "5"),
-                new EdgeTtsClient.WordBoundary(610L, 140L, "метров"),
-                new EdgeTtsClient.WordBoundary(760L, 130L, "Тогда"),
-                new EdgeTtsClient.WordBoundary(900L, 150L, "скорость"),
-                new EdgeTtsClient.WordBoundary(1060L, 130L, "растёт"));
-        boolean[] syn = TTSEngine.classifySyntheticBoundaries(source, boundaries);
-        assertFalse("source word 'Пусть' must stay trusted", syn[0]);
-        assertFalse("source word 'x' must stay trusted", syn[1]);
-        assertTrue("'больше' is expansion-injected", syn[2]);
-        assertTrue("'или' is expansion-injected", syn[3]);
-        assertTrue("'равно' is expansion-injected", syn[4]);
-        assertFalse("spoken '5' derives from printed '5'", syn[5]);
-        assertTrue("'метров' is unit expansion of 'м'", syn[6]);
-        assertFalse("prose word 'Тогда' must stay trusted", syn[7]);
-        assertFalse("prose word 'скорость' must stay trusted", syn[8]);
-        assertFalse("prose word 'растёт' must stay trusted", syn[9]);
+    public void expansionTokensAttachToTheirSourceWordNotToPrintedLookalikes() {
+        // Drift fix v2 (provenance mapping): expansion-injected spoken words ("больше или
+        // равно" for "≥", "метров" for "м", spoken number words for "1905") must attach to
+        // the SOURCE word that spawned them (parent-attach, no consume) - never text-match
+        // against printed words on the page.
+        List<String> srcRaw = Arrays.asList("Пусть", "x", "≥", "5", "м");
+        List<EdgeTtsClient.WordBoundary> spokens = Arrays.asList(
+                wb("Пусть"), wb("x"),
+                wb("больше"), wb("или"), wb("равно"),
+                wb("5"), wb("метров"));
+        int[] srcIdx = TTSEngine.mapBoundariesToSourceWords(srcRaw, spokens);
+        // big/or/equals all ride the symbol source word "≥" (idx 2); "5" lands on 3;
+        // "metres" rides the unit source word "м" (idx 4). Parent words are NOT consumed.
+        assertArrayEquals(new int[]{0, 1, 2, 2, 2, 3, 4}, srcIdx);
 
-        // Spoken number words for "1905" are synthetic; surrounding words are not.
-        boolean[] synNum = TTSEngine.classifySyntheticBoundaries("В 1905 году",
-                Arrays.asList(
-                        new EdgeTtsClient.WordBoundary(0L, 60L, "В"),
-                        new EdgeTtsClient.WordBoundary(80L, 120L, "тысяча"),
-                        new EdgeTtsClient.WordBoundary(220L, 120L, "девятьсот"),
-                        new EdgeTtsClient.WordBoundary(360L, 120L, "пятом"),
-                        new EdgeTtsClient.WordBoundary(500L, 130L, "году")));
-        assertFalse(synNum[0]);
-        assertTrue("spoken number words must be synthetic", synNum[1]);
-        assertTrue(synNum[2]);
-        assertTrue(synNum[3]);
-        assertFalse("'году' must stay trusted", synNum[4]);
+        List<String> src2 = Arrays.asList("В", "1905", "году");
+        List<EdgeTtsClient.WordBoundary> spoken2 = Arrays.asList(
+                wb("В"), wb("тысяча"), wb("девятьсот"), wb("пятом"), wb("году"));
+        assertArrayEquals(new int[]{0, 1, 1, 1, 2}, TTSEngine.mapBoundariesToSourceWords(src2, spoken2));
 
-        // Decimal normalisation ("5.0" printed -> "5" spoken) must NOT become synthetic.
-        boolean[] synDec = TTSEngine.classifySyntheticBoundaries("длина 5.0 метр",
-                Arrays.asList(
-                        new EdgeTtsClient.WordBoundary(0L, 80L, "длина"),
-                        new EdgeTtsClient.WordBoundary(100L, 80L, "5"),
-                        new EdgeTtsClient.WordBoundary(200L, 120L, "метр")));
-        assertFalse(synDec[0]);
-        assertFalse("spoken '5' from printed '5.0' must stay trusted", synDec[1]);
-        assertFalse(synDec[2]);
+        // Decimal token spoken as several number words collapses to its one source word.
+        List<String> src3 = Arrays.asList("Точность", "5.0", "мм");
+        List<EdgeTtsClient.WordBoundary> spoken3 = Arrays.asList(
+                wb("Точность"), wb("5"), wb("ноль"), wb("миллиметров"));
+        assertArrayEquals(new int[]{0, 1, 1, 2}, TTSEngine.mapBoundariesToSourceWords(src3, spoken3));
     }
 
     @Test
-    public void preAlignSegmentBoundaries_withSyntheticVeto_keepsHighlightOnSpokenLineDespiteDecoyWordsBelow() {
-        // The 2026-12-19 bug: expansion words ("больше или равно") false-matched identical
-        // printed words further down the page and raced the highlight cursor forward, so the
-        // app read the top of the page while highlighting words at the bottom.
-        List<TextWord> pageWords = new ArrayList<TextWord>();
-        // Line 1 (indices 0..8): "Пусть x ≥ 5 м Тогда скорость растёт быстро"
-        String[] line1 = new String[]{
-                "Пусть", "x", "≥", "5", "м", "Тогда", "скорость", "растёт", "быстро"
-        };
-        for (int i = 0; i < line1.length; i++) {
-            pageWords.add(word(line1[i], 0.10f + (i % 5) * 0.15f, 0.12f + (i / 5) * 0.05f,
-                    0.20f + (i % 5) * 0.15f, 0.16f + (i / 5) * 0.05f));
+    public void aiHighlightPlanLocatesVerbatimAnchorsOnPage() {
+        List<TextWord> page = new ArrayList<TextWord>(Arrays.asList(
+                tw("Пусть", 0.05f, 0.10f), tw("x", 0.20f, 0.10f), tw("≥", 0.30f, 0.10f),
+                tw("5", 0.40f, 0.10f), tw("м", 0.50f, 0.10f),
+                tw("Тогда", 0.05f, 0.16f), tw("скорость", 0.20f, 0.16f), tw("растёт", 0.40f, 0.16f),
+                tw("быстро", 0.60f, 0.16f),
+                tw("Упражнения", 0.05f, 0.30f), tw("и", 0.25f, 0.30f), tw("задания", 0.32f, 0.30f),
+                tw("для", 0.50f, 0.30f), tw("дома", 0.60f, 0.30f)));
+
+        // verbatim first + last phrase -> full segment range
+        int[] range = TTSEngine.resolveAnchorWordRange(page,
+                new String[]{"Пусть x", "для дома"}, 0);
+        assertNotNull(range);
+        assertArrayEquals(new int[]{0, 13}, range);
+
+        // repeated phrase: the occurrence nearest the expected cursor wins
+        List<TextWord> page2 = new ArrayList<TextWord>(Arrays.asList(
+                tw("В", 0.05f, 0.10f), tw("1905", 0.15f, 0.10f), tw("году", 0.30f, 0.10f),
+                tw("опубликовал", 0.05f, 0.16f), tw("статью", 0.25f, 0.16f),
+                tw("В", 0.05f, 0.22f), tw("1905", 0.15f, 0.22f), tw("году", 0.30f, 0.22f)));
+        int[] range2 = TTSEngine.resolveAnchorWordRange(page2,
+                new String[]{"В 1905 году"}, 7);
+        assertNotNull(range2);
+        assertArrayEquals(new int[]{5, 7}, range2);
+
+        // a mangled anchor is unverifiable -> null (heuristics take over)
+        assertNull(TTSEngine.resolveAnchorWordRange(page,
+                new String[]{"абракадабра"}, 0));
+        assertNull(TTSEngine.resolveAnchorWordRange(page,
+                new String[]{"Пусть x", "абракадабра"}, 0));
+    }
+
+    @Test
+    public void aiHighlightPlanOverridesBadCursorOnInterleavedColumns() {
+        // Same two-column homework block as the region test, but with NO box and a WRONG cursor:
+        // the verbatim anchors alone must steer the highlight (model quotes are extraction-order
+        // contiguous, so "Решите Запишите" is the printed opening of the block).
+        List<TextWord> page = new ArrayList<TextWord>();
+        String[] left = new String[]{"Решите", "уравнение", "хорошо", "запомните"};
+        String[] right = new String[]{"Запишите", "ответ", "сдача", "проверьте"};
+        for (int i = 0; i < 4; i++) {
+            page.add(tw(left[i], 0.06f, 0.10f + i * 0.06f));
+            page.add(tw(right[i], 0.56f, 0.10f + i * 0.06f));
         }
-        // Decoy line 2 (indices 9..11): printed words identical to the EXPANSION phrases!
-        String[] decoys = new String[]{"больше", "или", "равно"};
-        for (int i = 0; i < decoys.length; i++) {
-            pageWords.add(word(decoys[i], 0.10f + i * 0.15f, 0.55f, 0.20f + i * 0.15f, 0.60f));
+        List<EdgeTtsClient.WordBoundary> spokens = new ArrayList<EdgeTtsClient.WordBoundary>();
+        for (String w : left) {
+            spokens.add(wb(w));
         }
+        for (String w : right) {
+            spokens.add(wb(w));
+        }
+        String source = "Решите уравнение хорошо запомните Запишите ответ сдача проверьте";
+        int[] mapped = TTSEngine.mapSegmentBoundariesToPage(
+                page, spokens, source, 100, false, null, 0, null,
+                new String[]{"Решите Запишите", "запомните проверьте"});
+        assertArrayEquals(new int[]{0, 2, 4, 6, 1, 3, 5, 7}, mapped);
+    }
 
-        // Expanded spoken stream for source "Пусть x ≥ 5 м. Тогда скорость растёт быстро."
-        String source = "Пусть x ≥ 5 м. Тогда скорость растёт быстро.";
-        List<EdgeTtsClient.WordBoundary> boundaries = Arrays.asList(
-                new EdgeTtsClient.WordBoundary(0L, 80L, "Пусть"),
-                new EdgeTtsClient.WordBoundary(90L, 60L, "x"),
-                new EdgeTtsClient.WordBoundary(160L, 120L, "больше"),
-                new EdgeTtsClient.WordBoundary(290L, 90L, "или"),
-                new EdgeTtsClient.WordBoundary(390L, 120L, "равно"),
-                new EdgeTtsClient.WordBoundary(520L, 80L, "5"),
-                new EdgeTtsClient.WordBoundary(610L, 140L, "метров"),
-                new EdgeTtsClient.WordBoundary(760L, 130L, "Тогда"),
-                new EdgeTtsClient.WordBoundary(900L, 150L, "скорость"),
-                new EdgeTtsClient.WordBoundary(1060L, 130L, "растёт"),
-                new EdgeTtsClient.WordBoundary(1200L, 140L, "быстро"));
+    @Test
+    public void mangledAnchorsFallBackToHeuristicRecovery() {
+        // Unverifiable AI plan must never make things worse: the gap scenario still heals
+        // through the heuristic recovery.
+        List<TextWord> page = new ArrayList<TextWord>();
+        for (int i = 0; i < 10; i++) {
+            page.add(tw("Абзац" + (i + 1), 0.05f + (i % 5) * 0.18f, 0.05f + (i / 5) * 0.05f));
+        }
+        for (int i = 0; i < 20; i++) {
+            page.add(tw("лишнее" + (i + 1), 0.05f + (i % 5) * 0.18f, 0.20f + (i / 5) * 0.04f));
+        }
+        for (int i = 0; i < 5; i++) {
+            page.add(tw(Arrays.asList("Упражнения", "и", "задания", "для", "дома").get(i),
+                    0.05f + i * 0.18f, 0.60f));
+        }
+        List<EdgeTtsClient.WordBoundary> spokens = Arrays.asList(
+                wb("Упражнения"), wb("и"), wb("задания"), wb("для"), wb("дома"));
+        int[] mapped = TTSEngine.mapSegmentBoundariesToPage(
+                page, spokens, "Упражнения и задания для дома", 10, false, null, 0, null,
+                new String[]{"абракадабра", "фываpro"});
+        assertArrayEquals(new int[]{30, 31, 32, 33, 34}, mapped);
+    }
 
-        boolean[] synthetic = TTSEngine.classifySyntheticBoundaries(source, boundaries);
-        int[] nextPtr = new int[]{0};
-        int[] aligned = TTSEngine.preAlignSegmentBoundaries(
-                pageWords, boundaries, 0, false, nextPtr, synthetic);
+    @Test
+    public void alignmentRecoversAcrossLargeGapsAndOvershotCursor() {
+        // Section-2 death scenario A: the model did not speak printed filler text between the
+        // continuous-text section and the "homework" section, so the section words are 20 page
+        // words ahead of the cursor - far beyond the 14-word resync window. Without recovery
+        // every boundary maps to -1 and the highlight freezes ("works on top, dies below").
+        List<TextWord> page = new ArrayList<TextWord>();
+        for (int i = 0; i < 10; i++) {
+            page.add(tw("Абзац" + (i + 1), 0.05f + (i % 5) * 0.18f, 0.05f + (i / 5) * 0.05f));
+        }
+        for (int i = 0; i < 20; i++) {
+            page.add(tw("лишнее" + (i + 1), 0.05f + (i % 5) * 0.18f, 0.20f + (i / 5) * 0.04f));
+        }
+        for (int i = 0; i < 5; i++) {
+            page.add(tw(Arrays.asList("Упражнения", "и", "задания", "для", "дома").get(i),
+                    0.05f + i * 0.18f, 0.60f));
+        }
+        List<EdgeTtsClient.WordBoundary> spokens = Arrays.asList(
+                wb("Упражнения"), wb("и"), wb("задания"), wb("для"), wb("дома"));
+        String source = "Упражнения и задания для дома";
 
-        assertEquals(0, aligned[0]);   // "Пусть"
-        assertEquals(1, aligned[1]);   // "x"
-        assertEquals(-1, aligned[2]);  // "больше" must NOT jump to the decoy at index 9!
-        assertEquals(-1, aligned[3]);  // "или"
-        assertEquals(-1, aligned[4]);  // "равно"
-        assertEquals(3, aligned[5]);   // "5" -> printed "5" (index 3), highlight stays on line 1
-        assertEquals(-1, aligned[6]);  // "метров" (unit expansion of "м")
-        assertEquals(5, aligned[7]);   // "Тогда"
-        assertEquals(6, aligned[8]);   // "скорость"
-        assertEquals(7, aligned[9]);   // "растёт"
-        assertEquals(8, aligned[10]);  // "быстро"
+        // cursor sits right after section 1 (word 10): the section words are 20 words further
+        int[] mapped = TTSEngine.mapSegmentBoundariesToPage(page, spokens, source, 10, false, null);
+        assertArrayEquals(new int[]{30, 31, 32, 33, 34}, mapped);
 
-        int prevIdx = -1;
-        for (int idx : aligned) {
-            if (idx >= 0) {
-                assertTrue("Highlight index must increase monotonically", idx > prevIdx);
-                assertTrue("Must NEVER highlight the decoy line while line 1 is spoken", idx < 9);
-                prevIdx = idx;
+        // cursor overshot PAST the section (trap word raced it forward): must snap back
+        int[] mapped2 = TTSEngine.mapSegmentBoundariesToPage(page, spokens, source, 45, false, null);
+        assertArrayEquals(new int[]{30, 31, 32, 33, 34}, mapped2);
+    }
+
+    @Test
+    public void regionColumnSplitAlignsInterleavedTwoColumnSection() {
+        // Section-2 death scenario B: the homework section is two-column; mupdf extraction
+        // interleaves the columns (L1 R1 L2 R2 ...) while the speech reads them column by
+        // column (L1 L2 ... R1 R2 ...). Cursor-based monotonic alignment freezes after the
+        // left column; the segment-box region tier must recover in column-split order.
+        List<TextWord> page = new ArrayList<TextWord>();
+        String[] left = new String[]{"Решите", "уравнение", "хорошо", "запомните"};
+        String[] right = new String[]{"Запишите", "ответ", "сдача", "проверьте"};
+        for (int i = 0; i < 4; i++) {
+            page.add(tw(left[i], 0.06f, 0.10f + i * 0.06f));   // left column  (global 0,2,4,6)
+            page.add(tw(right[i], 0.56f, 0.10f + i * 0.06f));  // right column (global 1,3,5,7)
+        }
+        // NOTE: unit tests stub the RectF constructor (returnDefaultValues=true) - assign fields!
+        android.graphics.RectF bothCols = new android.graphics.RectF();
+        bothCols.left = 0.02f;
+        bothCols.top = 0.05f;
+        bothCols.right = 0.98f;
+        bothCols.bottom = 0.40f;
+        // speech reads the whole section left column first, then right column
+        List<EdgeTtsClient.WordBoundary> spokens = new ArrayList<EdgeTtsClient.WordBoundary>();
+        for (String w : left) {
+            spokens.add(wb(w));
+        }
+        for (String w : right) {
+            spokens.add(wb(w));
+        }
+        String source = "Решите уравнение хорошо запомните Запишите ответ сдача проверьте";
+        int[] mapped = TTSEngine.mapSegmentBoundariesToPage(
+                page, spokens, source, 0, false, null, 0, bothCols);
+        assertArrayEquals(new int[]{0, 2, 4, 6, 1, 3, 5, 7}, mapped);
+        // the highlight must never freeze: every spoken word lands on its own box
+        for (int v : mapped) {
+            assertTrue("unmapped spoken word in two-column section", v >= 0);
+        }
+    }
+
+    @Test
+    public void provenanceMappingKeepsHighlightOnFormulaAwayFromLookalikes() {
+        // End-to-end: "Пусть x ≥ 5 м" is spoken with ALL expansions injected while the page
+        // contains printed lookalikes ("или", "равно", "метров") further down. The highlight
+        // must stay on the formula's own boxes and never race onto those lookalikes.
+        List<TextWord> words = new ArrayList<TextWord>(Arrays.asList(
+                tw("Пусть", 0.10f, 0.12f), tw("x", 0.25f, 0.12f), tw("≥", 0.40f, 0.12f),
+                tw("5", 0.55f, 0.12f), tw("м", 0.70f, 0.12f),
+                tw("или", 0.10f, 0.55f), tw("равно", 0.25f, 0.55f), tw("метров", 0.40f, 0.55f),
+                tw("году", 0.55f, 0.55f)));
+        List<EdgeTtsClient.WordBoundary> spokens = Arrays.asList(
+                wb("Пусть"), wb("x"),
+                wb("больше"), wb("или"), wb("равно"),
+                wb("5"), wb("метров"));
+        int[] mapped = TTSEngine.mapSegmentBoundariesToPage(
+                words, spokens, "Пусть x ≥ 5 м", 0, false, null);
+        // "больше/или/равно" ride the "≥" box (2) and "метров" rides the "м" box (4):
+        // injected words follow their source word instead of hitting printed lookalikes 5..7.
+        assertArrayEquals(new int[]{0, 1, 2, 2, 2, 3, 4}, mapped);
+        int last = -1;
+        for (int v : mapped) {
+            if (v >= 0) {
+                assertTrue("cursor jumped onto a lookalike box: " + v, v <= 4);
+                assertTrue("cursor went backwards", v >= last);
+                last = v;
             }
         }
-        assertEquals(9, nextPtr[0]);
     }
+
 }

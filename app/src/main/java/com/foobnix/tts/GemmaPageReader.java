@@ -1272,6 +1272,14 @@ public final class GemmaPageReader {
         public final String voice;
         /** Per-speaker timbre override; {@link VoiceFilterEngine.Params#NEUTRAL} = page default filter. */
         public final VoiceFilterEngine.Params voiceFilter;
+        /** AI highlight plan: 2-4 SHORT phrases copied verbatim from the printed page (the
+         *  segment's first and last words as printed). The word aligner uses them as authoritative
+         *  anchors for this segment's page word range (2026-12-19 AI-controlled highlight plan). */
+        public final String[] hlAnchors;
+        /** Translation word map: [printed phrase, spoken phrase] pairs tying the translated
+         *  narration back to the printed page words so the live highlight survives the language
+         *  gap (translation on request). Empty outside translation mode. */
+        public final String[][] hlMap;
 
         public Segment(boolean isVisual, String text, RectF box) {
             this(isVisual, text, box, "", -1f, "", null);
@@ -1288,6 +1296,18 @@ public final class GemmaPageReader {
 
         public Segment(boolean isVisual, String text, String sourceText, RectF box, String bgMusic,
                        float bgVolume, String voice, VoiceFilterEngine.Params voiceFilter) {
+            this(isVisual, text, sourceText, box, bgMusic, bgVolume, voice, voiceFilter, null);
+        }
+
+        public Segment(boolean isVisual, String text, String sourceText, RectF box, String bgMusic,
+                       float bgVolume, String voice, VoiceFilterEngine.Params voiceFilter,
+                       String[] hlAnchors) {
+            this(isVisual, text, sourceText, box, bgMusic, bgVolume, voice, voiceFilter, hlAnchors, null);
+        }
+
+        public Segment(boolean isVisual, String text, String sourceText, RectF box, String bgMusic,
+                       float bgVolume, String voice, VoiceFilterEngine.Params voiceFilter,
+                       String[] hlAnchors, String[][] hlMap) {
             this.isVisual = isVisual;
             this.text = text;
             this.sourceText = sourceText == null ? text : sourceText;
@@ -1296,6 +1316,44 @@ public final class GemmaPageReader {
             this.bgVolume = bgVolume < 0f ? -1f : NarratorMusicCatalog.clampCueVolume(bgVolume, 0.18f);
             this.voice = voice == null ? "" : voice.trim();
             this.voiceFilter = voiceFilter != null ? voiceFilter : VoiceFilterEngine.Params.NEUTRAL;
+            this.hlAnchors = hlAnchors != null && hlAnchors.length > 0
+                    ? hlAnchors : new String[0];
+            this.hlMap = hlMap != null && hlMap.length > 0 ? hlMap : new String[0][0];
+        }
+
+        /** Parses the model's `"hl"` highlight-anchor array: up to 4 short verbatim page phrases. */
+        static String[] parseHlAnchors(org.json.JSONArray arr) {
+            if (arr == null || arr.length() == 0) {
+                return new String[0];
+            }
+            java.util.ArrayList<String> out = new java.util.ArrayList<String>();
+            for (int i = 0; i < arr.length() && out.size() < 4; i++) {
+                String s = arr.optString(i, "").trim();
+                if (!s.isEmpty()) {
+                    out.add(s);
+                }
+            }
+            return out.toArray(new String[out.size()]);
+        }
+
+        /** Parses the model's `"map"` translation word map: [printed, spoken] phrase pairs. */
+        static String[][] parsePhraseMap(org.json.JSONArray arr) {
+            if (arr == null || arr.length() == 0) {
+                return new String[0][0];
+            }
+            java.util.ArrayList<String[]> out = new java.util.ArrayList<String[]>();
+            for (int i = 0; i < arr.length() && out.size() < 24; i++) {
+                org.json.JSONArray pair = arr.optJSONArray(i);
+                if (pair == null || pair.length() < 2) {
+                    continue;
+                }
+                String printed = pair.optString(0, "").trim();
+                String spoken = pair.optString(1, "").trim();
+                if (!printed.isEmpty() && !spoken.isEmpty()) {
+                    out.add(new String[]{printed, spoken});
+                }
+            }
+            return out.toArray(new String[out.size()][]);
         }
 
         /** True when this segment carries its own speaker voice (dynamic multi-voice cast). */
@@ -2163,10 +2221,12 @@ public final class GemmaPageReader {
                 float segVol = rawSegVol < 0.0 ? -1f : NarratorMusicCatalog.clampCueVolume(rawSegVol, headerBgVolume);
                 String segVoice = s.optString("voice", "").trim();
                 VoiceFilterEngine.Params segVf = VoiceFilterEngine.Params.fromJson(s.optJSONObject("voiceFilter"));
+                String[] segHl = Segment.parseHlAnchors(s.optJSONArray("hl"));
+                String[][] segMap = Segment.parsePhraseMap(s.optJSONArray("map"));
                 if (headerBgMusic.isEmpty() && !segMusic.isEmpty()) {
                     headerBgMusic = segMusic;
                 }
-                Segment initial = new Segment(isVisual, text, sourceText, rect, segMusic, segVol, segVoice, segVf);
+                Segment initial = new Segment(isVisual, text, sourceText, rect, segMusic, segVol, segVoice, segVf, segHl, segMap);
                 List<Segment> toEmit = glmModelActive
                         ? repairGlmSegmentIfNeeded(s, initial, anchorBlocks, customPrompt, rawPageText, lockedPlainAnchorIds)
                         : Collections.singletonList(initial);
@@ -2189,7 +2249,9 @@ public final class GemmaPageReader {
                                 headerBgMusic,
                                 candidate.bgVolume >= 0f ? candidate.bgVolume : headerBgVolume,
                                 candidate.voice,
-                                candidate.voiceFilter);
+                                candidate.voiceFilter,
+                                candidate.hlAnchors,
+                                candidate.hlMap);
                     }
                     int idx = acceptedSegments.size();
                     acceptedSegments.add(candidate);
@@ -3125,6 +3187,7 @@ public final class GemmaPageReader {
             sys.append(" (User preferred base voice: ").append(configuredVoice.trim()).append(").");
         }
         sys.append("\n");
+        sys.append(TtsVoiceCatalog.buildGemmaPromptSection());
 
         if (hasCustomPrompt) {
             sys.append("3. Configure our Physical Vocal-Tract & Neural Prosody Filter (`voiceFilter`) to shape the voice organically for the requested persona:\n")
@@ -3171,16 +3234,18 @@ public final class GemmaPageReader {
         sys.append("   - CAPTION RULE: If a short figure caption repeats what you already explained in an adjacent `kind`: \"visual\" segment, omit that redundant caption.\n")
                 .append(NarratorMusicCatalog.buildGemmaPromptSection())
                 .append("\n")
+                .append("   - HIGHLIGHT ANCHORS (`hl`) - CRITICAL FOR WORD-BY-WORD HIGHLIGHTING: every segment object MUST include `\"hl\"`: an array of 2-4 SHORT phrases (2-6 words each) copied VERBATIM character-for-character from the page text above: the FIRST words of the segment exactly as printed, and the LAST words of the segment exactly as printed (optionally one phrase from the middle of long segments). Copy them EXACTLY as they appear in the extracted page text - never paraphrase, never translate, never re-space - they locate your words on the printed page and drive the live word highlighter. Example: {\"text\":\"...\",\"hl\":[\"first printed words\",\"last printed words\"]}.\n")
+                .append(TtsVoiceCatalog.TRANSLATION_MAP_RULE)
                 .append("Return STRICT JSON ONLY with this exact key order (`segments` LAST):\n");
 
         if (hasCustomPrompt) {
             sys.append("{\"languageCode\":\"...\",\"recommendedVoice\":\"...\",\"bgMusic\":\"...\",\"bgVolume\":0.18,\"voiceFilter\":{\"pitch\":1.0,\"rate\":1.0,\"formantScale\":1.0,\"bassDb\":0.0,\"midWarmthDb\":0.0,\"presenceDb\":0.0,\"trebleDb\":0.0,\"warmthDrive\":0.0,\"breathiness\":0.0,\"vibratoDepth\":0.0,\"vibratoHz\":5.0,\"roomMix\":0.0,\"presetLabel\":\"...\"},\"segments\":[{\"id\":\"P1\",\"kind\":\"text\"|\"visual\",\"text\":\"...\",\"voice\":\"..\",\"voiceFilter\":{\"pitch\":1.0,\"rate\":1.0}")
                     .append(hasVisionImage || !hasAnchors ? ",\"box\":[ymin,xmin,ymax,xmax]" : "")
-                    .append(",\"bgMusic\":\"...\",\"bgVolume\":0.18}]}");
+                    .append(",\"hl\":[\"verbatim first words\",\"verbatim last words\"],\"map\":[[\"printed phrase\",\"spoken phrase\"]],\"bgMusic\":\"...\",\"bgVolume\":0.18}]}");
         } else {
             sys.append("{\"languageCode\":\"...\",\"recommendedVoice\":\"...\",\"bgMusic\":\"...\",\"bgVolume\":0.18,\"segments\":[{\"id\":\"P1\",\"kind\":\"text\"|\"visual\",\"text\":\"...\",\"voice\":\"..\",\"voiceFilter\":{\"pitch\":1.0,\"rate\":1.0}")
                     .append(hasVisionImage || !hasAnchors ? ",\"box\":[ymin,xmin,ymax,xmax]" : "")
-                    .append(",\"bgMusic\":\"...\",\"bgVolume\":0.18}]}");
+                    .append(",\"hl\":[\"verbatim first words\",\"verbatim last words\"],\"map\":[[\"printed phrase\",\"spoken phrase\"]],\"bgMusic\":\"...\",\"bgVolume\":0.18}]}");
         }
 
         StringBuilder usr = new StringBuilder(2048);
@@ -3274,6 +3339,7 @@ StringBuilder prompt = new StringBuilder(8192);
                 prompt.append(" (User preferred base voice: ").append(configuredVoice.trim()).append(").");
             }
             prompt.append("\n")
+                    .append(TtsVoiceCatalog.buildGemmaPromptSection())
                     .append("3. Configure our Physical Vocal-Tract & Neural Prosody Filter (`voiceFilter`) to shape the voice organically WITHOUT any robotic artifacts:\n")
                     .append("   - `pitch` (float 0.82..1.20, 1.0 = unchanged): passed directly to Edge Neural SSML prosody! Keep subtle & human: ~0.89-0.93 for older/deeper male voices (e.g. Albert Einstein, wise professor), ~0.83-0.88 for deep bass, ~1.06-1.15 for younger voices.\n")
                     .append("   - `rate` (float 0.84..1.20, 1.0 = unchanged): neural speaking cadence (~0.90-0.95 for thoughtful thinkers like Einstein).\n")
@@ -3319,8 +3385,10 @@ StringBuilder prompt = new StringBuilder(8192);
                     .append("   - Skip purely decorative page borders or tiny icons.\n")
                     .append(NarratorMusicCatalog.buildGemmaPromptSection())
                     .append("\n")
+                    .append("   - HIGHLIGHT ANCHORS (`hl`) - CRITICAL FOR WORD-BY-WORD HIGHLIGHTING: every segment object MUST include `\"hl\"`: an array of 2-4 SHORT phrases (2-6 words each) copied VERBATIM character-for-character from the page text above: the FIRST words of the segment exactly as printed, and the LAST words of the segment exactly as printed (optionally one phrase from the middle of long segments). Copy them EXACTLY as they appear in the extracted page text - never paraphrase, never translate, never re-space - they locate your words on the printed page and drive the live word highlighter. Example: {\"text\":\"...\",\"hl\":[\"first printed words\",\"last printed words\"]}.\n")
+                .append(TtsVoiceCatalog.TRANSLATION_MAP_RULE)
                     .append("Return STRICT JSON ONLY with this schema:\n")
-                    .append("{\"languageCode\":\"...\",\"recommendedVoice\":\"...\",\"bgMusic\":\"...\",\"bgVolume\":0.18,\"voiceFilter\":{\"pitch\":1.0,\"rate\":1.0,\"formantScale\":1.0,\"bassDb\":0.0,\"midWarmthDb\":0.0,\"presenceDb\":0.0,\"trebleDb\":0.0,\"warmthDrive\":0.0,\"breathiness\":0.0,\"vibratoDepth\":0.0,\"vibratoHz\":5.0,\"roomMix\":0.0,\"presetLabel\":\"...\"},\"segments\":[{\"id\":\"P1\",\"kind\":\"text\"|\"visual\",\"text\":\"...\",\"voice\":\"..\",\"voiceFilter\":{\"pitch\":1.0,\"rate\":1.0},\"box\":[ymin,xmin,ymax,xmax],\"bgMusic\":\"...\",\"bgVolume\":0.18}]}\n\n");
+                    .append("{\"languageCode\":\"...\",\"recommendedVoice\":\"...\",\"bgMusic\":\"...\",\"bgVolume\":0.18,\"voiceFilter\":{\"pitch\":1.0,\"rate\":1.0,\"formantScale\":1.0,\"bassDb\":0.0,\"midWarmthDb\":0.0,\"presenceDb\":0.0,\"trebleDb\":0.0,\"warmthDrive\":0.0,\"breathiness\":0.0,\"vibratoDepth\":0.0,\"vibratoHz\":5.0,\"roomMix\":0.0,\"presetLabel\":\"...\"},\"segments\":[{\"id\":\"P1\",\"kind\":\"text\"|\"visual\",\"text\":\"...\",\"voice\":\"..\",\"voiceFilter\":{\"pitch\":1.0,\"rate\":1.0},\"box\":[ymin,xmin,ymax,xmax],\"hl\":[\"verbatim first words\",\"verbatim last words\"],\"map\":[[\"printed phrase\",\"spoken phrase\"]],\"bgMusic\":\"...\",\"bgVolume\":0.18}]}\n\n");
 
             if (previousPageSpokenSummary != null && !previousPageSpokenSummary.trim().isEmpty()) {
                 String trimmedPrev = previousPageSpokenSummary.trim();
@@ -3536,7 +3604,9 @@ StringBuilder prompt = new StringBuilder(8192);
                     if (pageBgMusic.isEmpty() && !segMusic.isEmpty()) {
                         pageBgMusic = segMusic;
                     }
-                    Segment initial = new Segment(isVisual, text, sourceText, rect, segMusic, segVol, segVoice, segVf);
+                    Segment initial = new Segment(isVisual, text, sourceText, rect, segMusic, segVol, segVoice, segVf,
+                            Segment.parseHlAnchors(s.optJSONArray("hl")),
+                            Segment.parsePhraseMap(s.optJSONArray("map")));
                     if (glmMode) {
                         segments.addAll(repairGlmSegmentIfNeeded(
                                 s, initial, anchorBlocks, customPrompt, rawPageText, lockedPlainAnchorIds));
@@ -3556,7 +3626,9 @@ StringBuilder prompt = new StringBuilder(8192);
                         pageBgMusic,
                         firstSeg.bgVolume >= 0f ? firstSeg.bgVolume : pageBgVolume,
                         firstSeg.voice,
-                        firstSeg.voiceFilter));
+                        firstSeg.voiceFilter,
+                        firstSeg.hlAnchors,
+                        firstSeg.hlMap));
             }
             return new PageResult(lang, voice, filterParams, pageBgMusic, pageBgVolume, segments);
         } catch (Throwable t) {

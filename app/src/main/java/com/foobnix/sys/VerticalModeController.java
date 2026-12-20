@@ -28,6 +28,7 @@ import com.foobnix.pdf.info.ExtUtils;
 import com.foobnix.pdf.info.PageUrl;
 import com.foobnix.pdf.info.R;
 import com.foobnix.pdf.info.model.AnnotationType;
+import com.foobnix.pdf.info.OutlineHelper;
 import com.foobnix.pdf.info.model.OutlineLinkWrapper;
 import com.foobnix.pdf.info.view.MyProgressDialog;
 import com.foobnix.pdf.info.widget.PrefDialogs;
@@ -1041,7 +1042,9 @@ public class VerticalModeController extends DocumentController {
 
 
         outline = (ArrayList<OutlineLinkWrapper>) CacheZipUtils.loadJavaCache(getCurrentBook());
-        if (outline != null) {
+        // An empty cached outline (books without PDF bookmarks) must be rebuilt:
+        // the contents dialog may fill it from the printed Contents pages.
+        if (outline != null && !outline.isEmpty()) {
             resultWrapper.onResultRecive(outline);
             return;
         }
@@ -1078,6 +1081,11 @@ public class VerticalModeController extends DocumentController {
                         LOG.e(e);
                     }
                 }
+                if (outline.isEmpty()) {
+                    outline = new ArrayList<OutlineLinkWrapper>(
+                            OutlineHelper.buildSyntheticOutline(VerticalModeController.this));
+                }
+
                 CacheZipUtils.savaJavaCache(outline, getCurrentBook());
                 resultWrapper.onResultRecive(outline);
                 return true;

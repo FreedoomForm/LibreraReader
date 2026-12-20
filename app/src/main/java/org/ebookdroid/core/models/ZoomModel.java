@@ -9,6 +9,13 @@ import org.emdev.utils.listeners.ListenerProxy;
 public class ZoomModel extends ListenerProxy {
 
     public static final float MIN_ZOOM = 0.5f;
+
+    /**
+     * The lowest zoom the user may reach with gestures or buttons. The view
+     * controller raises it to the fit size so pinch-out can not shrink the
+     * page below its original size and grow the white background.
+     */
+    private float minZoom = MIN_ZOOM;
     public static final float GOOD_ZOOM = 1.0f;
     public static final float MAX_ZOOM = 32.0f;
 
@@ -74,8 +81,21 @@ public class ZoomModel extends ListenerProxy {
     }
 
     float adjust(final float zoom) {
-        return MathUtils.adjust(ZOOM_ROUND_FACTOR <= 0 ? zoom : MathUtils.round(zoom, ZOOM_ROUND_FACTOR), MIN_ZOOM,
+        return MathUtils.adjust(ZOOM_ROUND_FACTOR <= 0 ? zoom : MathUtils.round(zoom, ZOOM_ROUND_FACTOR), minZoom,
                 MAX_ZOOM);
+    }
+
+    /**
+     * Sets the minimum zoom; the value is clamped into [MIN_ZOOM, MAX_ZOOM].
+     *
+     * @param value new minimum zoom (1.0 is the page fit size)
+     */
+    public void setMinZoom(final float value) {
+        minZoom = MathUtils.adjust(value, MIN_ZOOM, MAX_ZOOM);
+    }
+
+    public float getMinZoom() {
+        return minZoom;
     }
 
 }

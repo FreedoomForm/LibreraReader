@@ -777,7 +777,14 @@ public class BookCSS {
 
         FileMeta meta = AppDB.get().load(bookPath);
         if (meta == null) {
-            meta = FileMetaCore.createMetaIfNeed(bookPath, false);
+            // First open of this book: extracting full metadata here would open the
+            // whole document on the open path. Warm it in the background instead and
+            // fall back on the language the book settings remember for now.
+            FileMetaCore.createMetaInBackground(bookPath);
+            final AppBook book = SharedBooks.load(bookPath);
+            AppSP.get().hypenLang = book != null ? book.ln : null;
+            LOG.d("detectLang deferred", bookPath, AppSP.get().hypenLang);
+            return;
         }
         AppSP.get().hypenLang = meta.getLang();
         LOG.d("detectLang", bookPath, AppSP.get().hypenLang);

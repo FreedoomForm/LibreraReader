@@ -178,6 +178,7 @@ public final class TtsPageDiskCache {
                 if (s == null) continue;
                 String text = s.optString("text", "").trim();
                 if (text.isEmpty()) continue;
+                String sourceText = s.optString("sourceText", text).trim();
                 boolean isVisual = s.optBoolean("isVisual", false);
                 RectF box = null;
                 JSONArray boxArr = s.optJSONArray("box");
@@ -194,7 +195,9 @@ public final class TtsPageDiskCache {
                 float segBgVolume = (float) s.optDouble("bgVolume", -1.0);
                 String segVoice = s.optString("voice", "").trim();
                 VoiceFilterEngine.Params segVf = VoiceFilterEngine.Params.fromJson(s.optJSONObject("voiceFilter"));
-                segments.add(new GemmaPageReader.Segment(isVisual, text, box, segBgMusic, segBgVolume, segVoice, segVf));
+                segments.add(new GemmaPageReader.Segment(isVisual, text, sourceText, box, segBgMusic, segBgVolume, segVoice, segVf,
+                        GemmaPageReader.Segment.parseHlAnchors(s.optJSONArray("hl")),
+                        GemmaPageReader.Segment.parsePhraseMap(s.optJSONArray("map"))));
             }
             if (segments.isEmpty()) {
                 return null;
@@ -240,6 +243,26 @@ public final class TtsPageDiskCache {
                 JSONObject so = new JSONObject();
                 so.put("isVisual", s.isVisual);
                 so.put("text", s.text);
+                if (s.sourceText != null && !s.sourceText.equals(s.text)) {
+                    so.put("sourceText", s.sourceText);
+                }
+                if (s.hlAnchors != null && s.hlAnchors.length > 0) {
+                    JSONArray hl = new JSONArray();
+                    for (String a : s.hlAnchors) {
+                        hl.put(a);
+                    }
+                    so.put("hl", hl);
+                }
+                if (s.hlMap != null && s.hlMap.length > 0) {
+                    JSONArray mp = new JSONArray();
+                    for (String[] pair : s.hlMap) {
+                        JSONArray p = new JSONArray();
+                        p.put(pair[0]);
+                        p.put(pair[1]);
+                        mp.put(p);
+                    }
+                    so.put("map", mp);
+                }
                 if (s.bgMusic != null && !s.bgMusic.isEmpty()) {
                     so.put("bgMusic", s.bgMusic);
                 }

@@ -23,20 +23,26 @@ import com.foobnix.android.utils.Keyboards;
 import com.foobnix.android.utils.LOG;
 import com.foobnix.android.utils.ResultResponse;
 import com.foobnix.android.utils.TxtUtils;
+import com.foobnix.dao2.FileMeta;
 import com.foobnix.model.AppBookmark;
+import com.foobnix.model.MyPath;
 import com.foobnix.model.AppState;
 import com.foobnix.pdf.info.BookmarksData;
+import com.foobnix.pdf.info.BookmarksPageFilter;
 import com.foobnix.pdf.info.ExtUtils;
 import com.foobnix.pdf.info.R;
 import com.foobnix.pdf.info.TintUtil;
 import com.foobnix.pdf.info.view.MyPopupMenu;
 import com.foobnix.pdf.info.widget.FileInformationDialog;
 import com.foobnix.pdf.info.wrapper.PopupHelper;
+import com.foobnix.ui2.AppDB;
 import com.foobnix.ui2.adapter.BookmarksAdapter2;
 
 import java.io.File;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 
@@ -137,9 +143,13 @@ public class BookmarksFragment2 extends UIFragment<AppBookmark> {
         MyPopupMenu p = new MyPopupMenu(getActivity(), onGridList);
         PopupHelper.addPROIcon(p, getActivity());
 
-        List<Integer> names = Arrays.asList(R.string.bookmark_by_date, R.string.bookmark_by_book);
-        final List<Integer> icons = Arrays.asList(R.drawable.my_glyphicons_114_paragraph_justify, R.drawable.glyphicons_159_thumbnails_list);
-        final List<Integer> actions = Arrays.asList(AppState.BOOKMARK_MODE_BY_DATE, AppState.BOOKMARK_MODE_BY_BOOK);
+        List<Integer> names = Arrays.asList(R.string.bookmark_by_date, R.string.bookmark_by_book,
+                R.string.bookmark_by_page_asc, R.string.bookmark_by_page_desc);
+        final List<Integer> icons = Arrays.asList(R.drawable.my_glyphicons_114_paragraph_justify,
+                R.drawable.glyphicons_159_thumbnails_list, R.drawable.glyphicons_222_chevron_up,
+                R.drawable.glyphicons_221_chevron_down);
+        final List<Integer> actions = Arrays.asList(AppState.BOOKMARK_MODE_BY_DATE, AppState.BOOKMARK_MODE_BY_BOOK,
+                AppState.BOOKMARK_MODE_BY_PAGE_ASC, AppState.BOOKMARK_MODE_BY_PAGE_DESC);
 
         for (int i = 0; i < names.size(); i++) {
             final int index = i;
@@ -312,7 +322,7 @@ public class BookmarksFragment2 extends UIFragment<AppBookmark> {
         @Override
         public boolean onResultRecive(AppBookmark result) {
             String text = bookmarksEditSearch.getText().toString().toLowerCase(Locale.US).trim();
-            if (TxtUtils.isNotEmpty(text) || AppState.get().bookmarksMode == AppState.BOOKMARK_MODE_BY_DATE) {
+            if (TxtUtils.isNotEmpty(text) || AppState.get().bookmarksMode != AppState.BOOKMARK_MODE_BY_BOOK) {
                 if (ExtUtils.doifFileExists(getContext(), result.getPath())) {
                     final File file = new File(result.getPath());
                     ExtUtils.showDocumentWithoutDialog2(getActivity(), Uri.fromFile(file), result.getPercent(), null,
@@ -347,46 +357,91 @@ public class BookmarksFragment2 extends UIFragment<AppBookmark> {
         handler.removeCallbacks(timer);
 
         String text = bookmarksEditSearch.getText().toString().toLowerCase(Locale.US).trim();
-        if (TxtUtils.isEmpty(text)) {
-            List<AppBookmark> bookmarks = BookmarksData.get().getAll(getActivity());
+        List<AppBookmark> bookmarks = BookmarksData.get().getAll(getActivity());
 
-            if (AppState.get().bookmarksMode == AppState.BOOKMARK_MODE_BY_BOOK) {
-                List<AppBookmark> filtered = new ArrayList<AppBookmark>();
-                List<String> unic = new ArrayList<String>();
-                for (AppBookmark bookmark : bookmarks) {
-                    if (!unic.contains(bookmark.getPath())) {
-                        unic.add(bookmark.getPath());
-                        filtered.add(bookmark);
-                    }
+        List<AppBookmark> filtered;
+        if (TxtUtils.isEmpty(text)) {
+            filtered = bookmarks;
+        } else if (text.startsWith(BOOK_PREFIX)) {
+            filtered = new ArrayList<AppBookmark>();
+            String pathQuery = text.replace(BOOK_PREFIX, "").trim();
+            for (final AppBookmark bookmark : bookmarks) {
+                if (bookmark.getPath().toLowerCase(Locale.US).contains(pathQuery)) {
+                    filtered.add(bookmark);
                 }
-                return filtered;
-            } else {
-                return bookmarks;
             }
         } else {
-            List<AppBookmark> filtered = new ArrayList<AppBookmark>();
-            List<AppBookmark> bookmarks = BookmarksData.get().getAll(getActivity());
-
-            if (text.startsWith(BOOK_PREFIX)) {
-                text = text.replace(BOOK_PREFIX, "").trim();
-                for (final AppBookmark bookmark : bookmarks) {
-                    if (bookmark.getPath().toLowerCase(Locale.US).contains(text.toLowerCase(Locale.US))) {
-                        filtered.add(bookmark);
-                    }
+            // "4", "стр. 4", "4-10" filter by the page in the book where the
+            // bookmark sits; anything else is a plain text / book name search.
+            String raw = bookmarksEditSearch.getText().toString().trim();
+            List<AppBookmark> byPage = new ArrayList<AppBookmark>();
+            for (AppBookmark bookmark : bookmarks) {
+                if (BookmarksPageFilter.matchesPage(raw, bookmarkPage(bookmark))) {
+                    byPage.add(bookmark);
                 }
-
-
+            }
+            if (!byPage.isEmpty()) {
+                filtered = byPage;
             } else {
+                filtered = new ArrayList<AppBookmark>();
                 for (AppBookmark bookmark : bookmarks) {
-                    if (bookmark.getText().toLowerCase(Locale.US).contains(text)) {
+                    if (BookmarksPageFilter.matchesText(raw, ExtUtils.getFileName(bookmark.getPath()),
+                            bookmark.getText())) {
                         filtered.add(bookmark);
                     }
                 }
             }
-
-            return filtered;
         }
 
+        if (AppState.get().bookmarksMode == AppState.BOOKMARK_MODE_BY_BOOK && TxtUtils.isEmpty(text)) {
+            List<AppBookmark> uniq = new ArrayList<AppBookmark>();
+            List<String> unic = new ArrayList<String>();
+            for (AppBookmark bookmark : filtered) {
+                if (!unic.contains(bookmark.getPath())) {
+                    unic.add(bookmark.getPath());
+                    uniq.add(bookmark);
+                }
+            }
+            return uniq;
+        }
+
+        if (AppState.get().bookmarksMode == AppState.BOOKMARK_MODE_BY_PAGE_ASC
+                || AppState.get().bookmarksMode == AppState.BOOKMARK_MODE_BY_PAGE_DESC) {
+            final boolean desc = AppState.get().bookmarksMode == AppState.BOOKMARK_MODE_BY_PAGE_DESC;
+            Collections.sort(filtered, new Comparator<AppBookmark>() {
+                @Override public int compare(AppBookmark a, AppBookmark b) {
+                    return BookmarksPageFilter.compareByBookPage(
+                            ExtUtils.getFileName(a.getPath()), bookmarkPageOrOrdinal(a),
+                            ExtUtils.getFileName(b.getPath()), bookmarkPageOrOrdinal(b), desc);
+                }
+            });
+        }
+        return filtered;
+    }
+
+    /** Page of the bookmark inside its book, or -1 when the book's page count is unknown. */
+    private int bookmarkPage(final AppBookmark bookmark) {
+        final Integer pages = bookmarkPages(bookmark);
+        return pages == null ? -1 : Math.max(1, Math.round(bookmark.getPercent() * pages));
+    }
+
+    /** Like {@link #bookmarkPage} but usable for ordering when the page count is unknown. */
+    private int bookmarkPageOrOrdinal(final AppBookmark bookmark) {
+        final Integer pages = bookmarkPages(bookmark);
+        return pages == null ? Math.max(1, Math.round(bookmark.getPercent() * 10000))
+                : Math.max(1, Math.round(bookmark.getPercent() * pages));
+    }
+
+    private Integer bookmarkPages(final AppBookmark bookmark) {
+        try {
+            FileMeta meta = AppDB.get().load(MyPath.toAbsolute(bookmark.path));
+            if (meta != null && meta.getPages() != null && meta.getPages() > 0) {
+                return meta.getPages();
+            }
+        } catch (Throwable e) {
+            LOG.e(e);
+        }
+        return null;
     }
 
     public boolean isPrefixText() {
@@ -402,6 +457,12 @@ public class BookmarksFragment2 extends UIFragment<AppBookmark> {
         } else if (AppState.get().bookmarksMode == AppState.BOOKMARK_MODE_BY_BOOK) {
             bookmarksAdapter.withPageNumber = false;
             onListGrid.setImageResource(R.drawable.glyphicons_159_thumbnails_list);
+        } else if (AppState.get().bookmarksMode == AppState.BOOKMARK_MODE_BY_PAGE_ASC) {
+            bookmarksAdapter.withPageNumber = true;
+            onListGrid.setImageResource(R.drawable.glyphicons_222_chevron_up);
+        } else if (AppState.get().bookmarksMode == AppState.BOOKMARK_MODE_BY_PAGE_DESC) {
+            bookmarksAdapter.withPageNumber = true;
+            onListGrid.setImageResource(R.drawable.glyphicons_221_chevron_down);
         }
         if (TxtUtils.isNotEmpty(bookmarksEditSearch.getText().toString().toLowerCase(Locale.US).trim())) {
             bookmarksAdapter.withPageNumber = true;
