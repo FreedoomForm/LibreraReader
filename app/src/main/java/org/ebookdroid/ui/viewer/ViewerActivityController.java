@@ -476,6 +476,10 @@ public class ViewerActivityController extends ActionController<VerticalViewActiv
     @Override public ZoomModel getZoomModel() {
         if (zoomModel == null) {
             zoomModel = new ZoomModel();
+            // The vertical reader fits the page width at zoom 1; pinch-out
+            // must stop there so the page never shrinks below its original
+            // size and the white background never grows.
+            zoomModel.setMinZoom(1.0f);
         }
         return zoomModel;
     }

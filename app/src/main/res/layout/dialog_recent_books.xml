@@ -46,4 +46,15 @@
         android:visibility="visible" >
     </ListView>
 
+    <TextView
+        android:id="@+id/contentEmptyText"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:gravity="center"
+        android:padding="16dip"
+        android:text="@string/no_results_found_"
+        android:textColor="@color/tint_gray"
+        android:textSize="14sp"
+        android:visibility="gone" />
+
 </LinearLayout>

@@ -14,6 +14,9 @@ import com.foobnix.pdf.info.view.MyPopupMenu;
 import com.foobnix.pdf.info.wrapper.DocumentController;
 import com.foobnix.sys.TempHolder;
 
+import org.ebookdroid.core.codec.CodecDocument;
+
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 
@@ -235,6 +238,38 @@ public class OutlineHelper {
         } catch (Exception e) {
             return 0;
         }
+    }
+
+    /**
+     * Builds a synthetic table of contents from the printed "Contents" pages of a
+     * book without an embedded PDF outline, so the contents dialog shows the
+     * chapters printed in the book instead of an empty white box.
+     */
+    public static List<OutlineLinkWrapper> buildSyntheticOutline(final DocumentController dc) {
+        return buildSyntheticOutline(dc != null ? dc.getCodecDocument() : null, dc != null ? dc.getPageCount() : 0);
+    }
+
+    public static List<OutlineLinkWrapper> buildSyntheticOutline(final CodecDocument doc, final int pageCount) {
+        final List<OutlineLinkWrapper> out = new ArrayList<OutlineLinkWrapper>();
+        try {
+            if (doc == null || pageCount < 1) {
+                return out;
+            }
+            final int scan = Math.min(pageCount, 25);
+            final List<String> texts = new ArrayList<String>();
+            for (int i = 1; i <= scan; i++) {
+                if (TempHolder.get().loadingCancelled.get()) {
+                    return out;
+                }
+                texts.add(doc.getBookmarkText(i));
+            }
+            for (final TocFromTextParser.TocEntry entry : TocFromTextParser.buildTocFromTexts(texts, pageCount)) {
+                out.add(new OutlineLinkWrapper(entry.title, "#" + entry.realPage, entry.level, ""));
+            }
+        } catch (Throwable e) {
+            LOG.e(e);
+        }
+        return out;
     }
 
 }
