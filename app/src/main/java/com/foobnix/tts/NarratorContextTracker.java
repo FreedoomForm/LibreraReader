@@ -327,6 +327,7 @@ public final class NarratorContextTracker {
             sb.append("Persona Style: Warm, perceptive, natural audiobook narrator and thoughtful reading companion.\n");
         }
 
+        sb.append("\n").append(TtsVoiceCatalog.buildGemmaPromptSection());
         sb.append("\n=== 2. PREVIOUS 10 PAGES YOU ALREADY NARRATED TO THE LISTENER ===\n");
         if (snapshot != null && !snapshot.bookTitle.isEmpty()) {
             sb.append("Book: ").append(snapshot.bookTitle).append("\n");
@@ -418,6 +419,7 @@ public final class NarratorContextTracker {
             sb.append("Persona Style: Warm, perceptive, natural audiobook narrator and thoughtful reading companion.\n");
         }
 
+        sb.append("\n").append(TtsVoiceCatalog.buildGemmaPromptSection());
         sb.append("\n=== 2. HIERARCHICAL DIGEST OF PREVIOUS NARRATED PAGES ===\n");
         if (snapshot != null && !snapshot.bookTitle.isEmpty()) {
             sb.append("Book: ").append(snapshot.bookTitle).append("\n");

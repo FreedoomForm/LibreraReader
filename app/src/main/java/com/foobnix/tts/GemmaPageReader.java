@@ -3154,6 +3154,7 @@ public final class GemmaPageReader {
             sys.append(" (User preferred base voice: ").append(configuredVoice.trim()).append(").");
         }
         sys.append("\n");
+        sys.append(TtsVoiceCatalog.buildGemmaPromptSection());
 
         if (hasCustomPrompt) {
             sys.append("3. Configure our Physical Vocal-Tract & Neural Prosody Filter (`voiceFilter`) to shape the voice organically for the requested persona:\n")
@@ -3304,6 +3305,7 @@ StringBuilder prompt = new StringBuilder(8192);
                 prompt.append(" (User preferred base voice: ").append(configuredVoice.trim()).append(").");
             }
             prompt.append("\n")
+                    .append(TtsVoiceCatalog.buildGemmaPromptSection())
                     .append("3. Configure our Physical Vocal-Tract & Neural Prosody Filter (`voiceFilter`) to shape the voice organically WITHOUT any robotic artifacts:\n")
                     .append("   - `pitch` (float 0.82..1.20, 1.0 = unchanged): passed directly to Edge Neural SSML prosody! Keep subtle & human: ~0.89-0.93 for older/deeper male voices (e.g. Albert Einstein, wise professor), ~0.83-0.88 for deep bass, ~1.06-1.15 for younger voices.\n")
                     .append("   - `rate` (float 0.84..1.20, 1.0 = unchanged): neural speaking cadence (~0.90-0.95 for thoughtful thinkers like Einstein).\n")
