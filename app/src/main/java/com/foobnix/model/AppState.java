@@ -163,6 +163,8 @@ public class AppState {
     public final static int MODE_PUBLISHER = 12;
     public final static int BOOKMARK_MODE_BY_DATE = 1;
     public final static int BOOKMARK_MODE_BY_BOOK = 2;
+    public final static int BOOKMARK_MODE_BY_PAGE_ASC = 3;
+    public final static int BOOKMARK_MODE_BY_PAGE_DESC = 4;
     // end
     public final static int DOUBLE_CLICK_AUTOSCROLL = 0;
     public final static int DOUBLE_CLICK_ADJUST_PAGE = 1;

@@ -195,6 +195,8 @@
    <string name="filter">Filter</string>
    <string name="bookmark_by_date">Date</string>
    <string name="bookmark_by_book">Title</string>
+   <string name="bookmark_by_page_asc">Page in book (from the start)</string>
+   <string name="bookmark_by_page_desc">Page in book (from the end)</string>
    <string name="network">Network</string>
    <string name="catalogs">Catalogs</string>
    <string name="proxy_server_settings">Proxy Server Settings</string>

@@ -194,6 +194,8 @@
    <string name="filter">Фильтр</string>
    <string name="bookmark_by_date">Дата</string>
    <string name="bookmark_by_book">Книга</string>
+   <string name="bookmark_by_page_asc">Страница в книге (с начала)</string>
+   <string name="bookmark_by_page_desc">Страница в книге (с конца)</string>
    <string name="network">Сеть</string>
    <string name="catalogs">Каталоги/сайты</string>
    <string name="proxy_server_settings">Настройки прокси-сервера</string>
