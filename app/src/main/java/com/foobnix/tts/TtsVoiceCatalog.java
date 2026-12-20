@@ -28,6 +28,14 @@ public final class TtsVoiceCatalog {
     }
 
     /**
+     * Prompt rule: per-segment translation word map (`map`) - when the narrator translates on
+     * request, the spoken words no longer match the printed page, so the model pairs printed and
+     * spoken phrases to keep the live word-by-word highlight on the source page.
+     */
+    public static final String TRANSLATION_MAP_RULE =
+            "   - TRANSLATION WORD MAP (`map`) - REQUIRED WHEN THE SPEAKING LANGUAGE DIFFERS FROM THE PRINTED BOOK LANGUAGE (translation on request): your spoken words no longer match the printed page, so every translated segment MUST also include `\"map\"`: an array of [printed, spoken] phrase pairs in READING ORDER covering the whole segment. The LEFT phrase is copied VERBATIM character-for-character from the printed page text (exactly like `hl`); the RIGHT phrase is the matching fragment of YOUR OWN `text` (verbatim from your output). Use 2-5 words per phrase side. Example (page is German, speech is Russian): {\"text\":\"Это удивительная книга о природе.\",\"map\":[[\"Das ist ein\",\"Это удивительная\"],[\"Buch über die Natur\",\"книга о природе\"]],\"hl\":[\"Das ist ein\",\"Buch über die Natur\"]}. When speaking the book's OWN language, OMIT `map` entirely - the normal verbatim highlighting already works.\n";
+
+    /**
      * The default catalog voice for a language code ("uz" -> "uz-UZ-SardorNeural").
      * Delegates to {@link EdgeTtsClient#resolveVoice} so the prompt catalog and
      * the synthesis fallback can never drift apart.

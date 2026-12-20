@@ -982,6 +982,27 @@ public class TTSEngine {
             final int startBoundaryIdx,
             final android.graphics.RectF segBox,
             final String[] hlAnchors) {
+        return mapSegmentBoundariesToPage(pageWords, boundaries, sourceText, startPtr, afterVisual,
+                nextPtrOut, startBoundaryIdx, segBox, hlAnchors, null);
+    }
+
+    /**
+     * @param hlMap translation word map: [printed phrase, spoken phrase] pairs (translation
+     *              mode). The printed side locates page words verbatim, the spoken side ties
+     *              them to the translated narration, so the word-by-word highlight survives
+     *              the language gap (German book read in Russian etc.).
+     */
+    public static int[] mapSegmentBoundariesToPage(
+            final java.util.List<org.ebookdroid.droids.mupdf.codec.TextWord> pageWords,
+            final java.util.List<EdgeTtsClient.WordBoundary> boundaries,
+            final String sourceText,
+            final int startPtr,
+            final boolean afterVisual,
+            final int[] nextPtrOut,
+            final int startBoundaryIdx,
+            final android.graphics.RectF segBox,
+            final String[] hlAnchors,
+            final String[][] hlMap) {
         final int m = boundaries == null ? 0 : boundaries.size();
         final int[] mapped = new int[m];
         java.util.Arrays.fill(mapped, -1);
@@ -1025,6 +1046,33 @@ public class TTSEngine {
         }
         if (s0 == Integer.MAX_VALUE) {
             s0 = 0;
+        }
+
+        // TIER 0a - translation word map (translation mode): the model attached [printed,
+        // spoken] phrase pairs tying the translated narration to the printed page words, so a
+        // German book read in Russian keeps the live word-by-word highlight on the German text.
+        if (hlMap != null && hlMap.length > 0 && pageWords != null && !pageWords.isEmpty()) {
+            int[] mapPageOfSrc = buildTranslationMapAlignment(pageWords, srcRaw, hlMap, startPtr);
+            if (mapPageOfSrc != null) {
+                int from = Math.max(0, Math.min(s0, srcRaw.size()));
+                int[] mapTail = java.util.Arrays.copyOfRange(mapPageOfSrc, from, srcRaw.size());
+                int maxG = -1;
+                for (int v : mapTail) {
+                    if (v > maxG) {
+                        maxG = v;
+                    }
+                }
+                if (nextPtrOut != null && nextPtrOut.length > 0 && maxG >= 0) {
+                    nextPtrOut[0] = Math.max(nextPtrOut[0], Math.max(startPtr, maxG + 1));
+                }
+                for (int j = 0; j < m; j++) {
+                    int s = srcIdx[j];
+                    if (s >= from && s - from < mapTail.length && mapTail[s - from] >= 0) {
+                        mapped[j] = mapTail[s - from];
+                    }
+                }
+                return mapped;
+            }
         }
 
         // PASS 1 input: source words [s0..] as pseudo boundaries. Source words include symbol
@@ -1124,6 +1172,90 @@ public class TTSEngine {
             }
         }
         return mapped;
+    }
+
+    /**
+     * Translation-mode alignment: {@code hlMap} holds [printed phrase (verbatim from the page),
+     * spoken phrase (verbatim from the translated narration)] pairs in reading order. Each
+     * printed phrase resolves to its page word range (the occurrence nearest the running hint)
+     * and each spoken phrase to its source-word span; the span is distributed monotonically
+     * over the range (first word -> range start, last word -> range end).
+     *
+     * @return one page index per source word ({@code -1} where unmapped), or {@code null} when
+     *         any pair fails to verify (malformed map or mangled quotes) so the heuristic
+     *         tiers take over.
+     */
+    static int[] buildTranslationMapAlignment(
+            final java.util.List<org.ebookdroid.droids.mupdf.codec.TextWord> pageWords,
+            final java.util.List<String> srcRaw,
+            final String[][] hlMap,
+            final int hintPtr) {
+        final int n = srcRaw == null ? 0 : srcRaw.size();
+        if (n == 0 || hlMap == null || hlMap.length == 0 || pageWords == null || pageWords.isEmpty()) {
+            return null;
+        }
+        final String[] srcNorms = new String[n];
+        for (int i = 0; i < n; i++) {
+            srcNorms[i] = normalizeWord(srcRaw.get(i));
+        }
+        final int[] pageOfSrc = new int[n];
+        java.util.Arrays.fill(pageOfSrc, -1);
+        int srcCursor = 0;
+        int pageHint = Math.max(0, hintPtr);
+        for (String[] pair : hlMap) {
+            if (pair == null || pair.length < 2) {
+                return null;
+            }
+            String printed = pair[0] == null ? "" : pair[0].trim();
+            String spoken = pair[1] == null ? "" : pair[1].trim();
+            if (printed.isEmpty() || spoken.isEmpty()) {
+                return null;
+            }
+            int[] printedRange = resolveAnchorWordRange(pageWords, new String[]{printed}, pageHint);
+            if (printedRange == null) {
+                return null;
+            }
+            java.util.ArrayList<String> spokenWords = new java.util.ArrayList<String>();
+            for (String w : spoken.split("\\s+")) {
+                if (!w.isEmpty()) {
+                    spokenWords.add(w);
+                }
+            }
+            if (spokenWords.isEmpty()) {
+                return null;
+            }
+            final String[] spokenNorms = new String[spokenWords.size()];
+            for (int i = 0; i < spokenWords.size(); i++) {
+                spokenNorms[i] = normalizeWord(spokenWords.get(i));
+            }
+            int spanStart = -1;
+            for (int p = srcCursor; p + spokenNorms.length <= n; p++) {
+                boolean hit = true;
+                for (int i = 0; i < spokenNorms.length; i++) {
+                    if (!diffWordsLooselyEqual(srcNorms[p + i], spokenNorms[i])) {
+                        hit = false;
+                        break;
+                    }
+                }
+                if (hit) {
+                    spanStart = p;
+                    break;
+                }
+            }
+            if (spanStart < 0) {
+                return null;
+            }
+            final int pStart = printedRange[0];
+            final int pLen = printedRange[1] - printedRange[0] + 1;
+            final int spanLen = spokenNorms.length;
+            for (int i = 0; i < spanLen; i++) {
+                int offset = spanLen == 1 ? 0 : (int) ((long) i * (pLen - 1) / (spanLen - 1));
+                pageOfSrc[spanStart + i] = pStart + offset;
+            }
+            srcCursor = spanStart + spanLen;
+            pageHint = printedRange[1] + 1;
+        }
+        return pageOfSrc;
     }
 
     /** Loose equality for the source-vs-spoken word diff (exact, decimal-tail, or >=3-char stem). */

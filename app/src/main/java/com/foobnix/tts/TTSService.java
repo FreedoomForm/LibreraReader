@@ -2893,7 +2893,7 @@ import java.util.concurrent.Future;
             // down the page (which raced the highlight cursor ahead of the speech).
             wbMappedIndices = TTSEngine.mapSegmentBoundariesToPage(
                     pageWords, boundaries, seg.sourceText, alignPtr[0], prevSegWasVisual, null,
-                    clampedStartWb, seg.box, seg.hlAnchors);
+                    clampedStartWb, seg.box, seg.hlAnchors, seg.hlMap);
         } else {
             wbMappedIndices = null;
         }
