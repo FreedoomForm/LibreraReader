@@ -2662,6 +2662,21 @@ public class TtsMarkerAndVoiceFilterTest {
         assertTrue("gemma schema needs hl field", gemma.contains("\"hl\":["));
     }
 
+    @Test
+    public void narrationPromptsNeverReadPageFurniture() {
+        // Publisher names / running heads printed on EVERY page must never be narrated:
+        // a dedicated PAGE FURNITURE rule that explicitly overrides the completeness guarantee.
+        String[] zai = GemmaPageReader.buildZaiSystemAndUserPrompt(false, "Просто текст", null, "", "", "");
+        assertTrue(zai[0].contains("PAGE FURNITURE"));
+        assertTrue(zai[0].contains("OVERRIDES the completeness"));
+        assertTrue(zai[0].contains("is never body text"));
+        assertTrue(zai[0].contains("Издательство"));
+        String gemma = GemmaPageReader.buildGemmaPromptText(false, "Просто текст", null, "", "", "");
+        assertTrue(gemma.contains("PAGE FURNITURE"));
+        assertTrue(gemma.contains("OVERRIDES the completeness"));
+        assertTrue(gemma.contains("is never body text"));
+    }
+
     private static EdgeTtsClient.WordBoundary wb(String w) {
         return new EdgeTtsClient.WordBoundary(0L, 60L, w);
     }
