@@ -1368,10 +1368,13 @@ public class TtsMarkerAndVoiceFilterTest {
             assertFalse("Text-only call without JPEG bytes omits image_url while keeping glm-4.6v-flash",
                     streamReq.contains("inlineData") || streamReq.contains("image_url"));
             org.json.JSONArray messages = root.getJSONArray("messages");
-            assertEquals(2, messages.length());
+            assertEquals(3, messages.length());
             assertEquals("system", messages.getJSONObject(0).getString("role"));
-            assertEquals("user", messages.getJSONObject(1).getString("role"));
-            assertTrue(messages.getJSONObject(1).getString("content").contains("Марсельский порт"));
+            assertEquals("system", messages.getJSONObject(1).getString("role"));
+            assertTrue("the reading command rides a dedicated system message",
+                    messages.getJSONObject(1).getString("content").contains("ABSOLUTE USER READING COMMAND"));
+            assertEquals("user", messages.getJSONObject(2).getString("role"));
+            assertTrue(messages.getJSONObject(2).getString("content").contains("Марсельский порт"));
 
             byte[] dummyJpeg = new byte[]{1, 2, 3, 4};
             String visionReq = GemmaPageReader.buildRequestJson(
@@ -2690,7 +2693,7 @@ public class TtsMarkerAndVoiceFilterTest {
         assertTrue(zai[0].contains(cmd));
         String gemma = GemmaPageReader.buildGemmaPromptText(false, "Page text.", null, "", cmd, "");
         assertTrue(gemma.contains("ABSOLUTE USER READING COMMAND"));
-        assertTrue(gemma.contains("OVERRIDES THE BOOK-LANGUAGE RULE"));
+        assertTrue(gemma.contains("OVERRIDE THE BOOK-LANGUAGE RULE"));
     }
 
     @Test
