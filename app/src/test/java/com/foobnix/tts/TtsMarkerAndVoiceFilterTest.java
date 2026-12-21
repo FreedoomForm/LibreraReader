@@ -2663,6 +2663,37 @@ public class TtsMarkerAndVoiceFilterTest {
     }
 
     @Test
+    public void customReadingCommandIsPromotedToTrueSystemInstruction() {
+        String cmd = "Kitobning butun matnini o'zbek tilining lotin yozuvida o'qing";
+        // Gemma: the command rides the real systemInstruction API parameter
+        String gemmaJson = GemmaPageReader.buildGemmaRequestJson(null, "Page text.", null, "", cmd, "");
+        assertTrue(gemmaJson.contains("\"systemInstruction\""));
+        assertTrue(gemmaJson.contains("ABSOLUTE USER READING COMMAND"));
+        assertTrue(gemmaJson.contains(cmd));
+        // no command -> no systemInstruction (behavior unchanged)
+        String plain = GemmaPageReader.buildGemmaRequestJson(null, "Page text.", null, "", "", "");
+        assertFalse(plain.contains("\"systemInstruction\""));
+        // Z.ai: the command is a dedicated system message right before the user turn
+        String zaiJson = GemmaPageReader.buildZaiRequestJson(
+                "glm-4.6v-flash", null, "Page text.", null, "", cmd, "", false);
+        assertTrue(zaiJson.contains("ABSOLUTE USER READING COMMAND"));
+        assertTrue(zaiJson.contains(cmd));
+    }
+
+    @Test
+    public void languageCommandExamplesCoverUzbekAndOverrideBookLanguage() {
+        String cmd = "Kitobning butun matnini o'zbek tilida o'qing";
+        String[] zai = GemmaPageReader.buildZaiSystemAndUserPrompt(false, "Page text.", null, "", cmd, "");
+        assertTrue(zai[0].contains("AND IT IS ABSOLUTE"));
+        assertTrue(zai[0].contains("o'zbek tilida o'qing"));
+        assertTrue(zai[0].contains("ABSOLUTE USER READING COMMAND"));
+        assertTrue(zai[0].contains(cmd));
+        String gemma = GemmaPageReader.buildGemmaPromptText(false, "Page text.", null, "", cmd, "");
+        assertTrue(gemma.contains("ABSOLUTE USER READING COMMAND"));
+        assertTrue(gemma.contains("OVERRIDES THE BOOK-LANGUAGE RULE"));
+    }
+
+    @Test
     public void prefetchWindowPlansFourPagesAheadAndSkipsScheduled() {
         // Rolling lookahead window: up to 4 upcoming pages, deduped against what is already
         // scheduled this session, clamped at the end of the book

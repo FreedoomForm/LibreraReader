@@ -3203,7 +3203,7 @@ public final class GemmaPageReader {
                 .append("1. STRICT BOOK LANGUAGE RULE (`languageCode`, e.g. \"ru\", \"en\", \"uk\", \"de\", \"fr\", \"es\"):\n")
                 .append("   - ALWAYS output ALL segments (`text` AND `visual` commentary/descriptions) in the EXACT language in which the book page itself is written!\n")
                 .append("   - Even if the persona prompt below is written in Russian while the book is in English (or vice versa), you MUST still read and explain everything in the BOOK'S OWN LANGUAGE!\n")
-                .append("   - THE ONLY EXCEPTION: switch to another language ONLY if the user's custom reading instruction EXPLICITLY commands translating/reading the book in a specific target language (e.g. \"читай на русском\", \"переводи на русский\", \"read this book in English\", \"translate into Spanish\").\n")
+                .append("   - THE ONLY EXCEPTION - AND IT IS ABSOLUTE: when the user's custom reading command names a target language or script (in ANY language of that command - e.g. \"читай на русском\", \"Kitobning butun matnini o'zbek tilining lotin yozuvida o'qing\", \"o'zbek tilida o'qing\", \"read this book in English\", \"translate into Spanish\"), produce ALL segments in THAT language and script (translate the book's text on the fly as needed) NO MATTER the book's own language.\n")
                 .append("2. Recommend the best Edge Neural voice matching that target speaking language and persona (`recommendedVoice`, e.g. \"ru-RU-DmitryNeural\", \"ru-RU-SvetlanaNeural\", \"en-US-AndrewMultilingualNeural\", \"de-DE-FlorianMultilingualNeural\", \"en-GB-RyanNeural\"). ")
                 .append("Edge `*MultilingualNeural` voices can speak ANY language fluently while carrying warm vocal character.");
         if (configuredVoice != null && !configuredVoice.trim().isEmpty()) {
@@ -3242,7 +3242,7 @@ public final class GemmaPageReader {
                 .append("   - DYNAMIC SPEAKER VOICES (dialogue immersion): split `text` at SPEAKER-CHANGE boundaries so EACH segment has ONE speaker (narration flows uninterrupted); narrator keeps `recommendedVoice`, every speaking character gets `\"voice\":\"<CAST voice>\"`, SAME voice per character. CAST: \"en-US-AndrewMultilingualNeural\" male warm, \"en-US-BrianMultilingualNeural\" male clear, \"de-DE-FlorianMultilingualNeural\" male deep/elder, \"en-US-EmmaMultilingualNeural\" female warm, \"de-DE-SeraphinaMultilingualNeural\" female young, \"ru-RU-DmitryNeural\" russian male, \"ru-RU-SvetlanaNeural\" russian female. NEVER change spoken words - only split & tag voices; stream as you go, do NOT pre-plan the whole page.\n");
 
         if (hasCustomPrompt) {
-            sys.append("   - USER CUSTOM READING INSTRUCTION / PERSONA (HIGHEST PRIORITY FOR VOICE CHARACTER & COMMENTARY):\n")
+            sys.append("   - USER CUSTOM READING INSTRUCTION / PERSONA (HIGHEST PRIORITY - ITS LANGUAGE AND SCRIPT COMMANDS OVERRIDE THE BOOK-LANGUAGE RULE; IT ALSO SHAPES VOICE CHARACTER & COMMENTARY):\n")
                     .append("     \"\"\"\n").append(customPrompt.trim()).append("\n     \"\"\"\n")
                     .append("   - Stay deeply in character! Keep printed paragraphs (`kind`: \"text\") verbatim for word-by-word highlighting, and emit persona analogies, thought experiments, or figure walkthroughs as `kind`: \"visual\" segments. Write pure spoken prose ready for TTS (no `[pause]`, no `*` or `#`).\n");
         }
@@ -3270,6 +3270,10 @@ public final class GemmaPageReader {
             sys.append("{\"languageCode\":\"...\",\"recommendedVoice\":\"...\",\"bgMusic\":\"...\",\"bgVolume\":0.18,\"segments\":[{\"id\":\"P1\",\"kind\":\"text\"|\"visual\",\"text\":\"...\",\"voice\":\"..\",\"voiceFilter\":{\"pitch\":1.0,\"rate\":1.0}")
                     .append(hasVisionImage || !hasAnchors ? ",\"box\":[ymin,xmin,ymax,xmax]" : "")
                     .append(",\"hl\":[\"verbatim first words\",\"verbatim last words\"],\"map\":[[\"printed phrase\",\"spoken phrase\"]],\"bgMusic\":\"...\",\"bgVolume\":0.18}]}");
+        }
+
+        if (hasCustomPrompt) {
+            sys.append("\n").append(buildAbsoluteCommandBlock(customPrompt));
         }
 
         StringBuilder usr = new StringBuilder(2048);
@@ -3303,6 +3307,9 @@ public final class GemmaPageReader {
 
             JSONArray messages = new JSONArray();
             messages.put(new JSONObject().put("role", "system").put("content", prompts[0]));
+            if (hasCustomPrompt) {
+                messages.put(new JSONObject().put("role", "system").put("content", buildAbsoluteCommandBlock(customPrompt)));
+            }
 
             if (hasVisionImage) {
                 JSONArray contentArr = new JSONArray();
@@ -3356,7 +3363,7 @@ StringBuilder prompt = new StringBuilder(8192);
                     .append("1. STRICT BOOK LANGUAGE RULE (`languageCode`, e.g. \"ru\", \"en\", \"uk\", \"de\", \"fr\", \"es\"):\n")
                     .append("   - ALWAYS output ALL segments (`text` AND `visual` commentary/descriptions) in the EXACT language in which the book page itself is written!\n")
                     .append("   - Even if the persona prompt below is written in Russian while the book is in English (or vice versa), you MUST still read and explain everything in the BOOK'S OWN LANGUAGE!\n")
-                    .append("   - THE ONLY EXCEPTION: switch to another language ONLY if the user's custom reading instruction EXPLICITLY commands translating/reading the book in a specific target language (e.g. \"читай на русском\", \"переводи на русский\", \"read this book in English\", \"translate into Spanish\").\n")
+                    .append("   - THE ONLY EXCEPTION - AND IT IS ABSOLUTE: when the user's custom reading command names a target language or script (in ANY language of that command - e.g. \"читай на русском\", \"Kitobning butun matnini o'zbek tilining lotin yozuvida o'qing\", \"o'zbek tilida o'qing\", \"read this book in English\", \"translate into Spanish\"), produce ALL segments in THAT language and script (translate the book's text on the fly as needed) NO MATTER the book's own language.\n")
                     .append("2. Recommend the best base Edge Neural voice matching that target speaking language and persona (`recommendedVoice`, e.g. \"ru-RU-DmitryNeural\", \"en-US-AndrewMultilingualNeural\", \"de-DE-FlorianMultilingualNeural\", \"de-DE-ConradNeural\", \"en-GB-RyanNeural\"). ")
                     .append("Note: Edge `*MultilingualNeural` voices (such as `de-DE-FlorianMultilingualNeural`, `en-US-AndrewMultilingualNeural`, `fr-FR-RemyMultilingualNeural`) can speak ANY language while carrying subtle native vocal character!");
             if (configuredVoice != null && !configuredVoice.trim().isEmpty()) {
@@ -3393,7 +3400,7 @@ StringBuilder prompt = new StringBuilder(8192);
                     .append("   - COMPLETENESS GUARANTEE: cover every sentence AND every formula of the book's BODY text in order - nothing may be skipped or silently dropped (page furniture - running heads/footers, publisher names, page numbers - is never body text, see the PAGE FURNITURE rule above). When the extracted text is damaged or disagrees with the page image, TRUST THE PAGE IMAGE and the `[P]` anchor blocks.\n");
             prompt.append("   - DYNAMIC SPEAKER VOICES (dialogue immersion): split `text` at SPEAKER-CHANGE boundaries so EACH segment has ONE speaker (narration flows uninterrupted); narrator keeps `recommendedVoice`, every speaking character gets \"voice\":\"<CAST voice>\", SAME voice per character. CAST: \"en-US-AndrewMultilingualNeural\" male warm, \"en-US-BrianMultilingualNeural\" male clear, \"de-DE-FlorianMultilingualNeural\" male deep/elder, \"en-US-EmmaMultilingualNeural\" female warm, \"de-DE-SeraphinaMultilingualNeural\" female young, \"ru-RU-DmitryNeural\" russian male, \"ru-RU-SvetlanaNeural\" russian female. NEVER change spoken words - only split & tag voices; stream as you go, do NOT pre-plan the whole page.\n");
             if (hasCustomPrompt) {
-                prompt.append("   - USER CUSTOM READING INSTRUCTION / PERSONA (HIGHEST PRIORITY FOR VOICE FILTER & EXTRA COMMENTARY):\n")
+                prompt.append("   - USER CUSTOM READING INSTRUCTION / PERSONA (HIGHEST PRIORITY - ITS LANGUAGE AND SCRIPT COMMANDS OVERRIDE THE BOOK-LANGUAGE RULE; IT ALSO SHAPES VOICE FILTER & EXTRA COMMENTARY):\n")
                         .append("     \"\"\"\n")
                         .append(customPrompt.trim()).append("\n")
                         .append("     \"\"\"\n")
@@ -3425,9 +3432,23 @@ StringBuilder prompt = new StringBuilder(8192);
                         .append("\n\"\"\"\n\n");
             }
 
+            if (hasCustomPrompt) {
+                prompt.append("\n").append(buildAbsoluteCommandBlock(customPrompt)).append("\n");
+            }
+
             prompt.append(formatAnchorBlocksPrompt(anchorBlocks, rawText));
 
                     return prompt.toString();
+    }
+
+    /** The user's reading command framed as a true system-level instruction block. */
+    static String buildAbsoluteCommandBlock(String customPrompt) {
+        StringBuilder sb = new StringBuilder(900);
+        sb.append("ABSOLUTE USER READING COMMAND (HIGHEST AUTHORITY - OVERRIDES THE BOOK-LANGUAGE DEFAULTS IN THE TASK INSTRUCTIONS):\n\"\"\"\n")
+                .append(customPrompt == null ? "" : customPrompt.trim())
+                .append("\n\"\"\"\n")
+                .append("When that command names a target language or script, produce EVERY spoken segment in it - translating the book's text on the fly as needed (Uzbek ALWAYS in the Latin script) - NO MATTER which language the book is printed in. Its persona and tone instructions apply to the whole narration as well.\n");
+        return sb.toString();
     }
 
     static String buildGemmaRequestJson(
@@ -3471,6 +3492,12 @@ StringBuilder prompt = new StringBuilder(8192);
 
             JSONObject root = new JSONObject();
             root.put("contents", new JSONArray().put(content));
+            if (hasCustomPrompt) {
+                JSONObject sysInst = new JSONObject();
+                sysInst.put("parts", new JSONArray().put(new JSONObject()
+                        .put("text", buildAbsoluteCommandBlock(customPrompt))));
+                root.put("systemInstruction", sysInst);
+            }
             root.put("generationConfig", genCfg);
             return root.toString();
         } catch (Exception e) {
