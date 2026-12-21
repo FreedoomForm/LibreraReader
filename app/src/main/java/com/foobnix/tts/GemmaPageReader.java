@@ -82,6 +82,29 @@ public final class GemmaPageReader {
     static final int GEMMA_RPM_SOFT_LIMIT = 28;
     private static final long DEFAULT_429_COOLDOWN_MS = 42_000L;
 
+    /** How many upcoming pages are prepared in the background while the current one plays. */
+    public static final int PREFETCH_AHEAD_PAGES = 4;
+
+    /**
+     * Rolling lookahead window: the pages to prepare in the background while {@code currentPage}
+     * is being played. Pages already scheduled/finished this session are skipped, so every page
+     * start simply refills the window without duplicating work or cancelling in-flight pages.
+     */
+    static java.util.List<Integer> planPrefetchPages(int currentPage, int totalPages,
+            java.util.Set<Integer> alreadyScheduled) {
+        java.util.ArrayList<Integer> out = new java.util.ArrayList<Integer>();
+        for (int delta = 1; delta <= PREFETCH_AHEAD_PAGES; delta++) {
+            int page = currentPage + delta;
+            if (page >= totalPages) {
+                break;
+            }
+            if (page >= 0 && (alreadyScheduled == null || !alreadyScheduled.contains(page))) {
+                out.add(page);
+            }
+        }
+        return out;
+    }
+
     public static final int PRIORITY_LIVE_TALK = 0;
     public static final int PRIORITY_FOREGROUND = 1;
     public static final int PRIORITY_PREFETCH = 2;

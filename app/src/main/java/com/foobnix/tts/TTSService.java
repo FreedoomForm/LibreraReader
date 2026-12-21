@@ -1200,9 +1200,12 @@ import java.util.concurrent.Future;
     private static final ExecutorService elementNavExec = Executors.newSingleThreadExecutor();
 
     /** Parallel lookahead pool for pre-analyzing & pre-synthesizing upcoming pages (N+1, N+2) while page N plays. */
-    private final ExecutorService nextPagePrefetchExec = Executors.newFixedThreadPool(2);
+    private final ExecutorService nextPagePrefetchExec = Executors.newFixedThreadPool(4);
     private final java.util.concurrent.atomic.AtomicLong prefetchGeneration =
             new java.util.concurrent.atomic.AtomicLong(0);
+    /** Pages whose background preparation is already scheduled/finished this session. */
+    private final java.util.Set<Integer> prefetchScheduled =
+            java.util.Collections.synchronizedSet(new java.util.HashSet<Integer>());
 
     /** BACKGROUND PAGE WORK gate: page analysis survives audio pause; cancelled only on
      *  page change / full stop (see PageWorkGate). 2026-12-01. */
@@ -1213,6 +1216,9 @@ import java.util.concurrent.Future;
 
     private void cancelNextPagePrefetch() {
         prefetchGeneration.incrementAndGet();
+        synchronized (prefetchScheduled) {
+            prefetchScheduled.clear();
+        }
     }
 
     /**
@@ -1229,7 +1235,10 @@ import java.util.concurrent.Future;
         if (TxtUtils.isEmpty(bookPath) || currentPage + 1 >= totalPages) {
             return;
         }
-        final long gen = prefetchGeneration.incrementAndGet();
+        // A window refill must NOT cancel sibling pages that are still being prepared - that
+        // was the "prefetch works only once" bug: every page start killed the in-flight
+        // preparation of the very page needed next. Only a full stop invalidates running work.
+        final long gen = prefetchGeneration.get();
         final EdgeTtsClient.CancelCheck prefetchCancel = new EdgeTtsClient.CancelCheck() {
             @Override
             public boolean isCancelled() {
@@ -1237,13 +1246,11 @@ import java.util.concurrent.Future;
             }
         };
 
-        // 15K-TPM Optimization: prefetch strictly N+1 (1 page ahead) instead of bursting N+1 & N+2 at once!
-        for (int delta = 1; delta <= 1; delta++) {
-            final int nextPage = currentPage + delta;
-            if (nextPage < 0 || nextPage >= totalPages) {
-                continue;
-            }
-            final String prevSummaryHint = (delta == 1) ? currentSpokenSummary : "";
+        // Rolling lookahead window (2026-12-20): prepare up to 4 upcoming pages in the
+        // background on every page start so the listener never waits on the AI pipeline.
+        for (final int nextPage : GemmaPageReader.planPrefetchPages(currentPage, totalPages, prefetchScheduled)) {
+            prefetchScheduled.add(nextPage);
+            final String prevSummaryHint = (nextPage == currentPage + 1) ? currentSpokenSummary : "";
             nextPagePrefetchExec.submit(new Runnable() {
                 @Override
                 public void run() {

@@ -1053,6 +1053,9 @@ public class TTSEngine {
         // German book read in Russian keeps the live word-by-word highlight on the German text.
         if (hlMap != null && hlMap.length > 0 && pageWords != null && !pageWords.isEmpty()) {
             int[] mapPageOfSrc = buildTranslationMapAlignment(pageWords, srcRaw, hlMap, startPtr);
+            if (mapPageOfSrc == null && hlAnchors != null && hlAnchors.length > 0) {
+                mapPageOfSrc = sweepAnchorRegionForTranslation(pageWords, srcRaw.size(), hlAnchors, startPtr);
+            }
             if (mapPageOfSrc != null) {
                 int from = Math.max(0, Math.min(s0, srcRaw.size()));
                 int[] mapTail = java.util.Arrays.copyOfRange(mapPageOfSrc, from, srcRaw.size());
@@ -1198,22 +1201,22 @@ public class TTSEngine {
         for (int i = 0; i < n; i++) {
             srcNorms[i] = normalizeWord(srcRaw.get(i));
         }
-        final int[] pageOfSrc = new int[n];
-        java.util.Arrays.fill(pageOfSrc, -1);
+        // Phase 1: locate every pair's source span. Only the PRINTED side must verify against
+        // the page - the spoken side may be reworded slightly by the model, so it falls back to
+        // word-count estimation at the cursor (the pairs cover the segment in reading order).
+        // Rows: {srcStart, srcLen, pageStart, pageEnd}; pageStart == -1 for unverified pairs.
+        final java.util.ArrayList<int[]> rows = new java.util.ArrayList<int[]>();
         int srcCursor = 0;
         int pageHint = Math.max(0, hintPtr);
+        int goodCount = 0;
         for (String[] pair : hlMap) {
             if (pair == null || pair.length < 2) {
-                return null;
+                continue;
             }
             String printed = pair[0] == null ? "" : pair[0].trim();
             String spoken = pair[1] == null ? "" : pair[1].trim();
-            if (printed.isEmpty() || spoken.isEmpty()) {
-                return null;
-            }
-            int[] printedRange = resolveAnchorWordRange(pageWords, new String[]{printed}, pageHint);
-            if (printedRange == null) {
-                return null;
+            if (printed.isEmpty() || spoken.isEmpty() || srcCursor >= n) {
+                continue;
             }
             java.util.ArrayList<String> spokenWords = new java.util.ArrayList<String>();
             for (String w : spoken.split("\\s+")) {
@@ -1222,38 +1225,135 @@ public class TTSEngine {
                 }
             }
             if (spokenWords.isEmpty()) {
-                return null;
+                continue;
             }
             final String[] spokenNorms = new String[spokenWords.size()];
             for (int i = 0; i < spokenWords.size(); i++) {
                 spokenNorms[i] = normalizeWord(spokenWords.get(i));
             }
-            int spanStart = -1;
-            for (int p = srcCursor; p + spokenNorms.length <= n; p++) {
-                boolean hit = true;
-                for (int i = 0; i < spokenNorms.length; i++) {
-                    if (!diffWordsLooselyEqual(srcNorms[p + i], spokenNorms[i])) {
-                        hit = false;
-                        break;
-                    }
-                }
-                if (hit) {
-                    spanStart = p;
+            int spanStart = locateSpan(srcNorms, spokenNorms, srcCursor);
+            if (spanStart < 0) {
+                spanStart = srcCursor;
+            }
+            int spanLen = Math.min(spokenNorms.length, n - spanStart);
+            if (spanLen <= 0) {
+                continue;
+            }
+            int[] printedRange = resolveAnchorWordRange(pageWords, new String[]{printed}, pageHint);
+            int pStart = -1;
+            int pEnd = -1;
+            if (printedRange != null) {
+                pStart = printedRange[0];
+                pEnd = printedRange[1];
+                pageHint = pEnd + 1;
+                goodCount++;
+            }
+            rows.add(new int[]{spanStart, spanLen, pStart, pEnd});
+            srcCursor = spanStart + spanLen;
+        }
+        if (goodCount == 0) {
+            return null;
+        }
+        // Phase 2: place the verified pairs, then fill the unverified gaps monotonically
+        // between them (or hold at the nearest verified word at the segment edges). ONE bad
+        // pair can no longer freeze the whole segment's highlight.
+        final int[] pageOfSrc = new int[n];
+        java.util.Arrays.fill(pageOfSrc, -1);
+        int lastGoodSrc = -1;
+        int lastGoodPage = -1;
+        int firstGoodSrc = -1;
+        int firstGoodPage = -1;
+        for (int[] row : rows) {
+            if (row[2] < 0) {
+                continue;
+            }
+            final int s0r = row[0], spanLen = row[1], pStart = row[2], pLen = row[3] - row[2] + 1;
+            for (int i = 0; i < spanLen; i++) {
+                int offset = spanLen == 1 ? 0 : (int) ((long) i * (pLen - 1) / (spanLen - 1));
+                pageOfSrc[s0r + i] = pStart + offset;
+            }
+            if (firstGoodSrc < 0) {
+                firstGoodSrc = s0r;
+                firstGoodPage = pStart;
+            }
+            if (lastGoodSrc >= 0 && s0r > lastGoodSrc + 1) {
+                fillTranslationGap(pageOfSrc, lastGoodSrc + 1, s0r - 1, lastGoodPage, pStart);
+            }
+            lastGoodSrc = s0r + spanLen - 1;
+            lastGoodPage = pStart + pLen - 1;
+        }
+        for (int i = 0; i < n; i++) {
+            if (pageOfSrc[i] < 0) {
+                pageOfSrc[i] = i < firstGoodSrc ? firstGoodPage : lastGoodPage;
+            }
+        }
+        return pageOfSrc;
+    }
+
+    /** Fills an unverified source span monotonically between two verified page anchors. */
+    private static void fillTranslationGap(int[] pageOfSrc, int srcFrom, int srcTo, int pageFrom, int pageTo) {
+        final int spanLen = srcTo - srcFrom + 1;
+        final int lo = pageFrom + 1;
+        final int hi = pageTo - 1;
+        for (int i = 0; i < spanLen; i++) {
+            final int idx = srcFrom + i;
+            if (idx < 0 || idx >= pageOfSrc.length) {
+                break;
+            }
+            if (hi < lo) {
+                pageOfSrc[idx] = pageFrom;
+            } else {
+                int offset = spanLen == 1 ? 0 : (int) ((long) i * (hi - lo) / (spanLen - 1));
+                pageOfSrc[idx] = lo + offset;
+            }
+        }
+    }
+
+    /** Contiguous loose-word span search; -1 when the phrase cannot be found from the cursor. */
+    private static int locateSpan(final String[] srcNorms, final String[] spokenNorms, final int from) {
+        final int n = srcNorms.length;
+        for (int p = Math.max(0, from); p + spokenNorms.length <= n; p++) {
+            boolean hit = true;
+            for (int i = 0; i < spokenNorms.length; i++) {
+                if (!diffWordsLooselyEqual(srcNorms[p + i], spokenNorms[i])) {
+                    hit = false;
                     break;
                 }
             }
-            if (spanStart < 0) {
-                return null;
+            if (hit) {
+                return p;
             }
-            final int pStart = printedRange[0];
-            final int pLen = printedRange[1] - printedRange[0] + 1;
-            final int spanLen = spokenNorms.length;
-            for (int i = 0; i < spanLen; i++) {
-                int offset = spanLen == 1 ? 0 : (int) ((long) i * (pLen - 1) / (spanLen - 1));
-                pageOfSrc[spanStart + i] = pStart + offset;
-            }
-            srcCursor = spanStart + spanLen;
-            pageHint = printedRange[1] + 1;
+        }
+        return -1;
+    }
+
+    /**
+     * Last-resort translation-mode alignment: when EVERY `map` pair failed to verify, the `hl`
+     * anchors still locate the segment's page region - sweep the spoken words monotonically
+     * across that region (first word at the region start, last word at its end) so the live
+     * highlight keeps moving instead of freezing on a bad model output.
+     */
+    static int[] sweepAnchorRegionForTranslation(
+            final java.util.List<org.ebookdroid.droids.mupdf.codec.TextWord> pageWords,
+            final int srcCount,
+            final String[] hlAnchors,
+            final int hintPtr) {
+        if (srcCount <= 0 || pageWords == null || hlAnchors == null || hlAnchors.length == 0) {
+            return null;
+        }
+        int[] range = resolveAnchorWordRange(pageWords, hlAnchors, Math.max(0, hintPtr));
+        if (range == null) {
+            return null;
+        }
+        final int pStart = Math.max(0, range[0]);
+        final int pEnd = Math.min(pageWords.size() - 1, range[1]);
+        if (pEnd < pStart) {
+            return null;
+        }
+        final int[] pageOfSrc = new int[srcCount];
+        for (int i = 0; i < srcCount; i++) {
+            int offset = srcCount == 1 ? 0 : (int) ((long) i * (pEnd - pStart) / (srcCount - 1));
+            pageOfSrc[i] = pStart + offset;
         }
         return pageOfSrc;
     }

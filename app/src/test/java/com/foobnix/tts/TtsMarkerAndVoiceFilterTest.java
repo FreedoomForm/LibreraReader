@@ -2663,6 +2663,18 @@ public class TtsMarkerAndVoiceFilterTest {
     }
 
     @Test
+    public void prefetchWindowPlansFourPagesAheadAndSkipsScheduled() {
+        // Rolling lookahead window: up to 4 upcoming pages, deduped against what is already
+        // scheduled this session, clamped at the end of the book
+        List<Integer> plan = GemmaPageReader.planPrefetchPages(10, 100, null);
+        assertEquals(Arrays.asList(11, 12, 13, 14), plan);
+        java.util.Set<Integer> scheduled = new java.util.HashSet<Integer>(Arrays.asList(12, 14));
+        assertEquals(Arrays.asList(11, 13), GemmaPageReader.planPrefetchPages(10, 100, scheduled));
+        assertEquals(Arrays.asList(98, 99), GemmaPageReader.planPrefetchPages(97, 100, null));
+        assertTrue(GemmaPageReader.planPrefetchPages(99, 100, null).isEmpty());
+    }
+
+    @Test
     public void narrationPromptsNeverReadPageFurniture() {
         // Publisher names / running heads printed on EVERY page must never be narrated:
         // a dedicated PAGE FURNITURE rule that explicitly overrides the completeness guarantee.
