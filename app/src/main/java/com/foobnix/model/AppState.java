@@ -450,6 +450,8 @@ public class AppState {
     public volatile String ttsGemmaPrompt = "";
     /** JSON blob with the role-prompt version history (see PromptVersionStore). */
     public volatile String ttsGemmaPromptVersions = "";
+    /** Path of the user-picked MP3 used as narrator background music ("" = catalog tracks). */
+    public volatile String ttsBgMusicFile = "";
     public volatile String ttsEdgeVoice = "";
     public volatile String ttsActivePersonaId = "";
     public volatile String ttsCustomPersonasJson = "[]";

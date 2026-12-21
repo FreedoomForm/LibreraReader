@@ -2717,6 +2717,32 @@ public class TtsMarkerAndVoiceFilterTest {
     }
 
     @Test
+    public void cacheKeyIgnoresConfiguredVoiceSoVoiceSwitchesAreInstant() {
+        // Changing the narrator voice must NEVER force a full AI re-analysis of already
+        // analyzed pages - the analysis is voice-agnostic (v10 key): EdgeTtsClient
+        // .resolveVoice() always prefers the user's explicit voice at synthesis time.
+        String k1 = TtsPageDiskCache.buildGemmaKey("/books/x.pdf", 5, "hello world", "",
+                "en-US-AndrewMultilingualNeural");
+        String k2 = TtsPageDiskCache.buildGemmaKey("/books/x.pdf", 5, "hello world", "",
+                "de-DE-FlorianMultilingualNeural");
+        String k3 = TtsPageDiskCache.buildGemmaKey("/books/x.pdf", 5, "hello world", "", "");
+        assertEquals(k1, k2);
+        assertEquals(k1, k3);
+        // the role prompt still creates its own analysis space
+        String k4 = TtsPageDiskCache.buildGemmaKey("/books/x.pdf", 5, "hello world",
+                "\u0447\u0438\u0442\u0430\u0439 \u043a\u0430\u043a \u043f\u0440\u043e\u0444\u0435\u0441\u0441\u043e\u0440", "");
+        assertFalse(k1.equals(k4));
+    }
+
+    @Test
+    public void myMp3TrackIdRoundTripsAndIsNotACatalogTrack() {
+        assertEquals(com.foobnix.tts.NarratorMusicCatalog.TRACK_MY_FILE,
+                com.foobnix.tts.NarratorMusicCatalog.normalizeTrackId(
+                        com.foobnix.tts.NarratorMusicCatalog.TRACK_MY_FILE));
+        assertEquals("", com.foobnix.tts.NarratorMusicCatalog.normalizeTrackId("definitely_not_a_track"));
+    }
+
+    @Test
     public void promptVersionsSnapshotRestoreAndDelete() {
         // Every distinct role-prompt edit becomes its own restore point (newest first);
         // empty text is never versioned and identical consecutive text is not duplicated.

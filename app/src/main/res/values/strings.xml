@@ -736,6 +736,8 @@
     <string name="tts_gemma_versions_item">Restore this version?</string>
     <string name="tts_gemma_versions_restore">Restore</string>
     <string name="tts_gemma_versions_delete">Delete</string>
+    <string name="tts_bgm_my_file">My MP3 file from this phone…</string>
+    <string name="tts_bgm_my_file_none">(no file chosen)</string>
     <string name="tts_gemma_preset_physics">Physics teacher</string>
     <string name="tts_gemma_preset_einstein">Einstein</string>
     <string name="tts_gemma_preset_storyteller">Storyteller</string>

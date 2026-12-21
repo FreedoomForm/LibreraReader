@@ -90,14 +90,17 @@ public final class TtsPageDiskCache {
             String rawText,
             String customPrompt,
             String configuredVoice) {
+        // The configured voice is deliberately NOT part of the key (v10): the page
+        // analysis is voice-agnostic - EdgeTtsClient.resolveVoice() always prefers the
+        // user's explicit voice at synthesis time. Keeping the voice in the key made
+        // every voice switch a full AI re-analysis of already-read pages (5+ minute
+        // waits); now switching voice reuses the cached analysis instantly.
         String safeText = rawText == null ? "" : rawText.trim();
         String safePrompt = GemmaVoicePersona.resolveEffectivePromptForCache(customPrompt);
-        String safeVoice = configuredVoice == null ? "" : configuredVoice.trim();
-        String raw = "v9|" + GemmaPageReader.getActiveCacheModelTag()
+        String raw = "v10|" + GemmaPageReader.getActiveCacheModelTag()
                 + "|b=" + (bookPath == null ? "" : bookPath)
                 + "|p=" + pageNumber
                 + "|t=" + sha256Hex(safeText) + ":" + safeText.length()
-                + "|v=" + safeVoice
                 + "|pr=" + sha256Hex(safePrompt) + ":" + safePrompt;
         return sha256Hex(raw);
     }

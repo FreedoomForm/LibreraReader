@@ -735,6 +735,8 @@
     <string name="tts_gemma_versions_item">Вернуть эту версию?</string>
     <string name="tts_gemma_versions_restore">Вернуть</string>
     <string name="tts_gemma_versions_delete">Удалить</string>
+    <string name="tts_bgm_my_file">Мой MP3-файл с телефона…</string>
+    <string name="tts_bgm_my_file_none">(файл не выбран)</string>
     <string name="tts_gemma_preset_physics">Учитель физики</string>
     <string name="tts_gemma_preset_einstein">Как Эйнштейн</string>
     <string name="tts_gemma_preset_storyteller">Рассказчик</string>
