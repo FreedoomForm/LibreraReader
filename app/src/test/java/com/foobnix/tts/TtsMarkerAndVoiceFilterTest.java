@@ -2750,11 +2750,11 @@ public class TtsMarkerAndVoiceFilterTest {
         // quality anchor the pipeline (and its tests) depend on.
         String[] zai = GemmaPageReader.buildZaiSystemAndUserPrompt(true, "Text", null, "", "", "");
         String gemma = GemmaPageReader.buildGemmaPromptText(true, "Text", null, "", "", "");
-        assertTrue(zai[0].contains("RULES (apply in order)"));
-        assertTrue(gemma.contains("TASKS (apply in order)"));
+        assertTrue(zai[0].contains("Rules:"));
+        assertTrue(gemma.contains("Tasks:"));
         for (String p : new String[]{zai[0], gemma}) {
             assertTrue(p.contains("4.1 PAGE FURNITURE"));
-            assertTrue(p.contains("4.5 GLUED-WORD REPAIR"));
+            assertTrue(p.contains("4.5 MATHEMATICAL TEXT & GLUED-WORD REPAIR"));
             assertTrue(p.contains("4.6 EVERY FORMULA MUST BE SPOKEN"));
             assertTrue(p.contains("4.7 COMPLETENESS GUARANTEE"));
             assertTrue(p.contains("4.13 HIGHLIGHT ANCHORS"));
