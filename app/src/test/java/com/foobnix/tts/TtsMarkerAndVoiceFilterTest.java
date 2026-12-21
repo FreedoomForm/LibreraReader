@@ -2698,14 +2698,22 @@ public class TtsMarkerAndVoiceFilterTest {
 
     @Test
     public void prefetchWindowPlansFourPagesAheadAndSkipsScheduled() {
-        // Rolling lookahead window: up to 4 upcoming pages, deduped against what is already
-        // scheduled this session, clamped at the end of the book
-        List<Integer> plan = GemmaPageReader.planPrefetchPages(10, 100, null);
+        // Rolling lookahead window: up to 4 upcoming pages, deduped against what was scheduled
+        // recently (TTL), clamped at the end of the book. Stale schedule entries - failed or
+        // stuck prefetch tasks - become eligible again so the window self-heals every page.
+        long now = 1_000_000L;
+        long ttl = GemmaPageReader.PREFETCH_SCHEDULE_TTL_MS;
+        List<Integer> plan = GemmaPageReader.planPrefetchPages(10, 100, null, now, ttl);
         assertEquals(Arrays.asList(11, 12, 13, 14), plan);
-        java.util.Set<Integer> scheduled = new java.util.HashSet<Integer>(Arrays.asList(12, 14));
-        assertEquals(Arrays.asList(11, 13), GemmaPageReader.planPrefetchPages(10, 100, scheduled));
-        assertEquals(Arrays.asList(98, 99), GemmaPageReader.planPrefetchPages(97, 100, null));
-        assertTrue(GemmaPageReader.planPrefetchPages(99, 100, null).isEmpty());
+        java.util.Map<Integer, Long> scheduled = new java.util.HashMap<Integer, Long>();
+        scheduled.put(12, now - 5_000L);  // recently scheduled -> skipped
+        scheduled.put(14, now - 5_000L);  // recently scheduled -> skipped
+        assertEquals(Arrays.asList(11, 13), GemmaPageReader.planPrefetchPages(10, 100, scheduled, now, ttl));
+        // A schedule entry older than the TTL is re-planned (self-healing retry)
+        scheduled.put(12, now - ttl - 1_000L);
+        assertEquals(Arrays.asList(11, 12, 13), GemmaPageReader.planPrefetchPages(10, 100, scheduled, now, ttl));
+        assertEquals(Arrays.asList(98, 99), GemmaPageReader.planPrefetchPages(97, 100, null, now, ttl));
+        assertTrue(GemmaPageReader.planPrefetchPages(99, 100, null, now, ttl).isEmpty());
     }
 
     @Test

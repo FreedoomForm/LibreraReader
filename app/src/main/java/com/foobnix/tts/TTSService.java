@@ -1203,9 +1203,14 @@ import java.util.concurrent.Future;
     private final ExecutorService nextPagePrefetchExec = Executors.newFixedThreadPool(4);
     private final java.util.concurrent.atomic.AtomicLong prefetchGeneration =
             new java.util.concurrent.atomic.AtomicLong(0);
-    /** Pages whose background preparation is already scheduled/finished this session. */
-    private final java.util.Set<Integer> prefetchScheduled =
-            java.util.Collections.synchronizedSet(new java.util.HashSet<Integer>());
+    /** Pages whose background preparation is already scheduled this session (time-scheduled). */
+    private final java.util.Map<Integer, Long> prefetchScheduled =
+            java.util.Collections.synchronizedMap(new java.util.HashMap<Integer, Long>());
+    /** A background prefetch task gives up after this many ms so one stuck AI retry can never
+     *  clog an executor thread - the page becomes eligible again via the schedule TTL. */
+    private static final long PREFETCH_TASK_DEADLINE_MS = 150_000L;
+    /** Small per-page stagger so P+1 always reaches the AI gate before P+2..P+4. */
+    private static final long PREFETCH_STAGGER_MS = 1_500L;
 
     /** BACKGROUND PAGE WORK gate: page analysis survives audio pause; cancelled only on
      *  page change / full stop (see PageWorkGate). 2026-12-01. */
@@ -1248,13 +1253,30 @@ import java.util.concurrent.Future;
 
         // Rolling lookahead window (2026-12-20): prepare up to 4 upcoming pages in the
         // background on every page start so the listener never waits on the AI pipeline.
-        for (final int nextPage : GemmaPageReader.planPrefetchPages(currentPage, totalPages, prefetchScheduled)) {
-            prefetchScheduled.add(nextPage);
+        for (final int nextPage : GemmaPageReader.planPrefetchPages(currentPage, totalPages,
+                prefetchScheduled, System.currentTimeMillis(), GemmaPageReader.PREFETCH_SCHEDULE_TTL_MS)) {
+            prefetchScheduled.put(nextPage, System.currentTimeMillis());
             final String prevSummaryHint = (nextPage == currentPage + 1) ? currentSpokenSummary : "";
+            // Per-task deadline + stagger: a stuck retry gives up after 2.5 minutes and the
+            // closer page always wins the single-flight AI gate over deeper window pages.
+            final long taskStartMs = System.currentTimeMillis();
+            final EdgeTtsClient.CancelCheck pageCancel = new EdgeTtsClient.CancelCheck() {
+                @Override
+                public boolean isCancelled() {
+                    return prefetchCancel.isCancelled()
+                            || System.currentTimeMillis() - taskStartMs > PREFETCH_TASK_DEADLINE_MS;
+                }
+            };
             nextPagePrefetchExec.submit(new Runnable() {
                 @Override
                 public void run() {
-                    if (prefetchCancel.isCancelled()) {
+                    try {
+                        Thread.sleep(PREFETCH_STAGGER_MS * (nextPage - currentPage - 1));
+                    } catch (InterruptedException ie) {
+                        Thread.currentThread().interrupt();
+                        return;
+                    }
+                    if (pageCancel.isCancelled()) {
                         return;
                     }
                     try {
@@ -1270,11 +1292,11 @@ import java.util.concurrent.Future;
                         List<GemmaPageReader.AnchorBlock> nextAnchors = null;
 
                         CodecDocument dc = getDC();
-                        if (dc == null || prefetchCancel.isCancelled()) {
+                        if (dc == null || pageCancel.isCancelled()) {
                             return;
                         }
                         synchronized (dcLock) {
-                            if (prefetchCancel.isCancelled() || nextPage >= dc.getPageCount()) {
+                            if (pageCancel.isCancelled() || nextPage >= dc.getPageCount()) {
                                 return;
                             }
                             CodecPage np = dc.getPage(nextPage);
@@ -1319,7 +1341,7 @@ import java.util.concurrent.Future;
                             }
                         }
 
-                        if (prefetchCancel.isCancelled()) {
+                        if (pageCancel.isCancelled()) {
                             return;
                         }
 
@@ -1345,8 +1367,8 @@ import java.util.concurrent.Future;
                                     customPrompt,
                                     prevSummaryHint,
                                     null,
-                                    prefetchCancel);
-                            if (prefetchCancel.isCancelled()) {
+                                    pageCancel);
+                            if (pageCancel.isCancelled()) {
                                 return;
                             }
                             if (res != null && !res.segments.isEmpty()) {
@@ -1359,7 +1381,7 @@ import java.util.concurrent.Future;
                             }
                         }
 
-                        if (prefetchCancel.isCancelled()) {
+                        if (pageCancel.isCancelled()) {
                             return;
                         }
                         if (nextSegments == null || nextSegments.isEmpty()) {
@@ -1371,7 +1393,7 @@ import java.util.concurrent.Future;
 
                         // Pre-synthesize the first TWO spoken segments of upcoming pages into TtsPageDiskCache
                         int preSynthCount = 0;
-                        for (int si = 0; si < nextSegments.size() && preSynthCount < 2 && !prefetchCancel.isCancelled(); si++) {
+                        for (int si = 0; si < nextSegments.size() && preSynthCount < 2 && !pageCancel.isCancelled(); si++) {
                             GemmaPageReader.Segment seg = nextSegments.get(si);
                             if (seg == null || seg.text == null || seg.text.trim().isEmpty()) {
                                 continue;
@@ -1393,7 +1415,7 @@ import java.util.concurrent.Future;
                                     effPitch,
                                     prefetchTmp,
                                     false,
-                                    prefetchCancel);
+                                    pageCancel);
                             try {
                                 prefetchTmp.delete();
                             } catch (Throwable ignored) {}

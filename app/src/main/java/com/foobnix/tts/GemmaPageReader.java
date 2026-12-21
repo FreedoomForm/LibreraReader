@@ -85,22 +85,31 @@ public final class GemmaPageReader {
     /** How many upcoming pages are prepared in the background while the current one plays. */
     public static final int PREFETCH_AHEAD_PAGES = 4;
 
+    /** A scheduled page is re-planned after this many ms (self-healing after failed/stuck tasks). */
+    public static final long PREFETCH_SCHEDULE_TTL_MS = 90_000L;
+
     /**
      * Rolling lookahead window: the pages to prepare in the background while {@code currentPage}
-     * is being played. Pages already scheduled/finished this session are skipped, so every page
-     * start simply refills the window without duplicating work or cancelling in-flight pages.
+     * is being played. Pages scheduled within {@code scheduleTtlMs} are skipped, so every page
+     * start refills the window without duplicating fresh work - while failed or dead pages
+     * become eligible again once their schedule entry goes stale.
      */
     static java.util.List<Integer> planPrefetchPages(int currentPage, int totalPages,
-            java.util.Set<Integer> alreadyScheduled) {
+            java.util.Map<Integer, Long> alreadyScheduled, long nowMs, long scheduleTtlMs) {
         java.util.ArrayList<Integer> out = new java.util.ArrayList<Integer>();
         for (int delta = 1; delta <= PREFETCH_AHEAD_PAGES; delta++) {
             int page = currentPage + delta;
             if (page >= totalPages) {
                 break;
             }
-            if (page >= 0 && (alreadyScheduled == null || !alreadyScheduled.contains(page))) {
-                out.add(page);
+            if (page < 0) {
+                continue;
             }
+            Long scheduledAt = alreadyScheduled == null ? null : alreadyScheduled.get(page);
+            if (scheduledAt != null && nowMs - scheduledAt < scheduleTtlMs) {
+                continue;
+            }
+            out.add(page);
         }
         return out;
     }
