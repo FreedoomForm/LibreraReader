@@ -1738,8 +1738,8 @@ public class TtsMarkerAndVoiceFilterTest {
                         String m = j.getString("model");
                         seenModels.add(m);
                         // Verify multimodal user message content array has image_url Data URL on EVERY attempt!
-                        String imgUrl = j.getJSONArray("messages")
-                                .getJSONObject(1)
+                        org.json.JSONArray msgs = j.getJSONArray("messages");
+                        String imgUrl = msgs.getJSONObject(msgs.length() - 1)
                                 .getJSONArray("content")
                                 .getJSONObject(0)
                                 .getJSONObject("image_url")
