@@ -448,6 +448,8 @@ public class AppState {
     public volatile String ttsAiProvider = AI_PROVIDER_AUTO;
     public volatile String cfRouterUrl = "";
     public volatile String ttsGemmaPrompt = "";
+    /** JSON blob with the role-prompt version history (see PromptVersionStore). */
+    public volatile String ttsGemmaPromptVersions = "";
     public volatile String ttsEdgeVoice = "";
     public volatile String ttsActivePersonaId = "";
     public volatile String ttsCustomPersonasJson = "[]";

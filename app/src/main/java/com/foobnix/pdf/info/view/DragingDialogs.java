@@ -1013,13 +1013,33 @@ public class DragingDialogs {
                     }
                 });
 
+                // ---- Role-prompt version history: every user edit becomes a restore point ----
+                final Runnable snapshotPromptVersion = new Runnable() {
+                    @Override public void run() {
+                        AppState.get().ttsGemmaPromptVersions = com.foobnix.tts.PromptVersionStore.snapshot(
+                                AppState.get().ttsGemmaPromptVersions,
+                                AppState.get().ttsGemmaPrompt,
+                                System.currentTimeMillis());
+                        AppState.get().save(activity);
+                    }
+                };
+                snapshotPromptVersion.run();
+                ttsGemmaPromptInput.setOnFocusChangeListener(new android.view.View.OnFocusChangeListener() {
+                    @Override public void onFocusChange(View v, boolean hasFocus) {
+                        if (!hasFocus) {
+                            snapshotPromptVersion.run();
+                        }
+                    }
+                });
+
                 final int chipColor = TintUtil.isLightSurface(activity, android.R.attr.colorBackground)
                         ? TintUtil.color : MagicHelper.getTextOrIconColor();
                 final TextView presetDefault = view.findViewById(R.id.ttsGemmaPresetDefault);
                 final TextView presetPhysics = view.findViewById(R.id.ttsGemmaPresetPhysics);
                 final TextView presetEinstein = view.findViewById(R.id.ttsGemmaPresetEinstein);
                 final TextView presetStory = view.findViewById(R.id.ttsGemmaPresetStoryteller);
-                for (TextView chip : new TextView[]{presetDefault, presetPhysics, presetEinstein, presetStory}) {
+                final TextView presetVersions = view.findViewById(R.id.ttsGemmaPresetVersions);
+                for (TextView chip : new TextView[]{presetDefault, presetPhysics, presetEinstein, presetStory, presetVersions}) {
                     if (chip != null) {
                         chip.setTextColor(chipColor);
                         TintUtil.asLinkButton(chip, 0);
@@ -1075,6 +1095,63 @@ public class DragingDialogs {
                 final TextView timerTime = view.findViewById(R.id.timerTime);
 
                 final TextView timerStart = view.findViewById(R.id.timerStart);
+                if (presetVersions != null) {
+                    presetVersions.setOnClickListener(new OnClickListener() {
+                        @Override public void onClick(View v) {
+                            snapshotPromptVersion.run();
+                            java.util.List<com.foobnix.tts.PromptVersionStore.Entry> versions =
+                                    com.foobnix.tts.PromptVersionStore.list(AppState.get().ttsGemmaPromptVersions);
+                            if (versions.isEmpty()) {
+                                android.widget.Toast.makeText(activity, R.string.tts_gemma_versions_empty, android.widget.Toast.LENGTH_SHORT).show();
+                                return;
+                            }
+                            final String[] labels = new String[versions.size()];
+                            final String[] texts = new String[versions.size()];
+                            for (int i = 0; i < versions.size(); i++) {
+                                com.foobnix.tts.PromptVersionStore.Entry e = versions.get(i);
+                                String excerpt = e.text.trim().replace('\n', ' ');
+                                if (excerpt.length() > 60) {
+                                    excerpt = excerpt.substring(0, 60) + "…";
+                                }
+                                labels[i] = new java.text.SimpleDateFormat("dd.MM HH:mm", java.util.Locale.US)
+                                        .format(new java.util.Date(e.ts)) + " · " + excerpt;
+                                texts[i] = e.text;
+                            }
+                            final android.app.AlertDialog.Builder picker = new android.app.AlertDialog.Builder(activity);
+                            picker.setTitle(R.string.tts_gemma_versions_title);
+                            picker.setItems(labels, new android.content.DialogInterface.OnClickListener() {
+                                @Override public void onClick(android.content.DialogInterface d, final int which) {
+                                    final android.app.AlertDialog.Builder action = new android.app.AlertDialog.Builder(activity);
+                                    action.setTitle(labels[which]);
+                                    action.setItems(new CharSequence[]{
+                                            activity.getString(R.string.tts_gemma_versions_restore),
+                                            activity.getString(R.string.tts_gemma_versions_delete)},
+                                            new android.content.DialogInterface.OnClickListener() {
+                                                @Override public void onClick(android.content.DialogInterface dd, int what) {
+                                                    if (what == 0) {
+                                                        ttsGemmaPromptInput.setText(texts[which]);
+                                                        ttsGemmaPromptInput.setSelection(texts[which].length());
+                                                        AppState.get().ttsGemmaPrompt = texts[which];
+                                                        AppState.get().save(activity);
+                                                        com.foobnix.tts.GemmaPageReader.clearCache();
+                                                        com.foobnix.tts.TTSService.clearEdgeResumeStateStatic();
+                                                    } else {
+                                                        AppState.get().ttsGemmaPromptVersions = com.foobnix.tts.PromptVersionStore.delete(
+                                                                AppState.get().ttsGemmaPromptVersions, which);
+                                                        AppState.get().save(activity);
+                                                    }
+                                                }
+                                            });
+                                    action.setNegativeButton(android.R.string.cancel, null);
+                                    action.show();
+                                }
+                            });
+                            picker.setNegativeButton(android.R.string.cancel, null);
+                            picker.show();
+                        }
+                    });
+                }
+
                 final TextView ttsPlayMusicFile = view.findViewById(R.id.ttsPlayMusicFile);
                 ttsPlayMusicFile.setText("▶ " + ttsPlayMusicFile.getText());
 

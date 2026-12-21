@@ -2717,6 +2717,54 @@ public class TtsMarkerAndVoiceFilterTest {
     }
 
     @Test
+    public void promptVersionsSnapshotRestoreAndDelete() {
+        // Every distinct role-prompt edit becomes its own restore point (newest first);
+        // empty text is never versioned and identical consecutive text is not duplicated.
+        String blob = "";
+        blob = com.foobnix.tts.PromptVersionStore.snapshot(blob, "Read like a professor", 1000L);
+        blob = com.foobnix.tts.PromptVersionStore.snapshot(blob, "Read like a professor", 2000L); // dedupe
+        blob = com.foobnix.tts.PromptVersionStore.snapshot(blob, "", 2500L); // empty never versioned
+        blob = com.foobnix.tts.PromptVersionStore.snapshot(blob, "Read in Uzbek", 3000L);
+        blob = com.foobnix.tts.PromptVersionStore.snapshot(blob, "\u041e\u0431\u0440\u0430\u0437 \u0422\u0435\u0441\u043b\u044b v2 \u2014 \u0431\u043e\u043b\u0435\u0435 \u0441\u043f\u043e\u043a\u043e\u0439\u043d\u043e", 4000L);
+
+        java.util.List<com.foobnix.tts.PromptVersionStore.Entry> versions = com.foobnix.tts.PromptVersionStore.list(blob);
+        assertEquals(3, versions.size());
+        assertEquals("\u041e\u0431\u0440\u0430\u0437 \u0422\u0435\u0441\u043b\u044b v2 \u2014 \u0431\u043e\u043b\u0435\u0435 \u0441\u043f\u043e\u043a\u043e\u0439\u043d\u043e", versions.get(0).text);
+        assertEquals(4000L, versions.get(0).ts);
+        assertEquals("Read in Uzbek", versions.get(1).text);
+        assertEquals("Read like a professor", versions.get(2).text);
+
+        // Deleting the newest version makes the previous edit the newest restore point.
+        String afterDelete = com.foobnix.tts.PromptVersionStore.delete(blob, 0);
+        java.util.List<com.foobnix.tts.PromptVersionStore.Entry> rest = com.foobnix.tts.PromptVersionStore.list(afterDelete);
+        assertEquals(2, rest.size());
+        assertEquals("Read in Uzbek", rest.get(0).text);
+
+        // A corrupt history blob must never crash the settings UI.
+        assertTrue(com.foobnix.tts.PromptVersionStore.list("{not json").isEmpty());
+    }
+
+    @Test
+    public void promptContractIsStructuredAndKeepsQualityAnchors() {
+        // The page prompts are a numbered OUTPUT CONTRACT that still carries every
+        // quality anchor the pipeline (and its tests) depend on.
+        String[] zai = GemmaPageReader.buildZaiSystemAndUserPrompt(true, "Text", null, "", "", "");
+        String gemma = GemmaPageReader.buildGemmaPromptText(true, "Text", null, "", "", "");
+        assertTrue(zai[0].contains("RULES (apply in order)"));
+        assertTrue(gemma.contains("TASKS (apply in order)"));
+        for (String p : new String[]{zai[0], gemma}) {
+            assertTrue(p.contains("4.1 PAGE FURNITURE"));
+            assertTrue(p.contains("4.5 GLUED-WORD REPAIR"));
+            assertTrue(p.contains("4.6 EVERY FORMULA MUST BE SPOKEN"));
+            assertTrue(p.contains("4.7 COMPLETENESS GUARANTEE"));
+            assertTrue(p.contains("4.13 HIGHLIGHT ANCHORS"));
+            assertTrue(p.contains("5 \u043c\u0435\u0442\u0440\u043e\u0432"));
+            assertTrue(p.contains("VECTORS, MATRICES & MATHEMATICAL CONTINUITY RULE"));
+            assertTrue(p.contains("SPEAKER-CHANGE"));
+        }
+    }
+
+    @Test
     public void narrationPromptsNeverReadPageFurniture() {
         // Publisher names / running heads printed on EVERY page must never be narrated:
         // a dedicated PAGE FURNITURE rule that explicitly overrides the completeness guarantee.

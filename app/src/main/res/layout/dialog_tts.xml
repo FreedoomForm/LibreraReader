@@ -215,6 +215,15 @@
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:text="@string/tts_gemma_preset_storyteller"
+                            android:textSize="12sp"
+                            android:layout_marginRight="4dip" />
+
+                        <TextView
+                            android:id="@+id/ttsGemmaPresetVersions"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="@string/tts_gemma_versions"
+                            android:textStyle="bold"
                             android:textSize="12sp" />
                     </LinearLayout>
                 </HorizontalScrollView>
