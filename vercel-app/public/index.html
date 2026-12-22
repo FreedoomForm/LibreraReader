@@ -439,6 +439,37 @@
   const SERVER_TOKEN_KEY = 'librera_vercel_admin_token';
   let serverToken = localStorage.getItem(SERVER_TOKEN_KEY) || '';
   let rtState = null;
+  let restoredFromBackup = false;
+
+  // ПЕРЕНОС СО СТАРОЙ ВЕРСИИ САЙТА: старое поле «GitHub OTA-токен» хранилось в
+  // localStorage открытым текстом под именем ghOtaToken — переносим его в зашифрованное
+  // хранилище нового поля «GitHub-токен», чтобы не вводить заново.
+  async function migrateLegacyOtaToken() {
+    try {
+      const legacy = (localStorage.getItem('ghOtaToken') || '').trim();
+      if (!legacy) return;
+      if (($('ghWriteToken').value || '').trim()) { localStorage.removeItem('ghOtaToken'); return; }
+      $('ghWriteToken').value = legacy;
+      await saveGithubTokenEncrypted(legacy);
+      localStorage.removeItem('ghOtaToken');
+      showToast('GitHub-токен со старой версии сайта перенесён автоматически');
+    } catch {}
+  }
+
+  // ВОЗВРАТ КЛЮЧЕЙ ИЗ ПАМЯТИ РОУТЕРА: если облако и копия браузера пусты, а сервер ещё
+  // помнит добавленные ключи — возвращаем их оттуда.
+  function rescueKeysFromRouter() {
+    if (!rtState) return;
+    const rtG = (rtState.googleKeys || []).map((x) => x.id).filter(Boolean);
+    const rtZ = (rtState.zaiKeys || []).map((x) => x.id).filter(Boolean);
+    const haveAny = (state.googleKeys || []).length + (state.zaiKeys || []).length > 0;
+    if (haveAny || (!rtG.length && !rtZ.length)) return;
+    state.googleKeys = rtG;
+    state.zaiKeys = rtZ;
+    state.disabledKeys = [];
+    render();
+    showToast('Ключи возвращены из памяти роутера — нажмите «☁ Опубликовать в APK сейчас» в блоке 4, чтобы закрепить их в облаке');
+  }
 
   async function api(action, payload = {}) {
     const clientSnapshot = localStorage.getItem('librera_pool_lbr1_backup') || '';
@@ -463,7 +494,10 @@
       throw new Error('Сессия роутера истекла — войдите заново');
     }
     if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
-    if (data.state && data.state.lbr1Snapshot) {
+    if (data.state && data.state.lbr1Snapshot && !localStorage.getItem('librera_pool_lbr1_backup')) {
+      // Первичная страховка: если полной браузерной копии ещё нет — запомним хотя бы
+      // серверную. Полная копия (с ключами) пишется из encryptCurrentPoolToLbr1 и НЕ
+      // перезаписывается серверными конвертами без ключей.
       localStorage.setItem('librera_pool_lbr1_backup', data.state.lbr1Snapshot);
     }
     return data;
@@ -545,6 +579,7 @@
       rtState = (await api('state')).state;
       localBackendAvailable = true;
       renderRouter();
+      rescueKeysFromRouter();
     } catch (e) {
       if (String(e.message).indexOf('Сессия') >= 0) showToast(e.message);
     }
@@ -699,6 +734,9 @@
     combined.set(ctU8, iv.length);
     const lbr = 'LBR1.' + bytesToB64(combined);
     $('lbrPreview').value = lbr;
+    // Полная резервная копия пула (С ключами) в браузере: именно она возвращает все
+    // введённые значения после перезапуска сервера и служит источником clientSnapshot.
+    try { localStorage.setItem('librera_pool_lbr1_backup', lbr); } catch {}
     return { lbr, payload };
   }
 
@@ -722,7 +760,8 @@
     });
     if (!res.ok) throw new Error(`GitHub API HTTP ${res.status}`);
     const rel = await res.json();
-    const dec = await decryptLbr1Envelope(rel.body || '');
+    let dec = {};
+    try { dec = await decryptLbr1Envelope(rel.body || ''); } catch (e) { dec = {}; }
     state = {
       ...state,
       ...dec,
@@ -730,9 +769,38 @@
       zaiKeys: Array.isArray(dec.zaiKeys) ? dec.zaiKeys : [],
       disabledKeys: Array.isArray(dec.disabledKeys) ? dec.disabledKeys : []
     };
+    // ВОЗВРАТ СОХРАНЁННЫХ ЗНАЧЕНИЙ: полная резервная копия этого браузера (с ключами)
+    // восстанавливает всё, что было введено раньше — новые значения не приходится
+    // вводить заново. Правило: более свежая копия побеждает; если облако пришло пустым
+    // (без единого ключа) — ключи возвращаются из копии в любом случае.
+    try {
+      const backupRaw = localStorage.getItem('librera_pool_lbr1_backup');
+      if (backupRaw && backupRaw.indexOf('LBR1.') >= 0) {
+        const backup = await decryptLbr1Envelope(backupRaw);
+        const bkHasKeys = (backup.googleKeys || []).length + (backup.zaiKeys || []).length > 0;
+        const cloudEmpty = !(dec.googleKeys || []).length && !(dec.zaiKeys || []).length;
+        const bkNewer = !dec.updatedAt || (backup.updatedAt && new Date(backup.updatedAt) > new Date(dec.updatedAt));
+        if (backup && bkHasKeys && (bkNewer || cloudEmpty)) {
+          state = {
+            ...state,
+            ...backup,
+            googleKeys: Array.isArray(backup.googleKeys) ? backup.googleKeys : [],
+            zaiKeys: Array.isArray(backup.zaiKeys) ? backup.zaiKeys : [],
+            disabledKeys: Array.isArray(backup.disabledKeys) ? backup.disabledKeys : []
+          };
+          restoredFromBackup = true;
+        }
+      }
+    } catch {}
     await encryptCurrentPoolToLbr1();
     render();
-    $('stSync').innerHTML = `<span class="pill ok">Синхронизировано</span><div style="font-size:11px;color:var(--muted);margin-top:4px">${state.updatedAt ? new Date(state.updatedAt).toLocaleString('ru-RU') : 'Активно'}</div>`;
+    if (restoredFromBackup) {
+      $('stSync').innerHTML = '<span class="pill ok">Восстановлено из копии браузера</span><div style="font-size:11px;color:var(--muted);margin-top:4px">Сохранённые ключи и настройки возвращены — публикация в блоке 4 закрепит их в облаке</div>';
+      showToast('Все сохранённые значения (ключи, настройки) возвращены из резервной копии этого браузера');
+      restoredFromBackup = false;
+    } else {
+      $('stSync').innerHTML = `<span class="pill ok">Синхронизировано</span><div style="font-size:11px;color:var(--muted);margin-top:4px">${state.updatedAt ? new Date(state.updatedAt).toLocaleString('ru-RU') : 'Активно'}</div>`;
+    }
   }
 
   async function publishPoolChanges() {
@@ -954,6 +1022,12 @@
       };
       const d = await api('update_tuning', { tuning });
       rtState = d.state; renderRouter();
+      // Синхронизация с браузерной копией пула, чтобы копия не откатила настройки
+      state.tuning = rtState.tuning;
+      state.cfWorkerUrl = rtState.cfWorkerUrl;
+      state.routingStrategy = rtState.routingStrategy;
+      if (rtState.pageSystemPrompt != null) state.pageSystemPrompt = rtState.pageSystemPrompt;
+      try { await encryptCurrentPoolToLbr1(); } catch {}
       $('tunOtaStatus').textContent = otaStatusText(d.ota);
       showToast(d.ota && d.ota.ok ? 'Сохранено и опубликовано' : 'Сохранено (OTA не опубликован)');
     } catch (e) { showToast('Ошибка: ' + e.message); }
@@ -979,6 +1053,8 @@
       const r = await api('cf_deploy', { cloudflareApiToken: cfTok });
       rtState = r.state;
       renderRouter();
+      state.cfWorkerUrl = rtState.cfWorkerUrl;
+      try { await encryptCurrentPoolToLbr1(); } catch {}
       out.textContent = `✅ Готово: ${r.deployed.workerUrl}`;
     } catch (e) { out.textContent = '❌ ' + e.message; }
     finally { $('btnCfDeploy').disabled = false; }
@@ -989,6 +1065,7 @@
     $('loginBtn').disabled = true;
     try {
       await unlockWithCredentials($('loginUser').value, $('loginPass').value);
+      await migrateLegacyOtaToken();
       $('loginBox').classList.add('hidden');
       $('appBox').classList.remove('hidden');
       await fetchCloudPool();
@@ -999,6 +1076,7 @@
         rtState = r.state;
         localBackendAvailable = true;
         renderRouter();
+        rescueKeysFromRouter();
       } catch {
         localBackendAvailable = false;
         showToast('Живой роутер сейчас недоступен — статистика и настройки озвучки будут пустыми');
@@ -1151,6 +1229,7 @@
       const idx = savedPassphrase.indexOf(':');
       try {
         await unlockWithCredentials(savedPassphrase.slice(0, idx), savedPassphrase.slice(idx + 1));
+        await migrateLegacyOtaToken();
         $('loginBox').classList.add('hidden');
         $('appBox').classList.remove('hidden');
         await fetchCloudPool();

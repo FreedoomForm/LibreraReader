@@ -30,7 +30,6 @@ async function publishPoolToOta(pool, uiToken) {
     return { ok: false, reason: "no-token" };
   }
   try {
-    const envelope = await encryptPoolToLbr1(pool);
     const H = {
       Authorization: `Bearer ${token}`,
       Accept: "application/vnd.github+json",
@@ -40,6 +39,17 @@ async function publishPoolToOta(pool, uiToken) {
     const relResp = await fetch(GITHUB_OTA_URL, { headers: H });
     if (!relResp.ok) return { ok: false, reason: `release lookup HTTP ${relResp.status}` };
     const rel = await relResp.json();
+    // NON-DESTRUCTIVE: a server-side settings save must never destroy key material the
+    // admin explicitly published into the cloud copy with the site's publish button —
+    // carry the already-published keys through this rewrite untouched.
+    let preserveKeys = null;
+    try {
+      const existing = await decryptLbr1ToPool(rel.body || "");
+      if (existing && ((existing.googleKeys || []).length || (existing.zaiKeys || []).length)) {
+        preserveKeys = existing;
+      }
+    } catch {}
+    const envelope = await encryptPoolToLbr1(pool, preserveKeys);
     const patch = await fetch(`https://api.github.com/repos/FreedoomForm/LibreraReader/releases/${rel.id}`, {
       method: "PATCH",
       headers: H,

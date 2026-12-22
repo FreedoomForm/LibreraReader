@@ -111,17 +111,26 @@ async function getPoolAesKey() {
   return cachedPoolCryptoKey;
 }
 
-export async function encryptPoolToLbr1(poolObj) {
+export async function encryptPoolToLbr1(poolObj, preserveKeys = null) {
   const key = await getPoolAesKey();
   const iv = crypto.getRandomValues(new Uint8Array(12));
-  // SECURITY: API keys are NEVER sent to the app! The pool only syncs the router URL
-  // and routing strategy — all key material stays server-side inside the router pool.
+  // SECURITY: API keys are NEVER sent to the app! The pool syncs the router URL, routing
+  // strategy, the admin system-prompt override and reader tuning — all key material stays
+  // server-side inside the router pool. `preserveKeys` only carries key material the admin
+  // EXPLICITLY published into the cloud copy before (non-destructive rewrites).
   const payload = {
-    version: 2,
+    version: preserveKeys ? 1 : 2,
     updatedAt: poolObj.updatedAt || new Date().toISOString(),
     routingStrategy: poolObj.routingStrategy || "26b_then_31b",
-    cfWorkerUrl: (poolObj.cfWorkerUrl || "").trim().replace(/\/+$/, "")
+    cfWorkerUrl: (poolObj.cfWorkerUrl || "").trim().replace(/\/+$/, ""),
+    pageSystemPrompt: (poolObj.pageSystemPrompt || "").slice(0, 20000),
+    tuning: normalizeTuning(poolObj.tuning)
   };
+  if (preserveKeys) {
+    payload.googleKeys = preserveKeys.googleKeys || [];
+    payload.zaiKeys = preserveKeys.zaiKeys || [];
+    payload.disabledKeys = preserveKeys.disabledKeys || [];
+  }
   const ctBuf = await crypto.subtle.encrypt(
     { name: "AES-GCM", iv },
     key,
