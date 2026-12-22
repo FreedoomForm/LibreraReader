@@ -101,7 +101,9 @@ public final class TtsPageDiskCache {
                 + "|b=" + (bookPath == null ? "" : bookPath)
                 + "|p=" + pageNumber
                 + "|t=" + sha256Hex(safeText) + ":" + safeText.length()
-                + "|pr=" + sha256Hex(safePrompt) + ":" + safePrompt;
+                + "|pr=" + sha256Hex(safePrompt) + ":" + safePrompt
+                + "|sov=" + sha256Hex(GemmaPageReader.remotePageSystemPrompt == null
+                        ? "" : GemmaPageReader.remotePageSystemPrompt.trim());
         return sha256Hex(raw);
     }
 

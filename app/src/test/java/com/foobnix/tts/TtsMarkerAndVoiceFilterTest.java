@@ -2717,6 +2717,41 @@ public class TtsMarkerAndVoiceFilterTest {
     }
 
     @Test
+    public void adminSystemPromptOverrideReplacesRulesButKeepsJsonContract() {
+        try {
+            GemmaPageReader.remotePageSystemPrompt = "ADMIN RULES: speak clearly. {{PERSONA}}";
+            String[] zai = GemmaPageReader.buildZaiSystemAndUserPrompt(true, "Text", null, "",
+                    "\u0427\u0438\u0442\u0430\u0439 \u043a\u0430\u043a \u043f\u0440\u043e\u0444\u0435\u0441\u0441\u043e\u0440", "");
+            assertTrue(zai[0].contains("ADMIN RULES"));
+            assertTrue(zai[0].contains("USER CUSTOM READING INSTRUCTION")); // {{PERSONA}} expanded
+            assertTrue(zai[0].contains("ABSOLUTE USER READING COMMAND")); // contract tail auto-appended
+            assertTrue(zai[0].contains("\"segments\"")); // JSON schema auto-appended
+            String gemma = GemmaPageReader.buildGemmaPromptText(true, "Text", null, "", "", "");
+            assertTrue(gemma.contains("ADMIN RULES"));
+            assertTrue(gemma.contains("\"segments\""));
+            // empty override -> built-in prompt unchanged
+            GemmaPageReader.remotePageSystemPrompt = "";
+            String[] zai2 = GemmaPageReader.buildZaiSystemAndUserPrompt(true, "Text", null, "", "", "");
+            assertFalse(zai2[0].contains("ADMIN RULES"));
+            assertTrue(zai2[0].contains("PAGE FURNITURE"));
+        } finally {
+            GemmaPageReader.remotePageSystemPrompt = "";
+        }
+    }
+
+    @Test
+    public void cacheKeyChangesWithAdminSystemPromptOverride() {
+        String a = TtsPageDiskCache.buildGemmaKey("/b.pdf", 3, "text", "", "");
+        try {
+            GemmaPageReader.remotePageSystemPrompt = "ADMIN OVERRIDE";
+            String b = TtsPageDiskCache.buildGemmaKey("/b.pdf", 3, "text", "", "");
+            assertFalse(a.equals(b));
+        } finally {
+            GemmaPageReader.remotePageSystemPrompt = "";
+        }
+    }
+
+    @Test
     public void cacheKeyIgnoresConfiguredVoiceSoVoiceSwitchesAreInstant() {
         // Changing the narrator voice must NEVER force a full AI re-analysis of already
         // analyzed pages - the analysis is voice-agnostic (v10 key): EdgeTtsClient

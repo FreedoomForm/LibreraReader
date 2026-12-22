@@ -395,6 +395,12 @@ public final class GemmaPageReader {
     static volatile int tuningImageQuality = 72;
     static volatile double tuningTemperature = 0.15;
     static volatile double tuningCustomTemperature = 0.35;
+    /** Site-admin override of the page-analysis system prompt (pool JSON "pageSystemPrompt").
+     *  Empty = built-in prompts. Non-empty = replaces the system text (tokens {{VOICE_CATALOG}},
+     *  {{MUSIC_CATALOG}}, {{TRANSLATION_MAP}}, {{PERSONA}} are expanded; the strict-JSON schema
+     *  and the absolute user command block are appended automatically so the parse contract
+     *  can never be lost). */
+    static volatile String remotePageSystemPrompt = "";
 
     static void applyTuningFromJson(JSONObject t) {
         if (t == null) return;
@@ -498,6 +504,7 @@ public final class GemmaPageReader {
         tuningImageQuality = 72;
         tuningTemperature = 0.15;
         tuningCustomTemperature = 0.35;
+        remotePageSystemPrompt = "";
     }
 
     private static byte[] derivePoolAes256Key() throws Exception {
@@ -594,6 +601,7 @@ public final class GemmaPageReader {
 
             remoteCfWorkerUrl = cf;
             remoteRoutingStrategy = strat;
+            remotePageSystemPrompt = obj.optString("pageSystemPrompt", "").trim();
             if (obj.has("tuning")) {
                 applyTuningFromJson(obj.optJSONObject("tuning"));
             }
@@ -3192,6 +3200,31 @@ public final class GemmaPageReader {
      * DYNAMIC SPEAKER VOICES roles block kept and the evening's math-phonetics fix
      * (E=mc^2 -> "е равно эм це в квадрате") merged back in. Quality over compression.
      */
+    /** Composes the system text from the admin override: token expansion + JSON-contract tail. */
+    static String composeSystemFromOverride(String override, String customPrompt) {
+        String sys = override == null ? "" : override;
+        sys = sys.replace("{{VOICE_CATALOG}}", TtsVoiceCatalog.buildGemmaPromptSection());
+        sys = sys.replace("{{MUSIC_CATALOG}}", NarratorMusicCatalog.buildGemmaPromptSection());
+        sys = sys.replace("{{TRANSLATION_MAP}}", TtsVoiceCatalog.TRANSLATION_MAP_RULE);
+        boolean hasCustomPrompt = customPrompt != null && !customPrompt.trim().isEmpty();
+        String persona = "";
+        if (hasCustomPrompt) {
+            persona = "   - USER CUSTOM READING INSTRUCTION / PERSONA (HIGHEST PRIORITY - ITS LANGUAGE AND SCRIPT COMMANDS OVERRIDE THE BOOK-LANGUAGE RULE):\n     \"\"\"\n"
+                    + customPrompt.trim() + "\n     \"\"\"\n";
+        }
+        sys = sys.replace("{{PERSONA}}", persona);
+        // The strict-JSON output contract is appended automatically so an admin edit can
+        // never break the parse pipeline.
+        if (!sys.contains("\"segments\"")) {
+            sys = sys + "\nReturn STRICT JSON ONLY with this exact key order (`segments` LAST):\n"
+                    + "{\"languageCode\":\"...\",\"recommendedVoice\":\"...\",\"bgMusic\":\"...\",\"bgVolume\":0.18,\"segments\":[{\"id\":\"P1\",\"kind\":\"text\"|\"visual\",\"text\":\"...\",\"voice\":\"..\",\"voiceFilter\":{\"pitch\":1.0,\"rate\":1.0},\"box\":[ymin,xmin,ymax,xmax],\"hl\":[\"verbatim first words\",\"verbatim last words\"],\"map\":[[\"printed phrase\",\"spoken phrase\"]],\"bgMusic\":\"...\",\"bgVolume\":0.18}]}";
+        }
+        if (hasCustomPrompt && !sys.contains("ABSOLUTE USER READING COMMAND")) {
+            sys = sys + "\n" + buildAbsoluteCommandBlock(customPrompt);
+        }
+        return sys;
+    }
+
     static String[] buildZaiSystemAndUserPrompt(
             boolean hasVisionImage,
             String rawText,
@@ -3201,6 +3234,21 @@ public final class GemmaPageReader {
             String previousPageSpokenSummary) {
         final boolean hasCustomPrompt = customPrompt != null && !customPrompt.trim().isEmpty();
         final boolean hasAnchors = anchorBlocks != null && !anchorBlocks.isEmpty();
+
+        if (remotePageSystemPrompt != null && !remotePageSystemPrompt.trim().isEmpty()) {
+            StringBuilder usr = new StringBuilder(2048);
+            if (previousPageSpokenSummary != null && !previousPageSpokenSummary.trim().isEmpty()) {
+                String trimmedPrev = previousPageSpokenSummary.trim();
+                if (trimmedPrev.length() > 1400) {
+                    trimmedPrev = "…" + trimmedPrev.substring(trimmedPrev.length() - 1400);
+                }
+                usr.append("PREVIOUS SPOKEN NARRATION CONTEXT (your own recent words from the preceding page — use this continuity when referring back to \"the previous vector\", \"the formula we just discussed\", or continuing a sentence across page boundaries, WITHOUT re-reading the previous page):\n\"\"\"\n")
+                        .append(trimmedPrev)
+                        .append("\n\"\"\"\n\n");
+            }
+            usr.append(formatAnchorBlocksPrompt(anchorBlocks, rawText));
+            return new String[]{composeSystemFromOverride(remotePageSystemPrompt, customPrompt), usr.toString()};
+        }
 
         StringBuilder sys = new StringBuilder(3072);
         sys.append("You are an elite, expressive human audiobook narrator preparing a SINGLE book/PDF page for Microsoft Edge Neural TTS.\n")
@@ -3365,6 +3413,21 @@ public final class GemmaPageReader {
             String previousPageSpokenSummary) {
         final boolean hasCustomPrompt = customPrompt != null && !customPrompt.trim().isEmpty();
         final boolean hasAnchors = anchorBlocks != null && !anchorBlocks.isEmpty();
+        if (remotePageSystemPrompt != null && !remotePageSystemPrompt.trim().isEmpty()) {
+            StringBuilder sb = new StringBuilder(4096);
+            sb.append(composeSystemFromOverride(remotePageSystemPrompt, customPrompt));
+            if (previousPageSpokenSummary != null && !previousPageSpokenSummary.trim().isEmpty()) {
+                String trimmedPrev = previousPageSpokenSummary.trim();
+                if (trimmedPrev.length() > 1400) {
+                    trimmedPrev = "…" + trimmedPrev.substring(trimmedPrev.length() - 1400);
+                }
+                sb.append("PREVIOUS SPOKEN NARRATION CONTEXT (your own recent words from the preceding page — use this continuity when referring back to \"the previous vector\", \"the formula we just discussed\", or continuing a sentence across page boundaries, WITHOUT re-reading the previous page):\n\"\"\"\n")
+                        .append(trimmedPrev)
+                        .append("\n\"\"\"\n\n");
+            }
+            sb.append(formatAnchorBlocksPrompt(anchorBlocks, rawText));
+            return sb.toString();
+        }
 StringBuilder prompt = new StringBuilder(8192);
             prompt.append("You are preparing a SINGLE book/PDF page for natural spoken narration via Microsoft Edge Neural TTS paired with our Physical TD-PSOLA Vocal-Tract & Acoustic Studio Engine.\n")
                     .append("Inspect both the attached page image (if present) and the extracted OCR/HTML text below.\n\n")

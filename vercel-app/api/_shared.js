@@ -224,6 +224,7 @@ export function buildDefaultPool() {
     version: 1,
     updatedAt: new Date().toISOString(),
     routingStrategy: "26b_then_31b",
+    pageSystemPrompt: "",
     cfWorkerUrl: getEnv("CF_WORKER_URL", "").replace(/\/+$/, ""),
     googleKeys: gKeys,
     zaiKeys: zKeys,

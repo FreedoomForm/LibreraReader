@@ -59,6 +59,7 @@ async function formatStateForClient(pool) {
   return {
     updatedAt: pool.updatedAt || new Date().toISOString(),
     routingStrategy: pool.routingStrategy || "26b_then_31b",
+    pageSystemPrompt: pool.pageSystemPrompt || "",
     cfWorkerUrl: pool.cfWorkerUrl || "",
     tuning: normalizeTuning(pool.tuning),
     totalGemmaTpm: activeGoogle * 30000,
@@ -303,6 +304,9 @@ export default async function handler(request) {
     if (body.routingStrategy) pool.routingStrategy = String(body.routingStrategy);
     if (typeof body.cfWorkerUrl === "string") {
       pool.cfWorkerUrl = body.cfWorkerUrl.trim().replace(/\/+$/, "");
+    }
+    if (typeof body.pageSystemPrompt === "string") {
+      pool.pageSystemPrompt = body.pageSystemPrompt.slice(0, 20000);
     }
     const ota = await persistMutation(pool, body.ghOtaToken);
     return jsonResponse({ ok: true, ota, state: await formatStateForClient(pool) });
