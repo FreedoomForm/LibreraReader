@@ -1274,11 +1274,15 @@ public final class GemmaPageReader {
                 if (!cfUrl.isEmpty()) {
                     req = new Request.Builder().url(cfUrl + "/health").get().build();
                 } else if (!zaiOnly) {
-                    req = new Request.Builder()
+                    Request.Builder prewarmB = new Request.Builder()
                             .url(GEMMA_PREWARM_URL)
-                            .header("x-goog-api-key", key)
-                            .get()
-                            .build();
+                            .get();
+                    if (googleKeyUsesBearerAuth(key)) {
+                        prewarmB.header("Authorization", "Bearer " + key);
+                    } else {
+                        prewarmB.header("x-goog-api-key", key);
+                    }
+                    req = prewarmB.build();
                 } else {
                     req = new Request.Builder()
                             .url(ZAI_MODELS_PREWARM_URL)
@@ -2671,7 +2675,11 @@ public final class GemmaPageReader {
                                     .header("Accept", "text/event-stream")
                                     .post(RequestBody.create(JSON_MEDIA, requestJson));
                             if (PROVIDER_GEMMA.equals(cand.provider)) {
-                                rb.header("x-goog-api-key", cand.apiKey);
+                                if (googleKeyUsesBearerAuth(cand.apiKey)) {
+                                    rb.header("Authorization", "Bearer " + cand.apiKey);
+                                } else {
+                                    rb.header("x-goog-api-key", cand.apiKey);
+                                }
                             } else if (isZai) {
                                 rb.header("Accept-Language", "en-US,en")
                                         .header("Authorization", authHeaderValue);
@@ -2993,7 +3001,11 @@ public final class GemmaPageReader {
                                 .header("Content-Type", "application/json")
                                 .post(RequestBody.create(JSON_MEDIA, requestJson));
                         if (!isZai) {
-                            rb.header("x-goog-api-key", cand.apiKey);
+                            if (googleKeyUsesBearerAuth(cand.apiKey)) {
+                                rb.header("Authorization", "Bearer " + cand.apiKey);
+                            } else {
+                                rb.header("x-goog-api-key", cand.apiKey);
+                            }
                         } else {
                             rb.header("Accept-Language", "en-US,en")
                                     .header("Authorization", authHeaderValue);
@@ -3200,6 +3212,16 @@ public final class GemmaPageReader {
      * DYNAMIC SPEAKER VOICES roles block kept and the evening's math-phonetics fix
      * (E=mc^2 -> "е равно эм це в квадрате") merged back in. Quality over compression.
      */
+    /**
+     * Google credentials come in two shapes: classic "AIza..." API keys authenticate via the
+     * x-goog-api-key header, while token-style credentials (OAuth/access tokens like "AQ.…")
+     * must use Authorization: Bearer - sending a token to x-goog-api-key yields Google's
+     * misleading "API key not valid" 400 even for perfectly valid credentials.
+     */
+    static boolean googleKeyUsesBearerAuth(String key) {
+        return key != null && !key.startsWith("AIza");
+    }
+
     /** Composes the system text from the admin override: token expansion + JSON-contract tail. */
     static String composeSystemFromOverride(String override, String customPrompt) {
         String sys = override == null ? "" : override;

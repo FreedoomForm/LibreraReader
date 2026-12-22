@@ -481,6 +481,27 @@ export function buildExecutionPlan(pool, estTokens, preferGlm = false) {
   return [...healthy, ...overflow, ...zaiHealthy, ...zaiCooled, ...cooledGemma];
 }
 
+/**
+ * Google auth headers by key shape: classic "AIza..." API keys go to x-goog-api-key;
+ * every other credential style (OAuth/access tokens such as "AQ.…", "ya29.…" etc.) must
+ * be sent as Authorization: Bearer - sending a token to x-goog-api-key yields the
+ * misleading "API key not valid" 400 even when the credential itself is perfectly valid.
+ */
+export function googleAuthHeaders(key, flipped = false) {
+  const k = String(key || "");
+  const useBearer = k.startsWith("AIza") ? Boolean(flipped) : !Boolean(flipped);
+  return useBearer
+    ? { Authorization: `Bearer ${k}` }
+    : { "x-goog-api-key": k };
+}
+
+export function isGoogleAuthStyleError(status, errText = "") {
+  if (status === 401) return true;
+  const low = String(errText || "").toLowerCase();
+  return low.includes("api_key_invalid") || low.includes("api key not valid")
+      || low.includes("invalid authentication credentials") || low.includes("unauthenticated");
+}
+
 export function buildGooglePayload(reqSpec) {
   if (reqSpec.gemmaRawJson) {
     return typeof reqSpec.gemmaRawJson === "string" ? reqSpec.gemmaRawJson : JSON.stringify(reqSpec.gemmaRawJson);

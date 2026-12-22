@@ -2717,6 +2717,17 @@ public class TtsMarkerAndVoiceFilterTest {
     }
 
     @Test
+    public void googleAuthStyleDependsOnKeyShape() {
+        // "AIza..." API keys -> x-goog-api-key header; token-style credentials (the user's
+        // "AQ.…" pool key, OAuth tokens) -> Authorization: Bearer - Google rejects tokens
+        // sent as API keys with a misleading "API key not valid" 400.
+        assertFalse(GemmaPageReader.googleKeyUsesBearerAuth("AIzaSyExampleKeyExampleKeyExampleKey123"));
+        assertTrue(GemmaPageReader.googleKeyUsesBearerAuth("AQ.Ab8RN6ExampleToken"));
+        assertTrue(GemmaPageReader.googleKeyUsesBearerAuth("ya29.example-oauth-token"));
+        assertFalse(GemmaPageReader.googleKeyUsesBearerAuth(""));
+    }
+
+    @Test
     public void adminSystemPromptOverrideReplacesRulesButKeepsJsonContract() {
         try {
             GemmaPageReader.remotePageSystemPrompt = "ADMIN RULES: speak clearly. {{PERSONA}}";

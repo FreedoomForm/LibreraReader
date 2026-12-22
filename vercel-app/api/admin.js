@@ -18,6 +18,7 @@ import {
   normalizeTuning,
   routerState,
   verifyAdminRequest,
+  googleAuthHeaders,
 } from "./_shared.js";
 
 export const config = { runtime: "edge" };
@@ -317,8 +318,9 @@ export default async function handler(request) {
     for (const gk of pool.googleKeys || []) {
       const t0 = Date.now();
       try {
-        const r26 = await fetch(`${GOOGLE_STREAM_BASE}${GEMMA_26B}?key=${encodeURIComponent(gk)}`);
-        const r31 = await fetch(`${GOOGLE_STREAM_BASE}${GEMMA_31B}?key=${encodeURIComponent(gk)}`);
+        const gAuth = googleAuthHeaders(gk);
+        const r26 = await fetch(`${GOOGLE_STREAM_BASE}${GEMMA_26B}`, { headers: gAuth });
+        const r31 = await fetch(`${GOOGLE_STREAM_BASE}${GEMMA_31B}`, { headers: gAuth });
         const ms = Date.now() - t0;
         results[gk] = {
           ok: r26.ok && r31.ok,
