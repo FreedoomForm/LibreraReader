@@ -1368,10 +1368,13 @@ public class TtsMarkerAndVoiceFilterTest {
             assertFalse("Text-only call without JPEG bytes omits image_url while keeping glm-4.6v-flash",
                     streamReq.contains("inlineData") || streamReq.contains("image_url"));
             org.json.JSONArray messages = root.getJSONArray("messages");
-            assertEquals(2, messages.length());
+            assertEquals(3, messages.length());
             assertEquals("system", messages.getJSONObject(0).getString("role"));
-            assertEquals("user", messages.getJSONObject(1).getString("role"));
-            assertTrue(messages.getJSONObject(1).getString("content").contains("Марсельский порт"));
+            assertEquals("system", messages.getJSONObject(1).getString("role"));
+            assertTrue("the reading command rides a dedicated system message",
+                    messages.getJSONObject(1).getString("content").contains("ABSOLUTE USER READING COMMAND"));
+            assertEquals("user", messages.getJSONObject(2).getString("role"));
+            assertTrue(messages.getJSONObject(2).getString("content").contains("Марсельский порт"));
 
             byte[] dummyJpeg = new byte[]{1, 2, 3, 4};
             String visionReq = GemmaPageReader.buildRequestJson(
@@ -1735,8 +1738,8 @@ public class TtsMarkerAndVoiceFilterTest {
                         String m = j.getString("model");
                         seenModels.add(m);
                         // Verify multimodal user message content array has image_url Data URL on EVERY attempt!
-                        String imgUrl = j.getJSONArray("messages")
-                                .getJSONObject(1)
+                        org.json.JSONArray msgs = j.getJSONArray("messages");
+                        String imgUrl = msgs.getJSONObject(msgs.length() - 1)
                                 .getJSONArray("content")
                                 .getJSONObject(0)
                                 .getJSONObject("image_url")
@@ -2660,6 +2663,192 @@ public class TtsMarkerAndVoiceFilterTest {
         assertTrue("gemma prompt needs highlight-anchor rule", gemma.contains("HIGHLIGHT ANCHORS"));
         assertTrue("zai prompt needs highlight-anchor rule", zai[0].contains("HIGHLIGHT ANCHORS"));
         assertTrue("gemma schema needs hl field", gemma.contains("\"hl\":["));
+    }
+
+    @Test
+    public void customReadingCommandIsPromotedToTrueSystemInstruction() {
+        String cmd = "Kitobning butun matnini o'zbek tilining lotin yozuvida o'qing";
+        // Gemma: the command rides the real systemInstruction API parameter
+        String gemmaJson = GemmaPageReader.buildGemmaRequestJson(null, "Page text.", null, "", cmd, "");
+        assertTrue(gemmaJson.contains("\"systemInstruction\""));
+        assertTrue(gemmaJson.contains("ABSOLUTE USER READING COMMAND"));
+        assertTrue(gemmaJson.contains(cmd));
+        // no command -> no systemInstruction (behavior unchanged)
+        String plain = GemmaPageReader.buildGemmaRequestJson(null, "Page text.", null, "", "", "");
+        assertFalse(plain.contains("\"systemInstruction\""));
+        // Z.ai: the command is a dedicated system message right before the user turn
+        String zaiJson = GemmaPageReader.buildZaiRequestJson(
+                "glm-4.6v-flash", null, "Page text.", null, "", cmd, "", false);
+        assertTrue(zaiJson.contains("ABSOLUTE USER READING COMMAND"));
+        assertTrue(zaiJson.contains(cmd));
+    }
+
+    @Test
+    public void languageCommandExamplesCoverUzbekAndOverrideBookLanguage() {
+        String cmd = "Kitobning butun matnini o'zbek tilida o'qing";
+        String[] zai = GemmaPageReader.buildZaiSystemAndUserPrompt(false, "Page text.", null, "", cmd, "");
+        assertTrue(zai[0].contains("AND IT IS ABSOLUTE"));
+        assertTrue(zai[0].contains("o'zbek tilida o'qing"));
+        assertTrue(zai[0].contains("ABSOLUTE USER READING COMMAND"));
+        assertTrue(zai[0].contains(cmd));
+        String gemma = GemmaPageReader.buildGemmaPromptText(false, "Page text.", null, "", cmd, "");
+        assertTrue(gemma.contains("ABSOLUTE USER READING COMMAND"));
+        assertTrue(gemma.contains("OVERRIDE THE BOOK-LANGUAGE RULE"));
+    }
+
+    @Test
+    public void prefetchWindowPlansFourPagesAheadAndSkipsScheduled() {
+        // Rolling lookahead window: up to 4 upcoming pages, deduped against what was scheduled
+        // recently (TTL), clamped at the end of the book. Stale schedule entries - failed or
+        // stuck prefetch tasks - become eligible again so the window self-heals every page.
+        long now = 1_000_000L;
+        long ttl = GemmaPageReader.PREFETCH_SCHEDULE_TTL_MS;
+        List<Integer> plan = GemmaPageReader.planPrefetchPages(10, 100, null, now, ttl);
+        assertEquals(Arrays.asList(11, 12, 13, 14), plan);
+        java.util.Map<Integer, Long> scheduled = new java.util.HashMap<Integer, Long>();
+        scheduled.put(12, now - 5_000L);  // recently scheduled -> skipped
+        scheduled.put(14, now - 5_000L);  // recently scheduled -> skipped
+        assertEquals(Arrays.asList(11, 13), GemmaPageReader.planPrefetchPages(10, 100, scheduled, now, ttl));
+        // A schedule entry older than the TTL is re-planned (self-healing retry)
+        scheduled.put(12, now - ttl - 1_000L);
+        assertEquals(Arrays.asList(11, 12, 13), GemmaPageReader.planPrefetchPages(10, 100, scheduled, now, ttl));
+        assertEquals(Arrays.asList(98, 99), GemmaPageReader.planPrefetchPages(97, 100, null, now, ttl));
+        assertTrue(GemmaPageReader.planPrefetchPages(99, 100, null, now, ttl).isEmpty());
+    }
+
+    @Test
+    public void googleAuthStyleDependsOnKeyShape() {
+        // "AIza..." API keys -> x-goog-api-key header; token-style credentials (the user's
+        // "AQ.…" pool key, OAuth tokens) -> Authorization: Bearer - Google rejects tokens
+        // sent as API keys with a misleading "API key not valid" 400.
+        assertFalse(GemmaPageReader.googleKeyUsesBearerAuth("AIzaSyExampleKeyExampleKeyExampleKey123"));
+        assertTrue(GemmaPageReader.googleKeyUsesBearerAuth("AQ.Ab8RN6ExampleToken"));
+        assertTrue(GemmaPageReader.googleKeyUsesBearerAuth("ya29.example-oauth-token"));
+        assertFalse(GemmaPageReader.googleKeyUsesBearerAuth(""));
+    }
+
+    @Test
+    public void adminSystemPromptOverrideReplacesRulesButKeepsJsonContract() {
+        try {
+            GemmaPageReader.remotePageSystemPrompt = "ADMIN RULES: speak clearly. {{PERSONA}}";
+            String[] zai = GemmaPageReader.buildZaiSystemAndUserPrompt(true, "Text", null, "",
+                    "\u0427\u0438\u0442\u0430\u0439 \u043a\u0430\u043a \u043f\u0440\u043e\u0444\u0435\u0441\u0441\u043e\u0440", "");
+            assertTrue(zai[0].contains("ADMIN RULES"));
+            assertTrue(zai[0].contains("USER CUSTOM READING INSTRUCTION")); // {{PERSONA}} expanded
+            assertTrue(zai[0].contains("ABSOLUTE USER READING COMMAND")); // contract tail auto-appended
+            assertTrue(zai[0].contains("\"segments\"")); // JSON schema auto-appended
+            String gemma = GemmaPageReader.buildGemmaPromptText(true, "Text", null, "", "", "");
+            assertTrue(gemma.contains("ADMIN RULES"));
+            assertTrue(gemma.contains("\"segments\""));
+            // empty override -> built-in prompt unchanged
+            GemmaPageReader.remotePageSystemPrompt = "";
+            String[] zai2 = GemmaPageReader.buildZaiSystemAndUserPrompt(true, "Text", null, "", "", "");
+            assertFalse(zai2[0].contains("ADMIN RULES"));
+            assertTrue(zai2[0].contains("PAGE FURNITURE"));
+        } finally {
+            GemmaPageReader.remotePageSystemPrompt = "";
+        }
+    }
+
+    @Test
+    public void cacheKeyChangesWithAdminSystemPromptOverride() {
+        String a = TtsPageDiskCache.buildGemmaKey("/b.pdf", 3, "text", "", "");
+        try {
+            GemmaPageReader.remotePageSystemPrompt = "ADMIN OVERRIDE";
+            String b = TtsPageDiskCache.buildGemmaKey("/b.pdf", 3, "text", "", "");
+            assertFalse(a.equals(b));
+        } finally {
+            GemmaPageReader.remotePageSystemPrompt = "";
+        }
+    }
+
+    @Test
+    public void cacheKeyIgnoresConfiguredVoiceSoVoiceSwitchesAreInstant() {
+        // Changing the narrator voice must NEVER force a full AI re-analysis of already
+        // analyzed pages - the analysis is voice-agnostic (v10 key): EdgeTtsClient
+        // .resolveVoice() always prefers the user's explicit voice at synthesis time.
+        String k1 = TtsPageDiskCache.buildGemmaKey("/books/x.pdf", 5, "hello world", "",
+                "en-US-AndrewMultilingualNeural");
+        String k2 = TtsPageDiskCache.buildGemmaKey("/books/x.pdf", 5, "hello world", "",
+                "de-DE-FlorianMultilingualNeural");
+        String k3 = TtsPageDiskCache.buildGemmaKey("/books/x.pdf", 5, "hello world", "", "");
+        assertEquals(k1, k2);
+        assertEquals(k1, k3);
+        // the role prompt still creates its own analysis space
+        String k4 = TtsPageDiskCache.buildGemmaKey("/books/x.pdf", 5, "hello world",
+                "\u0447\u0438\u0442\u0430\u0439 \u043a\u0430\u043a \u043f\u0440\u043e\u0444\u0435\u0441\u0441\u043e\u0440", "");
+        assertFalse(k1.equals(k4));
+    }
+
+    @Test
+    public void myMp3TrackIdRoundTripsAndIsNotACatalogTrack() {
+        assertEquals(com.foobnix.tts.NarratorMusicCatalog.TRACK_MY_FILE,
+                com.foobnix.tts.NarratorMusicCatalog.normalizeTrackId(
+                        com.foobnix.tts.NarratorMusicCatalog.TRACK_MY_FILE));
+        assertEquals("", com.foobnix.tts.NarratorMusicCatalog.normalizeTrackId("definitely_not_a_track"));
+    }
+
+    @Test
+    public void promptVersionsSnapshotRestoreAndDelete() {
+        // Every distinct role-prompt edit becomes its own restore point (newest first);
+        // empty text is never versioned and identical consecutive text is not duplicated.
+        String blob = "";
+        blob = com.foobnix.tts.PromptVersionStore.snapshot(blob, "Read like a professor", 1000L);
+        blob = com.foobnix.tts.PromptVersionStore.snapshot(blob, "Read like a professor", 2000L); // dedupe
+        blob = com.foobnix.tts.PromptVersionStore.snapshot(blob, "", 2500L); // empty never versioned
+        blob = com.foobnix.tts.PromptVersionStore.snapshot(blob, "Read in Uzbek", 3000L);
+        blob = com.foobnix.tts.PromptVersionStore.snapshot(blob, "\u041e\u0431\u0440\u0430\u0437 \u0422\u0435\u0441\u043b\u044b v2 \u2014 \u0431\u043e\u043b\u0435\u0435 \u0441\u043f\u043e\u043a\u043e\u0439\u043d\u043e", 4000L);
+
+        java.util.List<com.foobnix.tts.PromptVersionStore.Entry> versions = com.foobnix.tts.PromptVersionStore.list(blob);
+        assertEquals(3, versions.size());
+        assertEquals("\u041e\u0431\u0440\u0430\u0437 \u0422\u0435\u0441\u043b\u044b v2 \u2014 \u0431\u043e\u043b\u0435\u0435 \u0441\u043f\u043e\u043a\u043e\u0439\u043d\u043e", versions.get(0).text);
+        assertEquals(4000L, versions.get(0).ts);
+        assertEquals("Read in Uzbek", versions.get(1).text);
+        assertEquals("Read like a professor", versions.get(2).text);
+
+        // Deleting the newest version makes the previous edit the newest restore point.
+        String afterDelete = com.foobnix.tts.PromptVersionStore.delete(blob, 0);
+        java.util.List<com.foobnix.tts.PromptVersionStore.Entry> rest = com.foobnix.tts.PromptVersionStore.list(afterDelete);
+        assertEquals(2, rest.size());
+        assertEquals("Read in Uzbek", rest.get(0).text);
+
+        // A corrupt history blob must never crash the settings UI.
+        assertTrue(com.foobnix.tts.PromptVersionStore.list("{not json").isEmpty());
+    }
+
+    @Test
+    public void promptContractIsStructuredAndKeepsQualityAnchors() {
+        // The page prompts are a numbered OUTPUT CONTRACT that still carries every
+        // quality anchor the pipeline (and its tests) depend on.
+        String[] zai = GemmaPageReader.buildZaiSystemAndUserPrompt(true, "Text", null, "", "", "");
+        String gemma = GemmaPageReader.buildGemmaPromptText(true, "Text", null, "", "", "");
+        assertTrue(zai[0].contains("Rules:"));
+        assertTrue(gemma.contains("Tasks:"));
+        for (String p : new String[]{zai[0], gemma}) {
+            assertTrue(p.contains("4.1 PAGE FURNITURE"));
+            assertTrue(p.contains("4.5 MATHEMATICAL TEXT & GLUED-WORD REPAIR"));
+            assertTrue(p.contains("4.6 EVERY FORMULA MUST BE SPOKEN"));
+            assertTrue(p.contains("4.7 COMPLETENESS GUARANTEE"));
+            assertTrue(p.contains("4.13 HIGHLIGHT ANCHORS"));
+            assertTrue(p.contains("5 \u043c\u0435\u0442\u0440\u043e\u0432"));
+            assertTrue(p.contains("VECTORS, MATRICES & MATHEMATICAL CONTINUITY RULE"));
+            assertTrue(p.contains("SPEAKER-CHANGE"));
+        }
+    }
+
+    @Test
+    public void narrationPromptsNeverReadPageFurniture() {
+        // Publisher names / running heads printed on EVERY page must never be narrated:
+        // a dedicated PAGE FURNITURE rule that explicitly overrides the completeness guarantee.
+        String[] zai = GemmaPageReader.buildZaiSystemAndUserPrompt(false, "Просто текст", null, "", "", "");
+        assertTrue(zai[0].contains("PAGE FURNITURE"));
+        assertTrue(zai[0].contains("OVERRIDES the completeness"));
+        assertTrue(zai[0].contains("is never body text"));
+        assertTrue(zai[0].contains("Издательство"));
+        String gemma = GemmaPageReader.buildGemmaPromptText(false, "Просто текст", null, "", "", "");
+        assertTrue(gemma.contains("PAGE FURNITURE"));
+        assertTrue(gemma.contains("OVERRIDES the completeness"));
+        assertTrue(gemma.contains("is never body text"));
     }
 
     private static EdgeTtsClient.WordBoundary wb(String w) {

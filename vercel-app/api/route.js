@@ -10,7 +10,9 @@ import {
   isRateLimitError,
   jsonResponse,
   loadActivePool,
-  routerState
+  routerState,
+  googleAuthHeaders,
+  isGoogleAuthStyleError
 } from "./_shared.js";
 
 export const config = { runtime: "edge" };
@@ -99,11 +101,11 @@ export default async function handler(request) {
       const url = cand.provider === "google"
         ? `${GOOGLE_STREAM_BASE}${cand.model}:streamGenerateContent?alt=sse`
         : ZAI_STREAM_URL;
-      const headers = cand.provider === "google"
+      const buildHeaders = (authFlipped) => cand.provider === "google"
         ? {
             "Content-Type": "application/json",
             "Accept": "text/event-stream",
-            "x-goog-api-key": cand.key
+            ...googleAuthHeaders(cand.key, authFlipped)
           }
         : {
             "Content-Type": "application/json",
@@ -111,6 +113,8 @@ export default async function handler(request) {
             "Accept-Language": "en-US,en",
             "Authorization": `Bearer ${cand.key}`
           };
+      let authFlipped = false;
+      let headers = buildHeaders(authFlipped);
       const payload = cand.provider === "google"
         ? buildGooglePayload(reqSpec)
         : buildZaiPayload(reqSpec);
@@ -222,6 +226,16 @@ export default async function handler(request) {
           const errText = (await resp.text()).slice(0, 260);
           lastErr = `HTTP ${lastStatus} on ${cand.model}: ${errText}`;
           st.lastErr = lastErr;
+
+          // Auth-style mismatch (e.g. OAuth-style key like "AQ.…" sent as x-goog-api-key
+          // -> Google's misleading "API key not valid"): flip the Google auth style once
+          // and retry the SAME candidate immediately.
+          if (cand.provider === "google" && !authFlipped && isGoogleAuthStyleError(lastStatus, errText)) {
+            authFlipped = true;
+            headers = buildHeaders(authFlipped);
+            sameTry--;
+            continue;
+          }
 
           if (isRateLimitError(lastStatus, errText)) {
             st.total429++;

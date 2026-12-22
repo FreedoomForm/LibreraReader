@@ -82,6 +82,38 @@ public final class GemmaPageReader {
     static final int GEMMA_RPM_SOFT_LIMIT = 28;
     private static final long DEFAULT_429_COOLDOWN_MS = 42_000L;
 
+    /** How many upcoming pages are prepared in the background while the current one plays. */
+    public static final int PREFETCH_AHEAD_PAGES = 4;
+
+    /** A scheduled page is re-planned after this many ms (self-healing after failed/stuck tasks). */
+    public static final long PREFETCH_SCHEDULE_TTL_MS = 90_000L;
+
+    /**
+     * Rolling lookahead window: the pages to prepare in the background while {@code currentPage}
+     * is being played. Pages scheduled within {@code scheduleTtlMs} are skipped, so every page
+     * start refills the window without duplicating fresh work - while failed or dead pages
+     * become eligible again once their schedule entry goes stale.
+     */
+    static java.util.List<Integer> planPrefetchPages(int currentPage, int totalPages,
+            java.util.Map<Integer, Long> alreadyScheduled, long nowMs, long scheduleTtlMs) {
+        java.util.ArrayList<Integer> out = new java.util.ArrayList<Integer>();
+        for (int delta = 1; delta <= PREFETCH_AHEAD_PAGES; delta++) {
+            int page = currentPage + delta;
+            if (page >= totalPages) {
+                break;
+            }
+            if (page < 0) {
+                continue;
+            }
+            Long scheduledAt = alreadyScheduled == null ? null : alreadyScheduled.get(page);
+            if (scheduledAt != null && nowMs - scheduledAt < scheduleTtlMs) {
+                continue;
+            }
+            out.add(page);
+        }
+        return out;
+    }
+
     public static final int PRIORITY_LIVE_TALK = 0;
     public static final int PRIORITY_FOREGROUND = 1;
     public static final int PRIORITY_PREFETCH = 2;
@@ -363,6 +395,12 @@ public final class GemmaPageReader {
     static volatile int tuningImageQuality = 72;
     static volatile double tuningTemperature = 0.15;
     static volatile double tuningCustomTemperature = 0.35;
+    /** Site-admin override of the page-analysis system prompt (pool JSON "pageSystemPrompt").
+     *  Empty = built-in prompts. Non-empty = replaces the system text (tokens {{VOICE_CATALOG}},
+     *  {{MUSIC_CATALOG}}, {{TRANSLATION_MAP}}, {{PERSONA}} are expanded; the strict-JSON schema
+     *  and the absolute user command block are appended automatically so the parse contract
+     *  can never be lost). */
+    static volatile String remotePageSystemPrompt = "";
 
     static void applyTuningFromJson(JSONObject t) {
         if (t == null) return;
@@ -466,6 +504,7 @@ public final class GemmaPageReader {
         tuningImageQuality = 72;
         tuningTemperature = 0.15;
         tuningCustomTemperature = 0.35;
+        remotePageSystemPrompt = "";
     }
 
     private static byte[] derivePoolAes256Key() throws Exception {
@@ -562,6 +601,7 @@ public final class GemmaPageReader {
 
             remoteCfWorkerUrl = cf;
             remoteRoutingStrategy = strat;
+            remotePageSystemPrompt = obj.optString("pageSystemPrompt", "").trim();
             if (obj.has("tuning")) {
                 applyTuningFromJson(obj.optJSONObject("tuning"));
             }
@@ -1234,11 +1274,15 @@ public final class GemmaPageReader {
                 if (!cfUrl.isEmpty()) {
                     req = new Request.Builder().url(cfUrl + "/health").get().build();
                 } else if (!zaiOnly) {
-                    req = new Request.Builder()
+                    Request.Builder prewarmB = new Request.Builder()
                             .url(GEMMA_PREWARM_URL)
-                            .header("x-goog-api-key", key)
-                            .get()
-                            .build();
+                            .get();
+                    if (googleKeyUsesBearerAuth(key)) {
+                        prewarmB.header("Authorization", "Bearer " + key);
+                    } else {
+                        prewarmB.header("x-goog-api-key", key);
+                    }
+                    req = prewarmB.build();
                 } else {
                     req = new Request.Builder()
                             .url(ZAI_MODELS_PREWARM_URL)
@@ -2631,7 +2675,11 @@ public final class GemmaPageReader {
                                     .header("Accept", "text/event-stream")
                                     .post(RequestBody.create(JSON_MEDIA, requestJson));
                             if (PROVIDER_GEMMA.equals(cand.provider)) {
-                                rb.header("x-goog-api-key", cand.apiKey);
+                                if (googleKeyUsesBearerAuth(cand.apiKey)) {
+                                    rb.header("Authorization", "Bearer " + cand.apiKey);
+                                } else {
+                                    rb.header("x-goog-api-key", cand.apiKey);
+                                }
                             } else if (isZai) {
                                 rb.header("Accept-Language", "en-US,en")
                                         .header("Authorization", authHeaderValue);
@@ -2953,7 +3001,11 @@ public final class GemmaPageReader {
                                 .header("Content-Type", "application/json")
                                 .post(RequestBody.create(JSON_MEDIA, requestJson));
                         if (!isZai) {
-                            rb.header("x-goog-api-key", cand.apiKey);
+                            if (googleKeyUsesBearerAuth(cand.apiKey)) {
+                                rb.header("Authorization", "Bearer " + cand.apiKey);
+                            } else {
+                                rb.header("x-goog-api-key", cand.apiKey);
+                            }
                         } else {
                             rb.header("Accept-Language", "en-US,en")
                                     .header("Authorization", authHeaderValue);
@@ -3160,6 +3212,41 @@ public final class GemmaPageReader {
      * DYNAMIC SPEAKER VOICES roles block kept and the evening's math-phonetics fix
      * (E=mc^2 -> "е равно эм це в квадрате") merged back in. Quality over compression.
      */
+    /**
+     * Google credentials come in two shapes: classic "AIza..." API keys authenticate via the
+     * x-goog-api-key header, while token-style credentials (OAuth/access tokens like "AQ.…")
+     * must use Authorization: Bearer - sending a token to x-goog-api-key yields Google's
+     * misleading "API key not valid" 400 even for perfectly valid credentials.
+     */
+    static boolean googleKeyUsesBearerAuth(String key) {
+        return key != null && !key.trim().isEmpty() && !key.startsWith("AIza");
+    }
+
+    /** Composes the system text from the admin override: token expansion + JSON-contract tail. */
+    static String composeSystemFromOverride(String override, String customPrompt) {
+        String sys = override == null ? "" : override;
+        sys = sys.replace("{{VOICE_CATALOG}}", TtsVoiceCatalog.buildGemmaPromptSection());
+        sys = sys.replace("{{MUSIC_CATALOG}}", NarratorMusicCatalog.buildGemmaPromptSection());
+        sys = sys.replace("{{TRANSLATION_MAP}}", TtsVoiceCatalog.TRANSLATION_MAP_RULE);
+        boolean hasCustomPrompt = customPrompt != null && !customPrompt.trim().isEmpty();
+        String persona = "";
+        if (hasCustomPrompt) {
+            persona = "   - USER CUSTOM READING INSTRUCTION / PERSONA (HIGHEST PRIORITY - ITS LANGUAGE AND SCRIPT COMMANDS OVERRIDE THE BOOK-LANGUAGE RULE):\n     \"\"\"\n"
+                    + customPrompt.trim() + "\n     \"\"\"\n";
+        }
+        sys = sys.replace("{{PERSONA}}", persona);
+        // The strict-JSON output contract is appended automatically so an admin edit can
+        // never break the parse pipeline.
+        if (!sys.contains("\"segments\"")) {
+            sys = sys + "\nReturn STRICT JSON ONLY with this exact key order (`segments` LAST):\n"
+                    + "{\"languageCode\":\"...\",\"recommendedVoice\":\"...\",\"bgMusic\":\"...\",\"bgVolume\":0.18,\"segments\":[{\"id\":\"P1\",\"kind\":\"text\"|\"visual\",\"text\":\"...\",\"voice\":\"..\",\"voiceFilter\":{\"pitch\":1.0,\"rate\":1.0},\"box\":[ymin,xmin,ymax,xmax],\"hl\":[\"verbatim first words\",\"verbatim last words\"],\"map\":[[\"printed phrase\",\"spoken phrase\"]],\"bgMusic\":\"...\",\"bgVolume\":0.18}]}";
+        }
+        if (hasCustomPrompt && !sys.contains("ABSOLUTE USER READING COMMAND")) {
+            sys = sys + "\n" + buildAbsoluteCommandBlock(customPrompt);
+        }
+        return sys;
+    }
+
     static String[] buildZaiSystemAndUserPrompt(
             boolean hasVisionImage,
             String rawText,
@@ -3169,6 +3256,21 @@ public final class GemmaPageReader {
             String previousPageSpokenSummary) {
         final boolean hasCustomPrompt = customPrompt != null && !customPrompt.trim().isEmpty();
         final boolean hasAnchors = anchorBlocks != null && !anchorBlocks.isEmpty();
+
+        if (remotePageSystemPrompt != null && !remotePageSystemPrompt.trim().isEmpty()) {
+            StringBuilder usr = new StringBuilder(2048);
+            if (previousPageSpokenSummary != null && !previousPageSpokenSummary.trim().isEmpty()) {
+                String trimmedPrev = previousPageSpokenSummary.trim();
+                if (trimmedPrev.length() > 1400) {
+                    trimmedPrev = "…" + trimmedPrev.substring(trimmedPrev.length() - 1400);
+                }
+                usr.append("PREVIOUS SPOKEN NARRATION CONTEXT (your own recent words from the preceding page — use this continuity when referring back to \"the previous vector\", \"the formula we just discussed\", or continuing a sentence across page boundaries, WITHOUT re-reading the previous page):\n\"\"\"\n")
+                        .append(trimmedPrev)
+                        .append("\n\"\"\"\n\n");
+            }
+            usr.append(formatAnchorBlocksPrompt(anchorBlocks, rawText));
+            return new String[]{composeSystemFromOverride(remotePageSystemPrompt, customPrompt), usr.toString()};
+        }
 
         StringBuilder sys = new StringBuilder(3072);
         sys.append("You are an elite, expressive human audiobook narrator preparing a SINGLE book/PDF page for Microsoft Edge Neural TTS.\n")
@@ -3180,7 +3282,7 @@ public final class GemmaPageReader {
                 .append("1. STRICT BOOK LANGUAGE RULE (`languageCode`, e.g. \"ru\", \"en\", \"uk\", \"de\", \"fr\", \"es\"):\n")
                 .append("   - ALWAYS output ALL segments (`text` AND `visual` commentary/descriptions) in the EXACT language in which the book page itself is written!\n")
                 .append("   - Even if the persona prompt below is written in Russian while the book is in English (or vice versa), you MUST still read and explain everything in the BOOK'S OWN LANGUAGE!\n")
-                .append("   - THE ONLY EXCEPTION: switch to another language ONLY if the user's custom reading instruction EXPLICITLY commands translating/reading the book in a specific target language (e.g. \"читай на русском\", \"переводи на русский\", \"read this book in English\", \"translate into Spanish\").\n")
+                .append("   - THE ONLY EXCEPTION - AND IT IS ABSOLUTE: when the user's custom reading command names a target language or script (in ANY language of that command - e.g. \"читай на русском\", \"Kitobning butun matnini o'zbek tilining lotin yozuvida o'qing\", \"o'zbek tilida o'qing\", \"read this book in English\", \"translate into Spanish\"), produce ALL segments in THAT language and script (translate the book's text on the fly as needed) NO MATTER the book's own language.\n")
                 .append("2. Recommend the best Edge Neural voice matching that target speaking language and persona (`recommendedVoice`, e.g. \"ru-RU-DmitryNeural\", \"ru-RU-SvetlanaNeural\", \"en-US-AndrewMultilingualNeural\", \"de-DE-FlorianMultilingualNeural\", \"en-GB-RyanNeural\"). ")
                 .append("Edge `*MultilingualNeural` voices can speak ANY language fluently while carrying warm vocal character.");
         if (configuredVoice != null && !configuredVoice.trim().isEmpty()) {
@@ -3196,8 +3298,9 @@ public final class GemmaPageReader {
         }
 
         sys.append("4. Output ordered `segments` in top-to-bottom reading order for THIS PAGE ONLY:\n")
-                .append("   - STRICT VERBATIM BOOK TEXT FOR WORD-BY-WORD HIGHLIGHTING (`kind`: \"text\"): Read the EXACT printed words on the page faithfully word-for-word in order! Do NOT paraphrase, summarize, skip sentences, or rewrite prose — only join hyphenated line-breaks, merge wrapped lines, and skip decorative page numbers or running headers. Write PURE SPOKEN WORDS ONLY inside `text` - never sprinkle emphasis/annotation symbols (`*`, `_`, `#`, `~`, `[pause]`); emphasis must come from wording & punctuation only.\n")
-                .append("   - NATURAL SPOKEN NUMBERS, DECIMALS & MEASUREMENT UNITS (APPLIES BY DEFAULT TO ALL `text` AND `visual` SEGMENTS!): ")
+                .append("   4.1 PAGE FURNITURE - NEVER READ ALOUD (publisher names, headers, page numbers): a short line at the very TOP or BOTTOM of the page (often beside a page number) - the publisher/press name (e.g. «Издательство «Наука»»), the series name, the book title, author name or running chapter head repeated page after page, the page number itself, print/copyright/ISBN lines, watermarks - is decorative page furniture, NOT book content: NEVER put it into `text` or `visual` segments and NEVER reference it in `hl` or `map`. If a printed line would repeat identically on EVERY page of the book, it is furniture - drop it. When in doubt, check the page image: anything living in the header/footer margin stays unspoken. This rule OVERRIDES the completeness guarantee below: completeness covers the book's body text and formulas only.\n")
+                .append("   4.2 STRICT VERBATIM BOOK TEXT FOR WORD-BY-WORD HIGHLIGHTING (`kind`: \"text\"): Read the EXACT printed words on the page faithfully word-for-word in order! Do NOT paraphrase, summarize, skip sentences, or rewrite prose — only join hyphenated line-breaks, merge wrapped lines, and skip decorative page numbers or running headers. Write PURE SPOKEN WORDS ONLY inside `text` - never sprinkle emphasis/annotation symbols (`*`, `_`, `#`, `~`, `[pause]`); emphasis must come from wording & punctuation only.\n")
+                .append("   4.3 NATURAL SPOKEN NUMBERS, DECIMALS & MEASUREMENT UNITS (APPLIES BY DEFAULT TO ALL `text` AND `visual` SEGMENTS!): ")
                 .append("NEVER leave raw technical notation that TTS would read awkwardly like \"five point zero em\" / \"пять точка ноль м\"! ")
                 .append("Write numbers with `.0` / `,0`, decimals, physical measurement units, math symbols, and abbreviations in natural spoken words with exact grammatical case/declension in the speaking language: ")
                 .append("e.g., `5.0 m` or `5,0 м` -> \"5 метров\" (in Russian) or \"5 meters\" (in English), NOT \"пять точка ноль м\" / \"five point zero m\"; ")
@@ -3206,35 +3309,35 @@ public final class GemmaPageReader {
                 .append("`3.0 kg` -> \"3 килограмма\" / \"3 kilograms\"; `1.5 s` -> \"полторы секунды\" / \"1.5 seconds\"; ")
                 .append("`E = mc^2` or `E=mc²` in Russian -> \"е равно эм це в квадрате\", NEVER \"и равно эм си\"; ")
                 .append("expand `т.е.` -> \"то есть\", `т.д.` -> \"так далее\", `рис. 2` -> \"рисунок 2\", `Fig. 2` -> \"Figure 2\", `г.` -> \"года\".\n")
-                .append("   - VECTORS, MATRICES & MATHEMATICAL CONTINUITY RULE (CRITICAL FOR NATURAL HUMAN EXPLANATION): ")
+                .append("   4.4 VECTORS, MATRICES & MATHEMATICAL CONTINUITY RULE (CRITICAL FOR NATURAL HUMAN EXPLANATION): ")
                 .append("Whenever the page contains vectors (such as `(1, -1, 1)`, `[1, 2, 4]`, column vectors), matrices, vector addition/linear combinations like `(1, 1, 4) + (1, 2, 4)`, dot/cross products, systems of equations, or symbolic coordinate expressions, ")
                 .append("NEVER read raw coordinate digits mechanically like \"один, минус один, один\" or \"один один четыре плюс один два четыре\"! ")
                 .append("Instead, explain in clear, living human words WHAT the vector/matrix represents and WHAT operation is happening, and NATURALLY REFER BACK to your own preceding words/vectors ")
                 .append("(e.g. \"теперь давайте возьмём предыдущий вектор и прибавим к нему вот этот новый вектор — их соответствующие координаты складываются…\" / \"now let's take the previous vector we just looked at and add this second vector component by component…\"). ")
                 .append("Keep surrounding plain prose verbatim in `kind`: \"text\", and emit your natural explanation of vector/matrix formulas as `kind`: \"visual\"!\n")
-                .append("   - MATHEMATICAL TEXT & GLUED-WORD REPAIR (CRITICAL FOR SCIENTIFIC/LaTeX PAGES): math-mode typesetting often prints words WITHOUT spaces (e.g. \"непрерывнывточкеa\" really is \"непрерывны в точке a\", \"еслиfиgнепрерывнывa\" = \"если f и g непрерывны в a\") and relation symbols may arrive mangled (a lone combining slash after/before = means ≠). Mentally restore the natural word boundaries and symbols - cross-checking the page image - and speak normal words. NEVER read a glued run letter-by-letter as one giant word, and NEVER drop it.\n")
-                .append("   - EVERY FORMULA MUST BE SPOKEN COMPLETELY (a formula study guide's formulas ARE its content): for each printed equation, limit, derivative or expression in reading order, produce segments that READ IT FULLY in natural spoken math of the book's language (e.g. \"f плюс g\", \"m секанс равна отношению f от x минус f от a к x минус a\", \"предел при x стремится к a\", \"x в квадрате плюс три x плюс два\"). NEVER replace an equation with just \"далее формула\" or a summary that omits its symbols - the listener must hear EVERY term and symbol. The VECTORS/MATRICES rule above only forbids mechanically digit-reading coordinate tuples; it is NEVER a reason to skip algebra.\n")
-                .append("   - COMPLETENESS GUARANTEE: cover every sentence AND every formula of the page in order - nothing may be skipped or silently dropped. When the extracted text is damaged or disagrees with the page image, TRUST THE PAGE IMAGE and the `[P]` anchor blocks.\n")
-                .append("   - DYNAMIC SPEAKER VOICES (dialogue immersion): split `text` at SPEAKER-CHANGE boundaries so EACH segment has ONE speaker (narration flows uninterrupted); narrator keeps `recommendedVoice`, every speaking character gets `\"voice\":\"<CAST voice>\"`, SAME voice per character. CAST: \"en-US-AndrewMultilingualNeural\" male warm, \"en-US-BrianMultilingualNeural\" male clear, \"de-DE-FlorianMultilingualNeural\" male deep/elder, \"en-US-EmmaMultilingualNeural\" female warm, \"de-DE-SeraphinaMultilingualNeural\" female young, \"ru-RU-DmitryNeural\" russian male, \"ru-RU-SvetlanaNeural\" russian female. NEVER change spoken words - only split & tag voices; stream as you go, do NOT pre-plan the whole page.\n");
+                .append("   4.5 MATHEMATICAL TEXT & GLUED-WORD REPAIR (CRITICAL FOR SCIENTIFIC/LaTeX PAGES): math-mode typesetting often prints words WITHOUT spaces (e.g. \"непрерывнывточкеa\" really is \"непрерывны в точке a\", \"еслиfиgнепрерывнывa\" = \"если f и g непрерывны в a\") and relation symbols may arrive mangled (a lone combining slash after/before = means ≠). Mentally restore the natural word boundaries and symbols - cross-checking the page image - and speak normal words. NEVER read a glued run letter-by-letter as one giant word, and NEVER drop it.\n")
+                .append("   4.6 EVERY FORMULA MUST BE SPOKEN COMPLETELY (a formula study guide's formulas ARE its content): for each printed equation, limit, derivative or expression in reading order, produce segments that READ IT FULLY in natural spoken math of the book's language (e.g. \"f плюс g\", \"m секанс равна отношению f от x минус f от a к x минус a\", \"предел при x стремится к a\", \"x в квадрате плюс три x плюс два\"). NEVER replace an equation with just \"далее формула\" or a summary that omits its symbols - the listener must hear EVERY term and symbol. The VECTORS/MATRICES rule above only forbids mechanically digit-reading coordinate tuples; it is NEVER a reason to skip algebra.\n")
+                .append("   4.7 COMPLETENESS GUARANTEE: cover every sentence AND every formula of the book's BODY text in order - nothing may be skipped or silently dropped (page furniture - running heads/footers, publisher names, page numbers - is never body text, see the PAGE FURNITURE rule above). When the extracted text is damaged or disagrees with the page image, TRUST THE PAGE IMAGE and the `[P]` anchor blocks.\n")
+                .append("   4.8 DYNAMIC SPEAKER VOICES (dialogue immersion): split `text` at SPEAKER-CHANGE boundaries so EACH segment has ONE speaker (narration flows uninterrupted); narrator keeps `recommendedVoice`, every speaking character gets `\"voice\":\"<CAST voice>\"`, SAME voice per character. CAST: \"en-US-AndrewMultilingualNeural\" male warm, \"en-US-BrianMultilingualNeural\" male clear, \"de-DE-FlorianMultilingualNeural\" male deep/elder, \"en-US-EmmaMultilingualNeural\" female warm, \"de-DE-SeraphinaMultilingualNeural\" female young, \"ru-RU-DmitryNeural\" russian male, \"ru-RU-SvetlanaNeural\" russian female. NEVER change spoken words - only split & tag voices; stream as you go, do NOT pre-plan the whole page.\n");
 
         if (hasCustomPrompt) {
-            sys.append("   - USER CUSTOM READING INSTRUCTION / PERSONA (HIGHEST PRIORITY FOR VOICE CHARACTER & COMMENTARY):\n")
+            sys.append("   4.9 USER CUSTOM READING INSTRUCTION / PERSONA (HIGHEST PRIORITY - ITS LANGUAGE AND SCRIPT COMMANDS OVERRIDE THE BOOK-LANGUAGE RULE; IT ALSO SHAPES VOICE CHARACTER & COMMENTARY):\n")
                     .append("     \"\"\"\n").append(customPrompt.trim()).append("\n     \"\"\"\n")
                     .append("   - Stay deeply in character! Keep printed paragraphs (`kind`: \"text\") verbatim for word-by-word highlighting, and emit persona analogies, thought experiments, or figure walkthroughs as `kind`: \"visual\" segments. Write pure spoken prose ready for TTS (no `[pause]`, no `*` or `#`).\n");
         }
 
         if (hasVisionImage) {
-            sys.append("   - VISUAL FIGURES, DIAGRAMS & FORMULAS (`kind`: \"visual\"): For meaningful illustrations, diagrams, charts, tables, or graphic equations visible on the page image, insert a `kind`: \"visual\" segment at the natural spot in reading order, vividly explaining what is shown, with `box`: [ymin, xmin, ymax, xmax] (0..1000) around that visual (and `id` if matching a `[FIG...]` block).\n");
+            sys.append("   4.10 VISUAL FIGURES, DIAGRAMS & FORMULAS (`kind`: \"visual\"): For meaningful illustrations, diagrams, charts, tables, or graphic equations visible on the page image, insert a `kind`: \"visual\" segment at the natural spot in reading order, vividly explaining what is shown, with `box`: [ymin, xmin, ymax, xmax] (0..1000) around that visual (and `id` if matching a `[FIG...]` block).\n");
         }
         if (hasAnchors) {
-            sys.append("   - ANCHOR IDs (NO BLIND COORDINATE GUESSING): Each input block is labeled `[P1]`, `[P2]`, `[FIG1]`, etc. Set `\"id\": \"P1\"` on each output segment to attach its exact page coordinates automatically")
+            sys.append("   4.11 ANCHOR IDs (NO BLIND COORDINATE GUESSING): Each input block is labeled `[P1]`, `[P2]`, `[FIG1]`, etc. Set `\"id\": \"P1\"` on each output segment to attach its exact page coordinates automatically")
                     .append(hasVisionImage ? " (include `box` only when pointing to a specific visual region on the page image).\n" : " — do NOT invent `box` numbers!\n");
         }
 
-        sys.append("   - CAPTION RULE: If a short figure caption repeats what you already explained in an adjacent `kind`: \"visual\" segment, omit that redundant caption.\n")
+        sys.append("   4.12 CAPTION RULE: If a short figure caption repeats what you already explained in an adjacent `kind`: \"visual\" segment, omit that redundant caption.\n")
                 .append(NarratorMusicCatalog.buildGemmaPromptSection())
                 .append("\n")
-                .append("   - HIGHLIGHT ANCHORS (`hl`) - CRITICAL FOR WORD-BY-WORD HIGHLIGHTING: every segment object MUST include `\"hl\"`: an array of 2-4 SHORT phrases (2-6 words each) copied VERBATIM character-for-character from the page text above: the FIRST words of the segment exactly as printed, and the LAST words of the segment exactly as printed (optionally one phrase from the middle of long segments). Copy them EXACTLY as they appear in the extracted page text - never paraphrase, never translate, never re-space - they locate your words on the printed page and drive the live word highlighter. Example: {\"text\":\"...\",\"hl\":[\"first printed words\",\"last printed words\"]}.\n")
+                .append("   4.13 HIGHLIGHT ANCHORS (`hl`) - CRITICAL FOR WORD-BY-WORD HIGHLIGHTING: every segment object MUST include `\"hl\"`: an array of 2-4 SHORT phrases (2-6 words each) copied VERBATIM character-for-character from the page text above: the FIRST words of the segment exactly as printed, and the LAST words of the segment exactly as printed (optionally one phrase from the middle of long segments). Copy them EXACTLY as they appear in the extracted page text - never paraphrase, never translate, never re-space - they locate your words on the printed page and drive the live word highlighter. Example: {\"text\":\"...\",\"hl\":[\"first printed words\",\"last printed words\"]}.\n")
                 .append(TtsVoiceCatalog.TRANSLATION_MAP_RULE)
                 .append("Return STRICT JSON ONLY with this exact key order (`segments` LAST):\n");
 
@@ -3246,6 +3349,10 @@ public final class GemmaPageReader {
             sys.append("{\"languageCode\":\"...\",\"recommendedVoice\":\"...\",\"bgMusic\":\"...\",\"bgVolume\":0.18,\"segments\":[{\"id\":\"P1\",\"kind\":\"text\"|\"visual\",\"text\":\"...\",\"voice\":\"..\",\"voiceFilter\":{\"pitch\":1.0,\"rate\":1.0}")
                     .append(hasVisionImage || !hasAnchors ? ",\"box\":[ymin,xmin,ymax,xmax]" : "")
                     .append(",\"hl\":[\"verbatim first words\",\"verbatim last words\"],\"map\":[[\"printed phrase\",\"spoken phrase\"]],\"bgMusic\":\"...\",\"bgVolume\":0.18}]}");
+        }
+
+        if (hasCustomPrompt) {
+            sys.append("\n").append(buildAbsoluteCommandBlock(customPrompt));
         }
 
         StringBuilder usr = new StringBuilder(2048);
@@ -3279,6 +3386,9 @@ public final class GemmaPageReader {
 
             JSONArray messages = new JSONArray();
             messages.put(new JSONObject().put("role", "system").put("content", prompts[0]));
+            if (hasCustomPrompt) {
+                messages.put(new JSONObject().put("role", "system").put("content", buildAbsoluteCommandBlock(customPrompt)));
+            }
 
             if (hasVisionImage) {
                 JSONArray contentArr = new JSONArray();
@@ -3325,6 +3435,21 @@ public final class GemmaPageReader {
             String previousPageSpokenSummary) {
         final boolean hasCustomPrompt = customPrompt != null && !customPrompt.trim().isEmpty();
         final boolean hasAnchors = anchorBlocks != null && !anchorBlocks.isEmpty();
+        if (remotePageSystemPrompt != null && !remotePageSystemPrompt.trim().isEmpty()) {
+            StringBuilder sb = new StringBuilder(4096);
+            sb.append(composeSystemFromOverride(remotePageSystemPrompt, customPrompt));
+            if (previousPageSpokenSummary != null && !previousPageSpokenSummary.trim().isEmpty()) {
+                String trimmedPrev = previousPageSpokenSummary.trim();
+                if (trimmedPrev.length() > 1400) {
+                    trimmedPrev = "…" + trimmedPrev.substring(trimmedPrev.length() - 1400);
+                }
+                sb.append("PREVIOUS SPOKEN NARRATION CONTEXT (your own recent words from the preceding page — use this continuity when referring back to \"the previous vector\", \"the formula we just discussed\", or continuing a sentence across page boundaries, WITHOUT re-reading the previous page):\n\"\"\"\n")
+                        .append(trimmedPrev)
+                        .append("\n\"\"\"\n\n");
+            }
+            sb.append(formatAnchorBlocksPrompt(anchorBlocks, rawText));
+            return sb.toString();
+        }
 StringBuilder prompt = new StringBuilder(8192);
             prompt.append("You are preparing a SINGLE book/PDF page for natural spoken narration via Microsoft Edge Neural TTS paired with our Physical TD-PSOLA Vocal-Tract & Acoustic Studio Engine.\n")
                     .append("Inspect both the attached page image (if present) and the extracted OCR/HTML text below.\n\n")
@@ -3332,7 +3457,7 @@ StringBuilder prompt = new StringBuilder(8192);
                     .append("1. STRICT BOOK LANGUAGE RULE (`languageCode`, e.g. \"ru\", \"en\", \"uk\", \"de\", \"fr\", \"es\"):\n")
                     .append("   - ALWAYS output ALL segments (`text` AND `visual` commentary/descriptions) in the EXACT language in which the book page itself is written!\n")
                     .append("   - Even if the persona prompt below is written in Russian while the book is in English (or vice versa), you MUST still read and explain everything in the BOOK'S OWN LANGUAGE!\n")
-                    .append("   - THE ONLY EXCEPTION: switch to another language ONLY if the user's custom reading instruction EXPLICITLY commands translating/reading the book in a specific target language (e.g. \"читай на русском\", \"переводи на русский\", \"read this book in English\", \"translate into Spanish\").\n")
+                    .append("   - THE ONLY EXCEPTION - AND IT IS ABSOLUTE: when the user's custom reading command names a target language or script (in ANY language of that command - e.g. \"читай на русском\", \"Kitobning butun matnini o'zbek tilining lotin yozuvida o'qing\", \"o'zbek tilida o'qing\", \"read this book in English\", \"translate into Spanish\"), produce ALL segments in THAT language and script (translate the book's text on the fly as needed) NO MATTER the book's own language.\n")
                     .append("2. Recommend the best base Edge Neural voice matching that target speaking language and persona (`recommendedVoice`, e.g. \"ru-RU-DmitryNeural\", \"en-US-AndrewMultilingualNeural\", \"de-DE-FlorianMultilingualNeural\", \"de-DE-ConradNeural\", \"en-GB-RyanNeural\"). ")
                     .append("Note: Edge `*MultilingualNeural` voices (such as `de-DE-FlorianMultilingualNeural`, `en-US-AndrewMultilingualNeural`, `fr-FR-RemyMultilingualNeural`) can speak ANY language while carrying subtle native vocal character!");
             if (configuredVoice != null && !configuredVoice.trim().isEmpty()) {
@@ -3348,8 +3473,9 @@ StringBuilder prompt = new StringBuilder(8192);
                     .append("   - `warmthDrive` (0.0..0.35): subtle triode harmonic warmth; `breathiness` (0.0..0.15): soft glottal air; `vibratoDepth` (0.0..0.22) & `vibratoHz` (4.5..5.5): delicate stochastic vocal-fold age micro-jitter (keep <=0.20 so it never sounds artificial!); `roomMix` (0.0..0.15): warm wooden study early reflections; `presetLabel`: short name.\n")
                     .append("   - If there is NO custom persona/voice instruction, keep `voiceFilter` neutral (`pitch`:1.0, `rate`:1.0, `formantScale`:1.0, 0 dB EQ, 0 effects, `presetLabel`:\"Neutral\").\n")
                     .append("4. Output ordered `segments` in top-to-bottom natural reading order for THIS PAGE ONLY:\n")
-                    .append("   - STRICT VERBATIM BOOK TEXT FOR WORD-BY-WORD HIGHLIGHTING (`kind`: \"text\"): For ALL body paragraphs, headings, and book sentences, read the EXACT printed words on the page faithfully word-for-word in order! Do NOT paraphrase, summarize, skip sentences, or rewrite the book's body text — only join hyphenated line-breaks, merge wrapped lines, and ignore page numbers / running headers / watermarks. Our reader highlights EVERY spoken word directly on the book page as you read, so `kind`: \"text\" MUST match the printed book words!\n")
-                    .append("   - NATURAL SPOKEN NUMBERS, DECIMALS & MEASUREMENT UNITS (APPLIES BY DEFAULT TO ALL `text` AND `visual` SEGMENTS!): ")
+                .append("   4.1 PAGE FURNITURE - NEVER READ ALOUD (publisher names, headers, page numbers): a short line at the very TOP or BOTTOM of the page (often beside a page number) - the publisher/press name (e.g. «Издательство «Наука»»), the series name, the book title, author name or running chapter head repeated page after page, the page number itself, print/copyright/ISBN lines, watermarks - is decorative page furniture, NOT book content: NEVER put it into `text` or `visual` segments and NEVER reference it in `hl` or `map`. If a printed line would repeat identically on EVERY page of the book, it is furniture - drop it. When in doubt, check the page image: anything living in the header/footer margin stays unspoken. This rule OVERRIDES the completeness guarantee below: completeness covers the book's body text and formulas only.\n")
+                    .append("   4.2 STRICT VERBATIM BOOK TEXT FOR WORD-BY-WORD HIGHLIGHTING (`kind`: \"text\"): For ALL body paragraphs, headings, and book sentences, read the EXACT printed words on the page faithfully word-for-word in order! Do NOT paraphrase, summarize, skip sentences, or rewrite the book's body text — only join hyphenated line-breaks, merge wrapped lines, and ignore page numbers / running headers / watermarks. Our reader highlights EVERY spoken word directly on the book page as you read, so `kind`: \"text\" MUST match the printed book words!\n")
+                    .append("   4.3 NATURAL SPOKEN NUMBERS, DECIMALS & MEASUREMENT UNITS (APPLIES BY DEFAULT TO ALL `text` AND `visual` SEGMENTS!): ")
                     .append("NEVER leave raw technical notation that TTS would read awkwardly like \"five point zero em\" / \"пять точка ноль м\"! ")
                     .append("Write numbers with `.0` / `,0`, decimals, physical measurement units, math symbols, and abbreviations as natural human speech in the speaking language with correct grammatical case/agreement: ")
                     .append("e.g., `5.0 m` or `5,0 м` -> \"5 метров\" (in Russian) or \"5 meters\" (in English), NOT \"пять точка ноль м\" / \"five point zero m\"; ")
@@ -3357,35 +3483,35 @@ StringBuilder prompt = new StringBuilder(8192);
                     .append("`20 °C` -> \"20 градусов Цельсия\" / \"20 degrees Celsius\"; `100 km/h` -> \"100 километров в час\" / \"100 kilometers per hour\"; ")
                     .append("`3.0 kg` -> \"3 килограмма\" / \"3 kilograms\"; `1.5 s` -> \"полторы секунды\" / \"1.5 seconds\"; ")
                     .append("expand abbreviations like `т.е.` -> \"то есть\", `т.д.` -> \"так далее\", `рис. 2` -> \"рисунок 2\", `Fig. 2` -> \"Figure 2\", `г.` -> \"года\". Keep all surrounding printed words unchanged!\n")
-                    .append("   - VECTORS, MATRICES & MATHEMATICAL CONTINUITY RULE (CRITICAL FOR NATURAL HUMAN EXPLANATION): ")
+                    .append("   4.4 VECTORS, MATRICES & MATHEMATICAL CONTINUITY RULE (CRITICAL FOR NATURAL HUMAN EXPLANATION): ")
                     .append("Whenever the page contains vectors (such as `(1, -1, 1)`, `[1, 2, 4]`, column vectors), matrices, vector addition/linear combinations like `(1, 1, 4) + (1, 2, 4)`, dot/cross products, systems of equations, or symbolic coordinate expressions, ")
                     .append("NEVER read raw coordinate digits mechanically like \"один, минус один, один\" or \"один один четыре плюс один два четыре\" / \"open parenthesis one comma minus one comma one\"! ")
                     .append("Instead, explain in clear, simple, living human words WHAT the vector/matrix represents and WHAT operation is happening, and NATURALLY REFER BACK to your own preceding words/vectors from earlier in the paragraph or previous page ")
                     .append("(for example, in Russian: \"теперь давайте возьмём предыдущий вектор и прибавим к нему вот этот новый вектор — их соответствующие координаты складываются…\" or \"возьмём произвольный трёхмерный вектор и посмотрим, как матрица действует на него…\"; in English: \"now let's take the previous vector we just looked at and add this second vector to it component by component…\"). ")
                     .append("Keep surrounding plain-prose sentences verbatim in `kind`: \"text\" so word highlighting stays aligned, and emit your natural plain-language explanation of vector/matrix formulas or coordinate operations as `kind`: \"visual\" (with `box` framing that exact formula/vector/matrix on the page) so the reader highlights the math expression while you explain it naturally!\n")
-                    .append("   - MATHEMATICAL TEXT & GLUED-WORD REPAIR (CRITICAL FOR SCIENTIFIC/LaTeX PAGES): math-mode typesetting often prints words WITHOUT spaces (e.g. \"непрерывнывточкеa\" really is \"непрерывны в точке a\", \"еслиfиgнепрерывнывa\" = \"если f и g непрерывны в a\") and relation symbols may arrive mangled (a lone combining slash after/before = means ≠). Mentally restore the natural word boundaries and symbols - cross-checking the page image - and speak normal words. NEVER read a glued run letter-by-letter as one giant word, and NEVER drop it.\n")
-                    .append("   - EVERY FORMULA MUST BE SPOKEN COMPLETELY (a formula study guide's formulas ARE its content): for each printed equation, limit, derivative or expression in reading order, produce segments that READ IT FULLY in natural spoken math of the book's language (e.g. \"f плюс g\", \"m секанс равна отношению f от x минус f от a к x минус a\", \"предел при x стремится к a\", \"x в квадрате плюс три x плюс два\" - or the English equivalents). NEVER replace an equation with just \"далее формула\" / \"here is a formula\" or a summary that omits its symbols - the listener must hear EVERY term and symbol. The VECTORS/MATRICES rule above only forbids mechanically digit-reading coordinate tuples; it is NEVER a reason to skip algebra.\n")
-                    .append("   - COMPLETENESS GUARANTEE: cover every sentence AND every formula of the page in order - nothing may be skipped or silently dropped. When the extracted text is damaged or disagrees with the page image, TRUST THE PAGE IMAGE and the `[P]` anchor blocks.\n");
-            prompt.append("   - DYNAMIC SPEAKER VOICES (dialogue immersion): split `text` at SPEAKER-CHANGE boundaries so EACH segment has ONE speaker (narration flows uninterrupted); narrator keeps `recommendedVoice`, every speaking character gets \"voice\":\"<CAST voice>\", SAME voice per character. CAST: \"en-US-AndrewMultilingualNeural\" male warm, \"en-US-BrianMultilingualNeural\" male clear, \"de-DE-FlorianMultilingualNeural\" male deep/elder, \"en-US-EmmaMultilingualNeural\" female warm, \"de-DE-SeraphinaMultilingualNeural\" female young, \"ru-RU-DmitryNeural\" russian male, \"ru-RU-SvetlanaNeural\" russian female. NEVER change spoken words - only split & tag voices; stream as you go, do NOT pre-plan the whole page.\n");
+                    .append("   4.5 MATHEMATICAL TEXT & GLUED-WORD REPAIR (CRITICAL FOR SCIENTIFIC/LaTeX PAGES): math-mode typesetting often prints words WITHOUT spaces (e.g. \"непрерывнывточкеa\" really is \"непрерывны в точке a\", \"еслиfиgнепрерывнывa\" = \"если f и g непрерывны в a\") and relation symbols may arrive mangled (a lone combining slash after/before = means ≠). Mentally restore the natural word boundaries and symbols - cross-checking the page image - and speak normal words. NEVER read a glued run letter-by-letter as one giant word, and NEVER drop it.\n")
+                    .append("   4.6 EVERY FORMULA MUST BE SPOKEN COMPLETELY (a formula study guide's formulas ARE its content): for each printed equation, limit, derivative or expression in reading order, produce segments that READ IT FULLY in natural spoken math of the book's language (e.g. \"f плюс g\", \"m секанс равна отношению f от x минус f от a к x минус a\", \"предел при x стремится к a\", \"x в квадрате плюс три x плюс два\" - or the English equivalents). NEVER replace an equation with just \"далее формула\" / \"here is a formula\" or a summary that omits its symbols - the listener must hear EVERY term and symbol. The VECTORS/MATRICES rule above only forbids mechanically digit-reading coordinate tuples; it is NEVER a reason to skip algebra.\n")
+                    .append("   4.7 COMPLETENESS GUARANTEE: cover every sentence AND every formula of the book's BODY text in order - nothing may be skipped or silently dropped (page furniture - running heads/footers, publisher names, page numbers - is never body text, see the PAGE FURNITURE rule above). When the extracted text is damaged or disagrees with the page image, TRUST THE PAGE IMAGE and the `[P]` anchor blocks.\n");
+            prompt.append("   4.8 DYNAMIC SPEAKER VOICES (dialogue immersion): split `text` at SPEAKER-CHANGE boundaries so EACH segment has ONE speaker (narration flows uninterrupted); narrator keeps `recommendedVoice`, every speaking character gets \"voice\":\"<CAST voice>\", SAME voice per character. CAST: \"en-US-AndrewMultilingualNeural\" male warm, \"en-US-BrianMultilingualNeural\" male clear, \"de-DE-FlorianMultilingualNeural\" male deep/elder, \"en-US-EmmaMultilingualNeural\" female warm, \"de-DE-SeraphinaMultilingualNeural\" female young, \"ru-RU-DmitryNeural\" russian male, \"ru-RU-SvetlanaNeural\" russian female. NEVER change spoken words - only split & tag voices; stream as you go, do NOT pre-plan the whole page.\n");
             if (hasCustomPrompt) {
-                prompt.append("   - USER CUSTOM READING INSTRUCTION / PERSONA (HIGHEST PRIORITY FOR VOICE FILTER & EXTRA COMMENTARY):\n")
+                prompt.append("   4.9 USER CUSTOM READING INSTRUCTION / PERSONA (HIGHEST PRIORITY - ITS LANGUAGE AND SCRIPT COMMANDS OVERRIDE THE BOOK-LANGUAGE RULE; IT ALSO SHAPES VOICE FILTER & EXTRA COMMENTARY):\n")
                         .append("     \"\"\"\n")
                         .append(customPrompt.trim()).append("\n")
                         .append("     \"\"\"\n")
                         .append("   - Follow the user's custom reading instruction! Adapt `voiceFilter` and `recommendedVoice` to the requested persona. Remember Rule 1: speak EVERYTHING in the book's own language UNLESS the user instruction above explicitly asks to read/translate in a specific language! Keep the printed book paragraphs (`kind`: \"text\") word-for-word faithful to the printed book (with natural spoken numbers/units as above) so every read word highlights accurately on screen; whenever the persona adds its own real-life examples, analogies, thought experiments, or explanations of illustrations/photos, emit those additions as `kind`: \"visual\" segments (pointing `box` to the relevant illustration or paragraph) so word-by-word book tracking never loses sync!\n")
                         .append("   - IMPORTANT FOR TTS: Write `text` purely as spoken words ready to be read aloud (no stage directions in brackets like [pause], no markdown `*` or `#`). To make a natural pause/stop in speech, split into a new segment or use punctuation (`...`, `—`). Include `box`: [ymin, xmin, ymax, xmax] (integers 0..1000) covering that paragraph/block on the page.\n");
             } else {
-                prompt.append("   - For every `kind`: \"text\" block, include `box`: [ymin, xmin, ymax, xmax] (integers 0..1000) covering that exact paragraph/block on the page.\n");
+                prompt.append("   4.9 For every `kind`: \"text\" block, include `box`: [ymin, xmin, ymax, xmax] (integers 0..1000) covering that exact paragraph/block on the page.\n");
             }
-            prompt.append("   - For meaningful figures, diagrams, charts, tables, equations rendered as graphics, photos, or illustrations (`kind`: \"visual\"): insert them at the exact point in reading order where the narrator should point to and describe/explain the visual")
+            prompt.append("   4.10 For meaningful figures, diagrams, charts, tables, equations rendered as graphics, photos, or illustrations (`kind`: \"visual\"): insert them at the exact point in reading order where the narrator should point to and describe/explain the visual")
                     .append(hasCustomPrompt ? " (in the requested persona/style, e.g. \"Look at this photo/diagram...\")" : " (naturally inviting the listener to look at the illustration/diagram and explaining what it shows)")
                     .append(". Set `box` to the exact normalized bounding box [ymin, xmin, ymax, xmax] (0..1000 integers) around ONLY that visual element on the page image so the highlight glow frames that exact picture/diagram while you speak about it!\n")
                     .append(hasAnchors ? " (and set \"id\" when matching an input block `[P1]`, `[FIG1]`, etc.)" : "")
-                    .append("   - CAPTION RULE (ONLY SKIP REDUNDANT PICTURE CAPTIONS): Often right underneath or beside a photo/figure/diagram there is a short printed caption (e.g. \"Рис. 1.2 ...\", \"Fig. 3: ...\", or a 1-sentence photo label) that says essentially the same thing you ALREADY explained in your `kind`: \"visual\" segment. Do NOT read that redundant caption a second time after describing the image — simply omit that short caption! Do NOT skip any normal body text of the book.\n")
-                    .append("   - Skip purely decorative page borders or tiny icons.\n")
+                    .append("   4.11 CAPTION RULE (ONLY SKIP REDUNDANT PICTURE CAPTIONS): Often right underneath or beside a photo/figure/diagram there is a short printed caption (e.g. \"Рис. 1.2 ...\", \"Fig. 3: ...\", or a 1-sentence photo label) that says essentially the same thing you ALREADY explained in your `kind`: \"visual\" segment. Do NOT read that redundant caption a second time after describing the image — simply omit that short caption! Do NOT skip any normal body text of the book.\n")
+                    .append("   4.12 Skip purely decorative page borders or tiny icons.\n")
                     .append(NarratorMusicCatalog.buildGemmaPromptSection())
                     .append("\n")
-                    .append("   - HIGHLIGHT ANCHORS (`hl`) - CRITICAL FOR WORD-BY-WORD HIGHLIGHTING: every segment object MUST include `\"hl\"`: an array of 2-4 SHORT phrases (2-6 words each) copied VERBATIM character-for-character from the page text above: the FIRST words of the segment exactly as printed, and the LAST words of the segment exactly as printed (optionally one phrase from the middle of long segments). Copy them EXACTLY as they appear in the extracted page text - never paraphrase, never translate, never re-space - they locate your words on the printed page and drive the live word highlighter. Example: {\"text\":\"...\",\"hl\":[\"first printed words\",\"last printed words\"]}.\n")
+                    .append("   4.13 HIGHLIGHT ANCHORS (`hl`) - CRITICAL FOR WORD-BY-WORD HIGHLIGHTING: every segment object MUST include `\"hl\"`: an array of 2-4 SHORT phrases (2-6 words each) copied VERBATIM character-for-character from the page text above: the FIRST words of the segment exactly as printed, and the LAST words of the segment exactly as printed (optionally one phrase from the middle of long segments). Copy them EXACTLY as they appear in the extracted page text - never paraphrase, never translate, never re-space - they locate your words on the printed page and drive the live word highlighter. Example: {\"text\":\"...\",\"hl\":[\"first printed words\",\"last printed words\"]}.\n")
                 .append(TtsVoiceCatalog.TRANSLATION_MAP_RULE)
                     .append("Return STRICT JSON ONLY with this schema:\n")
                     .append("{\"languageCode\":\"...\",\"recommendedVoice\":\"...\",\"bgMusic\":\"...\",\"bgVolume\":0.18,\"voiceFilter\":{\"pitch\":1.0,\"rate\":1.0,\"formantScale\":1.0,\"bassDb\":0.0,\"midWarmthDb\":0.0,\"presenceDb\":0.0,\"trebleDb\":0.0,\"warmthDrive\":0.0,\"breathiness\":0.0,\"vibratoDepth\":0.0,\"vibratoHz\":5.0,\"roomMix\":0.0,\"presetLabel\":\"...\"},\"segments\":[{\"id\":\"P1\",\"kind\":\"text\"|\"visual\",\"text\":\"...\",\"voice\":\"..\",\"voiceFilter\":{\"pitch\":1.0,\"rate\":1.0},\"box\":[ymin,xmin,ymax,xmax],\"hl\":[\"verbatim first words\",\"verbatim last words\"],\"map\":[[\"printed phrase\",\"spoken phrase\"]],\"bgMusic\":\"...\",\"bgVolume\":0.18}]}\n\n");
@@ -3400,9 +3526,23 @@ StringBuilder prompt = new StringBuilder(8192);
                         .append("\n\"\"\"\n\n");
             }
 
+            if (hasCustomPrompt) {
+                prompt.append("\n").append(buildAbsoluteCommandBlock(customPrompt)).append("\n");
+            }
+
             prompt.append(formatAnchorBlocksPrompt(anchorBlocks, rawText));
 
                     return prompt.toString();
+    }
+
+    /** The user's reading command framed as a true system-level instruction block. */
+    static String buildAbsoluteCommandBlock(String customPrompt) {
+        StringBuilder sb = new StringBuilder(900);
+        sb.append("ABSOLUTE USER READING COMMAND (HIGHEST AUTHORITY - OVERRIDES THE BOOK-LANGUAGE DEFAULTS IN THE TASK INSTRUCTIONS):\n\"\"\"\n")
+                .append(customPrompt == null ? "" : customPrompt.trim())
+                .append("\n\"\"\"\n")
+                .append("When that command names a target language or script, produce EVERY spoken segment in it - translating the book's text on the fly as needed (Uzbek ALWAYS in the Latin script) - NO MATTER which language the book is printed in. Its persona and tone instructions apply to the whole narration as well.\n");
+        return sb.toString();
     }
 
     static String buildGemmaRequestJson(
@@ -3446,6 +3586,12 @@ StringBuilder prompt = new StringBuilder(8192);
 
             JSONObject root = new JSONObject();
             root.put("contents", new JSONArray().put(content));
+            if (hasCustomPrompt) {
+                JSONObject sysInst = new JSONObject();
+                sysInst.put("parts", new JSONArray().put(new JSONObject()
+                        .put("text", buildAbsoluteCommandBlock(customPrompt))));
+                root.put("systemInstruction", sysInst);
+            }
             root.put("generationConfig", genCfg);
             return root.toString();
         } catch (Exception e) {

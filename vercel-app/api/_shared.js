@@ -224,6 +224,7 @@ export function buildDefaultPool() {
     version: 1,
     updatedAt: new Date().toISOString(),
     routingStrategy: "26b_then_31b",
+    pageSystemPrompt: "",
     cfWorkerUrl: getEnv("CF_WORKER_URL", "").replace(/\/+$/, ""),
     googleKeys: gKeys,
     zaiKeys: zKeys,
@@ -478,6 +479,27 @@ export function buildExecutionPlan(pool, estTokens, preferGlm = false) {
 
   // Interactive Reading & Live Talk mode: Gemma 4 (26B -> 31B) priority -> GLM-4.6V-Flash fallback!
   return [...healthy, ...overflow, ...zaiHealthy, ...zaiCooled, ...cooledGemma];
+}
+
+/**
+ * Google auth headers by key shape: classic "AIza..." API keys go to x-goog-api-key;
+ * every other credential style (OAuth/access tokens such as "AQ.…", "ya29.…" etc.) must
+ * be sent as Authorization: Bearer - sending a token to x-goog-api-key yields the
+ * misleading "API key not valid" 400 even when the credential itself is perfectly valid.
+ */
+export function googleAuthHeaders(key, flipped = false) {
+  const k = String(key || "");
+  const useBearer = k.startsWith("AIza") ? Boolean(flipped) : !Boolean(flipped);
+  return useBearer
+    ? { Authorization: `Bearer ${k}` }
+    : { "x-goog-api-key": k };
+}
+
+export function isGoogleAuthStyleError(status, errText = "") {
+  if (status === 401) return true;
+  const low = String(errText || "").toLowerCase();
+  return low.includes("api_key_invalid") || low.includes("api key not valid")
+      || low.includes("invalid authentication credentials") || low.includes("unauthenticated");
 }
 
 export function buildGooglePayload(reqSpec) {

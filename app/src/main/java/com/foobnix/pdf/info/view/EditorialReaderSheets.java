@@ -654,8 +654,8 @@ public final class EditorialReaderSheets {
                     @Override public void onClick(View v) {
                         final List<com.foobnix.tts.NarratorMusicCatalog.Track> tracks =
                                 com.foobnix.tts.NarratorMusicCatalog.getCatalog();
-                        final String[] labels = new String[tracks.size() + 2];
-                        final String[] ids = new String[tracks.size() + 2];
+                        final String[] labels = new String[tracks.size() + 3];
+                        final String[] ids = new String[tracks.size() + 3];
                         String curBrand = com.foobnix.tts.GemmaPageReader.getActiveModelBrandName();
                         labels[0] = ru
                                 ? ("✦ Авто — режиссура " + curBrand + " по сценам книги")
@@ -663,6 +663,8 @@ public final class EditorialReaderSheets {
                         ids[0] = com.foobnix.tts.NarratorMusicCatalog.MODE_AUTO;
                         labels[1] = ru ? "Без музыки (тишина)" : "Off (Pure Silence)";
                         ids[1] = com.foobnix.tts.NarratorMusicCatalog.MODE_OFF;
+                        labels[2] = ru ? "♪ Мой MP3-файл с телефона…" : "♪ My MP3 file from this phone…";
+                        ids[2] = com.foobnix.tts.NarratorMusicCatalog.TRACK_MY_FILE;
                         int checkedIdx = 0;
                         String curMode = AppState.get().ttsBgMusicEnabled
                                 ? AppState.get().ttsBgMusicMode
@@ -670,12 +672,15 @@ public final class EditorialReaderSheets {
                         if (com.foobnix.tts.NarratorMusicCatalog.MODE_OFF.equalsIgnoreCase(curMode)) {
                             checkedIdx = 1;
                         }
+                        if (com.foobnix.tts.NarratorMusicCatalog.TRACK_MY_FILE.equalsIgnoreCase(curMode)) {
+                            checkedIdx = 2;
+                        }
                         for (int i = 0; i < tracks.size(); i++) {
                             com.foobnix.tts.NarratorMusicCatalog.Track tr = tracks.get(i);
-                            labels[i + 2] = tr.getTitle(ru) + "  ·  " + tr.artist;
-                            ids[i + 2] = tr.id;
+                            labels[i + 3] = tr.getTitle(ru) + "  ·  " + tr.artist;
+                            ids[i + 3] = tr.id;
                             if (tr.id.equalsIgnoreCase(curMode)) {
-                                checkedIdx = i + 2;
+                                checkedIdx = i + 3;
                             }
                         }
                         new AlertDialog.Builder(activity)
@@ -683,6 +688,37 @@ public final class EditorialReaderSheets {
                                 .setSingleChoiceItems(labels, checkedIdx, new DialogInterface.OnClickListener() {
                                     @Override public void onClick(DialogInterface d, int which) {
                                         String chosen = ids[which];
+                                        if (com.foobnix.tts.NarratorMusicCatalog.TRACK_MY_FILE.equals(chosen)) {
+                                            // Pick an MP3 from the phone -> it becomes the background
+                                            // music track (looped & ducked under narration, volume =
+                                            // the "Громкость фона" slider below).
+                                            d.dismiss();
+                                            com.foobnix.pdf.info.widget.ChooserDialogFragment
+                                                    .chooseFileorFolder((androidx.fragment.app.FragmentActivity) dc.getActivity(),
+                                                            activity.getString(R.string.open_file))
+                                                    .setOnSelectListener(new com.foobnix.android.utils.ResultResponse2<String, Dialog>() {
+                                                        @Override
+                                                        public boolean onResultRecive(String result1, Dialog result2) {
+                                                            if (com.foobnix.pdf.info.ExtUtils.isAudioContent(result1)
+                                                                    && new java.io.File(result1).isFile()) {
+                                                                AppState.get().ttsBgMusicFile = result1;
+                                                                AppState.get().ttsBgMusicEnabled = true;
+                                                                AppState.get().ttsBgMusicMode = com.foobnix.tts.NarratorMusicCatalog.TRACK_MY_FILE;
+                                                                AppState.get().save(activity);
+                                                                com.foobnix.tts.NarratorMusicCatalog.Player.get().previewTrack(
+                                                                        com.foobnix.tts.NarratorMusicCatalog.TRACK_MY_FILE);
+                                                                refreshBgMusicLabel.run();
+                                                            } else {
+                                                                android.widget.Toast.makeText(activity,
+                                                                        R.string.incorrect_value,
+                                                                        android.widget.Toast.LENGTH_SHORT).show();
+                                                            }
+                                                            result2.dismiss();
+                                                            return false;
+                                                        }
+                                                    });
+                                            return;
+                                        }
                                         if (com.foobnix.tts.NarratorMusicCatalog.MODE_OFF.equals(chosen)) {
                                             AppState.get().ttsBgMusicEnabled = false;
                                             AppState.get().ttsBgMusicMode = com.foobnix.tts.NarratorMusicCatalog.MODE_AUTO;

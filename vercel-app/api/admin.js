@@ -18,6 +18,7 @@ import {
   normalizeTuning,
   routerState,
   verifyAdminRequest,
+  googleAuthHeaders,
 } from "./_shared.js";
 
 export const config = { runtime: "edge" };
@@ -59,6 +60,7 @@ async function formatStateForClient(pool) {
   return {
     updatedAt: pool.updatedAt || new Date().toISOString(),
     routingStrategy: pool.routingStrategy || "26b_then_31b",
+    pageSystemPrompt: pool.pageSystemPrompt || "",
     cfWorkerUrl: pool.cfWorkerUrl || "",
     tuning: normalizeTuning(pool.tuning),
     totalGemmaTpm: activeGoogle * 30000,
@@ -304,6 +306,9 @@ export default async function handler(request) {
     if (typeof body.cfWorkerUrl === "string") {
       pool.cfWorkerUrl = body.cfWorkerUrl.trim().replace(/\/+$/, "");
     }
+    if (typeof body.pageSystemPrompt === "string") {
+      pool.pageSystemPrompt = body.pageSystemPrompt.slice(0, 20000);
+    }
     const ota = await persistMutation(pool, body.ghOtaToken);
     return jsonResponse({ ok: true, ota, state: await formatStateForClient(pool) });
   }
@@ -313,8 +318,9 @@ export default async function handler(request) {
     for (const gk of pool.googleKeys || []) {
       const t0 = Date.now();
       try {
-        const r26 = await fetch(`${GOOGLE_STREAM_BASE}${GEMMA_26B}?key=${encodeURIComponent(gk)}`);
-        const r31 = await fetch(`${GOOGLE_STREAM_BASE}${GEMMA_31B}?key=${encodeURIComponent(gk)}`);
+        const gAuth = googleAuthHeaders(gk);
+        const r26 = await fetch(`${GOOGLE_STREAM_BASE}${GEMMA_26B}`, { headers: gAuth });
+        const r31 = await fetch(`${GOOGLE_STREAM_BASE}${GEMMA_31B}`, { headers: gAuth });
         const ms = Date.now() - t0;
         results[gk] = {
           ok: r26.ok && r31.ok,

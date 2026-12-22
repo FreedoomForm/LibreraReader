@@ -41,6 +41,8 @@ public final class NarratorMusicCatalog {
     private static final String TAG = "NarratorMusic";
 
     public static final String TRACK_NONE = "none";
+    /** Pseudo-track id: the user's own MP3 file from the phone (AppState.ttsBgMusicFile). */
+    public static final String TRACK_MY_FILE = "my_mp3_file";
     public static final String MODE_AUTO = "auto";
     public static final String MODE_OFF = "off";
 
@@ -337,6 +339,9 @@ public final class NarratorMusicCatalog {
         if (TRACK_NONE.equals(s)) {
             return TRACK_NONE;
         }
+        if (TRACK_MY_FILE.equals(s)) {
+            return TRACK_MY_FILE;
+        }
         if (BY_ID.containsKey(s)) {
             return s;
         }
@@ -463,6 +468,12 @@ public final class NarratorMusicCatalog {
         }
         if (MODE_OFF.equalsIgnoreCase(mode) || TRACK_NONE.equalsIgnoreCase(mode)) {
             return ru ? "Выкл." : "Off";
+        }
+        if (TRACK_MY_FILE.equalsIgnoreCase(mode)) {
+            String path = AppState.get().ttsBgMusicFile;
+            String base = path == null ? "" : new java.io.File(path).getName();
+            return (ru ? "Мой MP3: " : "My MP3: ")
+                    + (base.isEmpty() ? (ru ? "(файл не выбран)" : "(no file)") : base);
         }
         Track fixed = getTrack(mode);
         if (fixed != null) {
@@ -701,8 +712,9 @@ public final class NarratorMusicCatalog {
                 return;
             }
 
-            Track track = BY_ID.get(effectiveTrackId);
-            if (track == null) {
+            final boolean myFile = TRACK_MY_FILE.equals(effectiveTrackId);
+            Track track = myFile ? null : BY_ID.get(effectiveTrackId);
+            if (track == null && !myFile) {
                 return;
             }
 
@@ -711,7 +723,7 @@ public final class NarratorMusicCatalog {
             // Scaled so at default slider (0.45) + Gemma cue (0.18), final MediaPlayer gain is ~0.16 * baseGain —
             // warm, clearly audible, yet effortlessly underneath the narrator's voice!
             float userSlider = Math.max(0f, Math.min(1f, AppState.get().ttsBgMusicVolume));
-            float computedGain = clamp01(cueVol * (userSlider / 0.45f) * track.baseGain);
+            float computedGain = clamp01(cueVol * (userSlider / 0.45f) * (myFile ? 1.0f : track.baseGain));
             transitionToTrackInternal(effectiveTrackId, computedGain);
         }
 
@@ -729,8 +741,9 @@ public final class NarratorMusicCatalog {
         }
 
         private void transitionToTrackInternal(String trackId, float desiredGain) {
-            Track track = BY_ID.get(trackId);
-            if (track == null) {
+            final boolean myFile = TRACK_MY_FILE.equals(trackId);
+            Track track = myFile ? null : BY_ID.get(trackId);
+            if (track == null && !myFile) {
                 return;
             }
             if (trackId.equals(activeTrackId) && activeMp != null) {
@@ -753,7 +766,9 @@ public final class NarratorMusicCatalog {
                 return;
             }
 
-            MediaPlayer nextMp = createLoopingAssetPlayer(ctx, track.assetPath);
+            MediaPlayer nextMp = myFile
+                    ? createLoopingFilePlayer(ctx, AppState.get().ttsBgMusicFile)
+                    : createLoopingAssetPlayer(ctx, track.assetPath);
             if (nextMp == null) {
                 return;
             }
@@ -782,6 +797,33 @@ public final class NarratorMusicCatalog {
                 return;
             }
             scheduleFadeTick();
+        }
+
+        private MediaPlayer createLoopingFilePlayer(Context ctx, String filePath) {
+            MediaPlayer mp = new MediaPlayer();
+            try {
+                if (filePath == null || filePath.trim().isEmpty()
+                        || !new java.io.File(filePath).exists()) {
+                    releaseQuietly(mp);
+                    return null;
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                    mp.setAudioAttributes(new AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_MEDIA)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                            .build());
+                } else {
+                    mp.setAudioStreamType(AudioManager.STREAM_MUSIC);
+                }
+                mp.setDataSource(filePath);
+                mp.setLooping(true);
+                mp.prepare();
+                return mp;
+            } catch (Throwable t) {
+                LOG.d(TAG, "Failed to open user music file", filePath, t.getMessage());
+                releaseQuietly(mp);
+                return null;
+            }
         }
 
         private MediaPlayer createLoopingAssetPlayer(Context ctx, String assetPath) {

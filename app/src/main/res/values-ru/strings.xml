@@ -729,6 +729,14 @@
     <string name="tts_gemma_prompt_label">Промпт и стиль чтения ИИ:</string>
     <string name="tts_gemma_prompt_hint">Как именно читать? Напр.: как учитель по физике с примерами из жизни и паузами, или как Эйнштейн…</string>
     <string name="tts_gemma_preset_default">Обычно</string>
+    <string name="tts_gemma_versions">Версии</string>
+    <string name="tts_gemma_versions_title">Версии роли</string>
+    <string name="tts_gemma_versions_empty">Сохранённых версий пока нет. Меняйте промпт — каждое изменение сохраняется автоматически.</string>
+    <string name="tts_gemma_versions_item">Вернуть эту версию?</string>
+    <string name="tts_gemma_versions_restore">Вернуть</string>
+    <string name="tts_gemma_versions_delete">Удалить</string>
+    <string name="tts_bgm_my_file">Мой MP3-файл с телефона…</string>
+    <string name="tts_bgm_my_file_none">(файл не выбран)</string>
     <string name="tts_gemma_preset_physics">Учитель физики</string>
     <string name="tts_gemma_preset_einstein">Как Эйнштейн</string>
     <string name="tts_gemma_preset_storyteller">Рассказчик</string>

@@ -72,6 +72,59 @@ public class TranslationHighlightMapTest {
     }
 
     @Test
+    public void partialMapKeepsHighlightAliveAcrossBadPairs() {
+        // ONE bad pair must not freeze the segment: the verified pair places its words and the
+        // unverified tail holds on the last verified word
+        List<EdgeTtsClient.WordBoundary> spokens = new ArrayList<EdgeTtsClient.WordBoundary>(Arrays.asList(
+                wb("Это"), wb("удивительная"), wb("книга"), wb("о"), wb("природе")));
+        String[][] map = {
+                {"Das ist ein", "Это удивительная"},
+                {"абракадабра", "книга о природе"}};
+        int[] mapped = TTSEngine.mapSegmentBoundariesToPage(
+                germanPage(), spokens, "Это удивительная книга о природе", 0, false, null, 0, null, null, map);
+        assertArrayEquals(new int[]{0, 2, 2, 2, 2}, mapped);
+    }
+
+    @Test
+    public void unverifiedPairsInterpolateBetweenVerifiedNeighbours() {
+        List<EdgeTtsClient.WordBoundary> spokens = new ArrayList<EdgeTtsClient.WordBoundary>(Arrays.asList(
+                wb("Это"), wb("удивительная"), wb("книга"), wb("о"), wb("природе")));
+        String[][] map = {
+                {"Das ist", "Это удивительная"},
+                {"абракадабра", "книга о"},
+                {"die Natur", "природе"}};
+        int[] mapped = TTSEngine.mapSegmentBoundariesToPage(
+                germanPage(), spokens, "Это удивительная книга о природе", 0, false, null, 0, null, null, map);
+        // bad middle pair interpolates monotonically between Das|ist (0,1) and die|Natur (5,6)
+        assertArrayEquals(new int[]{0, 1, 2, 4, 5}, mapped);
+    }
+
+    @Test
+    public void spokenSideFallsBackToWordCountEstimationWhenAiReworded() {
+        List<EdgeTtsClient.WordBoundary> spokens = new ArrayList<EdgeTtsClient.WordBoundary>(Arrays.asList(
+                wb("Это"), wb("удивительная"), wb("книга"), wb("о"), wb("природе")));
+        String[][] map = {{"Das ist ein", "Это совершенно другое"}};
+        int[] mapped = TTSEngine.mapSegmentBoundariesToPage(
+                germanPage(), spokens, "Это удивительная книга о природе", 0, false, null, 0, null, null, map);
+        // the reworded spoken phrase is estimated by word count over the verified printed range
+        assertArrayEquals(new int[]{0, 1, 2, 2, 2}, mapped);
+    }
+
+    @Test
+    public void anchorRegionSweepWhenWholeMapFails() {
+        List<EdgeTtsClient.WordBoundary> spokens = new ArrayList<EdgeTtsClient.WordBoundary>(Arrays.asList(
+                wb("Это"), wb("удивительная"), wb("книга"), wb("о"), wb("природе")));
+        String[][] map = {
+                {"абракадабра", "Это удивительная"},
+                {"абракадабра два", "книга о природе"}};
+        int[] mapped = TTSEngine.mapSegmentBoundariesToPage(
+                germanPage(), spokens, "Это удивительная книга о природе", 0, false, null, 0, null,
+                new String[]{"Das ist ein", "Buch über die Natur"}, map);
+        // whole map unverifiable -> the hl anchors' region [0..6] still sweeps monotonically
+        assertArrayEquals(new int[]{0, 1, 3, 4, 6}, mapped);
+    }
+
+    @Test
     public void mapSurvivesMidSegmentResume() {
         List<TextWord> page = germanPage();
         List<EdgeTtsClient.WordBoundary> spokens = new ArrayList<EdgeTtsClient.WordBoundary>(Arrays.asList(

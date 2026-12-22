@@ -237,6 +237,16 @@
     </div>
 
     <div class="card">
+      <h2>3.1 Системный промпт ИИ (просмотр и правка)</h2>
+      <p class="sub">Если поле пустое — приложение использует встроенный системный промпт (правила чтения страницы). Ваш текст полностью заменяет системный промпт для Gemma и Z.ai. Доступные подстановки: <code>{{PERSONA}}</code> — текущая роль пользователя, <code>{{VOICE_CATALOG}}</code> — каталог голосов, <code>{{MUSIC_CATALOG}}</code> — каталог фоновой музыки, <code>{{TRANSLATION_MAP}}</code> — правило переводов. Строгий JSON-контракт вывода и блок команды чтения добавляются автоматически — их не нужно писать руками.</p>
+      <textarea id="pageSystemPrompt" rows="12" placeholder="Оставьте пустым для встроенного промпта, или впишите свой системный промпт…"></textarea>
+      <div style="margin-top:10px" class="row">
+        <button id="showDefaultPromptBtn" class="btn">Показать встроенный шаблон</button>
+        <button id="clearPromptBtn" class="btn">Очистить (вернуть встроенный)</button>
+      </div>
+    </div>
+
+    <div class="card">
       <h2>4. Публикация зашифрованного пула в облако APK</h2>
       <p class="sub">Поскольку страница работает статически на GitHub Pages, для записи нового пакета <code>LBR1.</code> в релиз репозитория доступны два удобных способа на выбор:</p>
 
@@ -290,6 +300,7 @@
     version: 1,
     updatedAt: '',
     routingStrategy: '26b_then_31b',
+    pageSystemPrompt: '',
     cfWorkerUrl: '',
     googleKeys: [],
     zaiKeys: [],
@@ -427,10 +438,12 @@
       version: 1,
       updatedAt: new Date().toISOString(),
       routingStrategy: state.routingStrategy || '26b_then_31b',
+      pageSystemPrompt: (state.pageSystemPrompt || '').slice(0, 20000),
       cfWorkerUrl: (state.cfWorkerUrl || '').trim().replace(/\/+$/, ''),
       googleKeys: state.googleKeys || [],
       zaiKeys: state.zaiKeys || [],
-      disabledKeys: state.disabledKeys || []
+      disabledKeys: state.disabledKeys || [],
+      ...(state.tuning ? { tuning: state.tuning } : {})
     };
     const iv = crypto.getRandomValues(new Uint8Array(12));
     const ctBuf = await crypto.subtle.encrypt(
@@ -591,6 +604,9 @@
     $('stZaiCount').textContent = `${activeZai} из ${state.zaiKeys.length}`;
     $('routingStrategy').value = state.routingStrategy || '26b_then_31b';
     $('cfWorkerUrl').value = state.cfWorkerUrl || '';
+    if (document.activeElement !== $('pageSystemPrompt')) {
+      $('pageSystemPrompt').value = state.pageSystemPrompt || '';
+    }
     renderKeyList($('googleKeyList'), state.googleKeys, 'google');
     renderKeyList($('zaiKeyList'), state.zaiKeys, 'zai');
   }
@@ -602,7 +618,11 @@
       for (const gk of state.googleKeys) {
         const t0 = performance.now();
         try {
-          const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemma-4-26b-a4b-it?key=${encodeURIComponent(gk)}`);
+          // AIza API keys -> x-goog-api-key; token-style keys (AQ.…, ya29.…) -> Bearer
+          const gAuth = gk.startsWith('AIza')
+              ? { 'x-goog-api-key': gk }
+              : { 'Authorization': 'Bearer ' + gk };
+          const r = await fetch('https://generativelanguage.googleapis.com/v1beta/models/gemma-4-26b-a4b-it', { headers: gAuth });
           const ms = Math.round(performance.now() - t0);
           state.keyHealth[gk] = r.ok
             ? { ok: true, label: `26B+31B OK (${ms} мс)` }
@@ -715,8 +735,43 @@
     }
   };
 
+  const DEFAULT_SYSTEM_PROMPT_TEMPLATE = [
+    'You are an elite, expressive human audiobook narrator preparing a SINGLE book/PDF page for Microsoft Edge Neural TTS.',
+    'Output ONLY the raw JSON object with this exact key order (`segments` LAST) - no prose outside it.',
+    '',
+    'Rules (apply in order):',
+    '1. STRICT BOOK LANGUAGE RULE (`languageCode`): ALL segments are in the EXACT language the book page is written in - even when the persona below is written in another language. THE ONLY EXCEPTION - AND IT IS ABSOLUTE: when the user\'s custom reading command names a target language or script, produce ALL segments in THAT language and script.',
+    '2. VOICE (`recommendedVoice`): best Edge Neural voice for the speaking language + persona.',
+    '{{VOICE_CATALOG}}',
+    '3. VOICE FILTER (`voiceFilter`): `pitch` 0.82..1.20, `rate` 0.84..1.20, `formantScale` 0.88..1.12, `bassDb`/`midWarmthDb`/`presenceDb` -6..+6, `trebleDb` -8..+6, `warmthDrive` 0..0.35, `breathiness` 0..0.15, `vibratoDepth` 0..0.20, `vibratoHz` 4.5..5.5, `roomMix` 0..0.15, `presetLabel`.',
+    '4. SEGMENTS - `segments` in top-to-bottom reading order, THIS PAGE ONLY:',
+    '   4.1 PAGE FURNITURE - NEVER READ ALOUD (publisher names, headers, page numbers): is decorative page furniture, NOT book content - never into `text`/`visual`/`hl`/`map`. This rule OVERRIDES the completeness guarantee below.',
+    '   4.2 STRICT VERBATIM BOOK TEXT (`kind`: "text"): word-for-word in printed order; pure spoken words only.',
+    '   4.3 SPOKEN NUMBERS, DECIMALS & UNITS: write numbers, units and abbreviations as natural spoken words (`5.0 m` -> "5 метров" / "5 meters").',
+    '   4.4 VECTORS, MATRICES & MATHEMATICAL CONTINUITY RULE: never read coordinate tuples mechanically - explain what the object is and what operation happens.',
+    '   4.5 GLUED-WORD REPAIR: restore word boundaries glued by math typesetting; never drop a glued run.',
+    '   4.6 EVERY FORMULA MUST BE SPOKEN COMPLETELY: every term and symbol is heard.',
+    '   4.7 COMPLETENESS GUARANTEE: cover every sentence AND every formula of the BODY text in order (page furniture is never body text).',
+    '   4.8 DYNAMIC SPEAKER VOICES: split `text` at SPEAKER-CHANGE boundaries; one speaker per segment.',
+    '{{PERSONA}}',
+    '{{MUSIC_CATALOG}}',
+    '   - HIGHLIGHT ANCHORS (`hl`): every segment carries verbatim first/last printed phrases.',
+    '{{TRANSLATION_MAP}}'
+  ].join('\n');
+
+  $('showDefaultPromptBtn').onclick = () => {
+    $('pageSystemPrompt').value = DEFAULT_SYSTEM_PROMPT_TEMPLATE;
+    showToast('Встроенный шаблон подставлен в поле — можете править и сохранить.');
+  };
+
+  $('clearPromptBtn').onclick = () => {
+    $('pageSystemPrompt').value = '';
+    showToast('Поле очищено — приложение снова использует встроенный промпт.');
+  };
+
   $('saveSettingsBtn').onclick = async () => {
     state.routingStrategy = $('routingStrategy').value;
+    state.pageSystemPrompt = $('pageSystemPrompt').value || '';
     state.cfWorkerUrl = $('cfWorkerUrl').value.trim().replace(/\/+$/, '');
     try {
       await publishPoolChanges();
