@@ -780,7 +780,7 @@
         const bkHasKeys = (backup.googleKeys || []).length + (backup.zaiKeys || []).length > 0;
         const cloudEmpty = !(dec.googleKeys || []).length && !(dec.zaiKeys || []).length;
         const bkNewer = !dec.updatedAt || (backup.updatedAt && new Date(backup.updatedAt) > new Date(dec.updatedAt));
-        if (backup && bkHasKeys && (bkNewer || cloudEmpty)) {
+        if (backup && (bkHasKeys || bkNewer) && (bkNewer || cloudEmpty)) {
           state = {
             ...state,
             ...backup,
@@ -795,8 +795,8 @@
     await encryptCurrentPoolToLbr1();
     render();
     if (restoredFromBackup) {
-      $('stSync').innerHTML = '<span class="pill ok">Восстановлено из копии браузера</span><div style="font-size:11px;color:var(--muted);margin-top:4px">Сохранённые ключи и настройки возвращены — публикация в блоке 4 закрепит их в облаке</div>';
-      showToast('Все сохранённые значения (ключи, настройки) возвращены из резервной копии этого браузера');
+      $('stSync').innerHTML = '<span class="pill ok">Восстановлено из копии браузера</span><div style="font-size:11px;color:var(--muted);margin-top:4px">Сохранённые значения возвращены — публикация в блоке 4 закрепит их в облаке</div>';
+      showToast('Сохранённые значения (ключи, настройки) возвращены из резервной копии этого браузера');
       restoredFromBackup = false;
     } else {
       $('stSync').innerHTML = `<span class="pill ok">Синхронизировано</span><div style="font-size:11px;color:var(--muted);margin-top:4px">${state.updatedAt ? new Date(state.updatedAt).toLocaleString('ru-RU') : 'Активно'}</div>`;
