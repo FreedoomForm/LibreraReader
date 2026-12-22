@@ -1,8 +1,9 @@
 name: Update Encrypted AI Pool
 
 # 2026-12-19: the GitHub Pages admin site was retired - the panel is served from Vercel
-# (https://librera-ai-router.vercel.app/pool-admin.html). This workflow now only publishes
-# the encrypted LBR1 pool envelope to the librera-ai-config release (OTA for all APKs).
+# (https://librera-ai-router.vercel.app/ - one unified page since 2026-12-23). This workflow
+# now only publishes the encrypted LBR1 pool envelope to the librera-ai-config release
+# (OTA for all APKs).
 
 on:
   workflow_dispatch:
