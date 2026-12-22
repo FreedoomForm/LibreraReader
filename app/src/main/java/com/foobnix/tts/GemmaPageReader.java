@@ -3219,7 +3219,7 @@ public final class GemmaPageReader {
      * misleading "API key not valid" 400 even for perfectly valid credentials.
      */
     static boolean googleKeyUsesBearerAuth(String key) {
-        return key != null && !key.startsWith("AIza");
+        return key != null && !key.trim().isEmpty() && !key.startsWith("AIza");
     }
 
     /** Composes the system text from the admin override: token expansion + JSON-contract tail. */
