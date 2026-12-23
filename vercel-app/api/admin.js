@@ -221,7 +221,7 @@ export default async function handler(request) {
 
   if (action === "login") {
     const { username, password } = getAdminCredentials();
-    if (String(body.username || "").trim() === username && String(body.password || "") === password) {
+    if (username && password && String(body.username || "").trim() === username && String(body.password || "") === password) {
       const token = await issueAdminToken(username);
       const pool = await loadActivePool(false);
       if (body.clientSnapshot) {
