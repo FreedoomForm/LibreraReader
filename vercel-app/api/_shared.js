@@ -295,9 +295,12 @@ async function signHmacHex(secret, message) {
 }
 
 export function getAdminCredentials() {
+  // SECURITY: the password lives ONLY in the Vercel env (ADMIN_PASSWORD). An empty
+  // configured password disables login entirely (see verifyAdminRequest) - it never
+  // falls back to a hardcoded default.
   return {
     username: getEnv("ADMIN_USERNAME", "admin"),
-    password: getEnv("ADMIN_PASSWORD", "Lbr-Gm_RFSKM")
+    password: getEnv("ADMIN_PASSWORD", "")
   };
 }
 
@@ -311,6 +314,7 @@ export async function issueAdminToken(username) {
 
 export async function verifyAdminRequest(request) {
   const { username, password } = getAdminCredentials();
+  if (!username || !password) return false;
   let tok = "";
   const auth = request.headers.get("Authorization") || "";
   if (auth.startsWith("Bearer ")) tok = auth.slice(7).trim();
