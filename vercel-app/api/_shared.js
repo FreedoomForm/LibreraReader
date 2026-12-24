@@ -171,6 +171,7 @@ export async function decryptLbr1ToPool(envelope) {
 // ==================== READER TUNING (site-controlled, realtime via OTA pool) ====================
 // Defaults = the validated pre-GLM quality baseline (0880170) + the 60s TTFT fix.
 export const DEFAULT_TUNING = {
+  // ===== ЧТЕНИЕ (Interactive Reading / page narration) =====
   // Google/Gemma thinking ladder: "full" = no thinkingConfig (unbounded deliberation, the
   // 0880170 quality baseline) | "high" | "medium" | "low" | "minimal" = thinkingConfig.thinkingLevel
   // (the documented Gemini 3.x enum). GLM-4.6 has only on/off: "minimal" disables where safe,
@@ -183,8 +184,16 @@ export const DEFAULT_TUNING = {
   imageThumb: 768,            // renderThumbnail px (320..1440)
   imageMaxDim: 1024,          // downscale cap px (512..2048)
   imageQuality: 72,           // JPEG quality (40..95)
-  temperature: 0.15,          // page narration temperature (0..1)
-  customTemperature: 0.35     // temperature when a custom prompt is used (0..1)
+  temperature: 0.15,          // Gemma page narration temperature (0..1)
+  customTemperature: 0.35,    // Gemma page temperature when a custom prompt is used (0..1)
+  // ===== ЯВНЫЕ НАСТРОЙКИ ПО ПРОВАЙДЕРАМ × РЕЖИМАМ (сайт пишет их и применяет сам) =====
+  // Каждое значение = проверенная историческая настройка приложения; правка на сайте
+  // применяется роутером к запросам приложения без пересборки APK.
+  gemmaReadingTemperature: 0.15, // Gemma (Google) — режим чтения (0..1)
+  gemmaTalkTemperature: 0.55,    // Gemma (Google) — режим разговора / Live Talk (0..1)
+  glmReadingTemperature: 0.15,   // GLM (Z.ai) — режим чтения (0..1)
+  glmCustomTemperature: 0.28,    // GLM (Z.ai) — чтение со своим промптом (0..1)
+  glmTalkTemperature: 0.45       // GLM (Z.ai) — режим разговора / Live Talk (0..1)
 };
 
 export const THINKING_LEVELS = ["minimal", "low", "medium", "high", "full"];
@@ -216,6 +225,11 @@ export function normalizeTuning(t) {
     out.imageQuality = Math.round(num(t.imageQuality, 40, 95, d.imageQuality));
     out.temperature = num(t.temperature, 0, 1, d.temperature);
     out.customTemperature = num(t.customTemperature, 0, 1, d.customTemperature);
+    out.gemmaReadingTemperature = num(t.gemmaReadingTemperature, 0, 1, d.gemmaReadingTemperature);
+    out.gemmaTalkTemperature = num(t.gemmaTalkTemperature, 0, 1, d.gemmaTalkTemperature);
+    out.glmReadingTemperature = num(t.glmReadingTemperature, 0, 1, d.glmReadingTemperature);
+    out.glmCustomTemperature = num(t.glmCustomTemperature, 0, 1, d.glmCustomTemperature);
+    out.glmTalkTemperature = num(t.glmTalkTemperature, 0, 1, d.glmTalkTemperature);
   }
   return out;
 }
@@ -515,15 +529,43 @@ export function isGoogleAuthStyleError(status, errText = "") {
       || low.includes("invalid authentication credentials") || low.includes("unauthenticated");
 }
 
-export function buildGooglePayload(reqSpec) {
+/**
+ * Явные настройки провайдера × режима из пула (см. DEFAULT_TUNING): роутер применяет их
+ * к запросам приложения, поэтому настройки сайта действуют без пересборки APK.
+ * Приоритет: значение из пула (написано администратором на сайте) → значение запроса
+ * (reqSpec) → исторический встроенный дефолт. Встроенные дефолты совпадают с тем, что
+ * приложение отправляло всегда, поэтому поведение не меняется, пока настройки не правлены.
+ */
+function tuningNum(v) {
+  if (v === null || v === undefined || v === "") return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
+}
+
+/** Пользовательский промпт/роль в запросе чтения (приложение помечает его этим блоком). */
+function hasCustomPromptSignal(reqSpec) {
+  if (!reqSpec) return false;
+  if (typeof reqSpec.customPrompt === "string" && reqSpec.customPrompt.trim()) return true;
+  const marker = "USER CUSTOM READING INSTRUCTION / PERSONA";
+  return [reqSpec.gemmaPrompt, reqSpec.userPrompt, reqSpec.zaiUserPrompt, reqSpec.zaiSystemPrompt, reqSpec.systemPrompt]
+    .some((s) => typeof s === "string" && s.includes(marker));
+}
+
+export function buildGooglePayload(reqSpec, tuning) {
   if (reqSpec.gemmaRawJson) {
     return typeof reqSpec.gemmaRawJson === "string" ? reqSpec.gemmaRawJson : JSON.stringify(reqSpec.gemmaRawJson);
   }
+  const tun = tuning || {};
   const mode = reqSpec.mode || "page";
   const imgB64 = reqSpec.imageBase64 || "";
   // Site-controlled realtime tuning (see DEFAULT_TUNING): page defaults to full deliberation
   // (the pre-GLM quality baseline), live_talk defaults to minimal for responsiveness.
-  const tLevel = String(reqSpec.thinkingLevel || (mode === "live_talk" ? "minimal" : "full")).toLowerCase();
+  const tLevel = String(
+    (mode === "live_talk"
+      ? (tun.liveTalkThinkingLevel || reqSpec.thinkingLevel)
+      : (tun.thinkingLevel || reqSpec.thinkingLevel)) || (mode === "live_talk" ? "minimal" : "full")
+  ).toLowerCase();
+  const customPrompt = hasCustomPromptSignal(reqSpec);
   if (mode === "live_talk") {
     const root = {};
     if (reqSpec.systemPrompt) root.systemInstruction = { parts: [{ text: String(reqSpec.systemPrompt) }] };
@@ -542,7 +584,8 @@ export function buildGooglePayload(reqSpec) {
     userParts.push({ text: String(reqSpec.userPrompt || "") });
     contents.push({ role: "user", parts: userParts });
     root.contents = contents;
-    root.generationConfig = { temperature: Number(reqSpec.temperature) || 0.55 };
+    // Gemma — разговор (Live Talk): температура из пула → запрос → 0.55 (историческая)
+    root.generationConfig = { temperature: tuningNum(tun.gemmaTalkTemperature) ?? tuningNum(reqSpec.temperature) ?? 0.55 };
     const liveCfg = thinkingConfigForLevel(tLevel);
     if (liveCfg) root.generationConfig.thinkingConfig = liveCfg;
     return JSON.stringify(root);
@@ -550,8 +593,12 @@ export function buildGooglePayload(reqSpec) {
   const parts = [];
   if (imgB64) parts.push({ inlineData: { mimeType: "image/jpeg", data: imgB64 } });
   parts.push({ text: String(reqSpec.gemmaPrompt || reqSpec.userPrompt || "") });
+  // Gemma — чтение: со своим промптом → customTemperature (0.35), иначе gemmaReadingTemperature (0.15)
+  const pageTemp = customPrompt
+    ? (tuningNum(tun.customTemperature) ?? tuningNum(reqSpec.gemmaTemperature) ?? 0.35)
+    : (tuningNum(tun.gemmaReadingTemperature) ?? tuningNum(reqSpec.gemmaTemperature) ?? 0.15);
   const pageGenCfg = {
-    temperature: Number(reqSpec.gemmaTemperature) || 0.15,
+    temperature: pageTemp,
     responseMimeType: "application/json"
     // thinkingConfig mirrors the site thinking ladder (minimal|low|medium|high);
     // "full" omits it entirely (the pre-GLM quality reader 0880170 behaviour).
@@ -564,10 +611,11 @@ export function buildGooglePayload(reqSpec) {
   });
 }
 
-export function buildZaiPayload(reqSpec) {
+export function buildZaiPayload(reqSpec, tuning) {
   if (reqSpec.zaiRawJson) {
     return typeof reqSpec.zaiRawJson === "string" ? reqSpec.zaiRawJson : JSON.stringify(reqSpec.zaiRawJson);
   }
+  const tun = tuning || {};
   const mode = reqSpec.mode || "page";
   const imgB64 = reqSpec.imageBase64 || "";
   const messages = [];
@@ -593,15 +641,26 @@ export function buildZaiPayload(reqSpec) {
   }
   // GLM-4.6 exposes only thinking on/off (reasoning_effort exists on GLM-5.2+). The site
   // ladder maps honestly: "minimal" = disabled where the app's JSON-safety heuristic allows,
-  // every higher rung (low|medium|high|full) forces thinking on.
-  const zaiLevel = String(reqSpec.thinkingLevel || "").toLowerCase();
+  // every higher rung (low|medium|high|full) forces thinking on. Уровень берётся из запроса,
+  // а если запрос его не несёт — из настроек пула (режим чтения / разговора).
+  const zaiLevel = String(
+    reqSpec.thinkingLevel || (mode === "live_talk" ? (tun.liveTalkThinkingLevel || "") : (tun.thinkingLevel || "")) || ""
+  ).toLowerCase();
   const enableZaiThinking = Boolean(reqSpec.zaiEnableThinking) || (zaiLevel !== "" && zaiLevel !== "minimal");
+  // GLM (Z.ai) — разные температуры по режимам, задаются на сайте (пул) и применяются здесь:
+  // чтение → 0.15, чтение со своим промптом → 0.28, разговор (Live Talk) → 0.45 (исторические).
+  const customPrompt = hasCustomPromptSignal(reqSpec);
+  const zaiTemp = mode === "live_talk"
+    ? (tuningNum(tun.glmTalkTemperature) ?? tuningNum(reqSpec.zaiTemperature) ?? 0.45)
+    : customPrompt
+      ? (tuningNum(tun.glmCustomTemperature) ?? tuningNum(reqSpec.zaiTemperature) ?? 0.28)
+      : (tuningNum(tun.glmReadingTemperature) ?? tuningNum(reqSpec.zaiTemperature) ?? 0.15);
   return JSON.stringify({
     model: ZAI_GLM_MODEL,
     messages,
     stream: true,
     thinking: { type: enableZaiThinking ? "enabled" : "disabled" },
-    temperature: Number(reqSpec.zaiTemperature) || (mode === "live_talk" ? 0.65 : 0.2),
+    temperature: zaiTemp,
     max_tokens: 8192
   });
 }
