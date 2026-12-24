@@ -282,6 +282,18 @@
         <button id="showDefaultPromptBtn" class="btn">Показать встроенный шаблон</button>
         <button id="clearPromptBtn" class="btn">Очистить (вернуть встроенный)</button>
       </div>
+      <details style="margin-top:10px">
+        <summary class="sub">Встроенные промпты: разные для Gemma и GLM, для чтения и разговора (написаны и сохранены)</summary>
+        <div class="sub" style="margin-top:8px">
+          В приложение встроены отдельные промпты, и они никуда не делись — удалиться они не могут:
+          <ul style="margin:6px 0 0 18px">
+            <li><b>Gemma (Google) — «Чтение»</b>: системный промпт разбора страницы (кнопка «Показать встроенный шаблон» выше показывает его целиком) + строгий JSON-контракт вывода.</li>
+            <li><b>GLM (Z.ai) — «Чтение»</b>: отдельный нарративный промпт чтения (свой текст и своя логика мышления) — приложение отправляет его в Z.ai вместо промпта Gemma.</li>
+            <li><b>Gemma (Google) и GLM (Z.ai) — «Разговор» (Live Talk)</b>: свой системный промпт диалога с учётом книги и роли, отдельный для Gemma и для GLM.</li>
+          </ul>
+          Поле выше пустое = приложение использует эти встроенные промпты (это рекомендуемое состояние). Ваш текст в поле полностью заменяет промпт чтения для Gemma и Z.ai сразу.
+        </div>
+      </details>
     </div>
 
     <div class="card">
@@ -319,10 +331,12 @@
       <div id="testOut" class="out-box hidden"></div>
     </div>
 
-    <!-- 6. НАСТРОЙКИ ОЗВУЧКИ (REALTIME) -->
+    <!-- 6. НАСТРОЙКИ ИИ: GEMMA И GLM × ЧТЕНИЕ И РАЗГОВОР (REALTIME) -->
     <div class="card">
-      <h2>6. Настройки озвучки читателя (realtime)</h2>
-      <p class="sub">Изменения применяются к приложению без пересборки: приложение подхватывает их при следующей синхронизации пула (запуск / начало прослушивания).</p>
+      <h2>6. Настройки ИИ: Gemma и GLM × чтение и разговор (realtime)</h2>
+      <p class="sub">Все настройки уже записаны (это проверенные значения, которые работали раньше) и применяются сами: роутер использует их для запросов приложения без пересборки. Gemma (Google) и GLM (Z.ai) настроены по-разному, и у каждого из двух режимов — «Чтение» (озвучка страницы) и «Разговор» (Live Talk) — свои значения. Вам остаётся только добавить API-ключи (блоки 1-2) и переключать режимы в приложении.</p>
+
+      <div class="row" style="margin:2px 0 6px"><b style="color:var(--text)">Gemma (Google) — режим «Чтение»</b></div>
       <div class="row" style="margin-bottom:10px">
         <select id="tunThinking" style="flex:1;min-width:250px">
           <option value="full">Мышление чтения: Полное (макс. качество, эталон)</option>
@@ -331,6 +345,16 @@
           <option value="low">Мышление чтения: Низкое</option>
           <option value="minimal">Мышление чтения: Минимальное (быстрее)</option>
         </select>
+        <label class="sub" style="margin:0;flex:1;min-width:150px">Температура чтения Gemma (0-1)
+          <input id="tunTemp" type="number" min="0" max="1" step="0.05" style="width:100%" />
+        </label>
+        <label class="sub" style="margin:0;flex:1;min-width:150px">Температура Gemma со своим промптом (0-1)
+          <input id="tunTempCustom" type="number" min="0" max="1" step="0.05" style="width:100%" />
+        </label>
+      </div>
+
+      <div class="row" style="margin:2px 0 6px"><b style="color:var(--text)">Gemma (Google) — режим «Разговор» (Live Talk)</b></div>
+      <div class="row" style="margin-bottom:10px">
         <select id="tunThinkingLive" style="flex:1;min-width:250px">
           <option value="minimal">Мышление Live Talk: Минимальное (быстрые ответы)</option>
           <option value="low">Мышление Live Talk: Низкое</option>
@@ -338,13 +362,36 @@
           <option value="high">Мышление Live Talk: Высокое</option>
           <option value="full">Мышление Live Talk: Полное</option>
         </select>
+        <label class="sub" style="margin:0;flex:1;min-width:150px">Температура разговора Gemma (0-1)
+          <input id="tunGemmaTalkTemp" type="number" min="0" max="1" step="0.05" style="width:100%" />
+        </label>
+      </div>
+
+      <div class="row" style="margin:2px 0 6px"><b style="color:var(--text)">GLM (Z.ai) — режим «Чтение»</b></div>
+      <div class="row" style="margin-bottom:10px">
+        <label class="sub" style="margin:0;flex:1;min-width:150px">Температура чтения GLM (0-1)
+          <input id="tunGlmReadTemp" type="number" min="0" max="1" step="0.05" style="width:100%" />
+        </label>
+        <label class="sub" style="margin:0;flex:1;min-width:150px">Температура GLM со своим промптом (0-1)
+          <input id="tunGlmCustomTemp" type="number" min="0" max="1" step="0.05" style="width:100%" />
+        </label>
+      </div>
+
+      <div class="row" style="margin:2px 0 6px"><b style="color:var(--text)">GLM (Z.ai) — режим «Разговор» (Live Talk)</b></div>
+      <div class="row" style="margin-bottom:10px">
+        <label class="sub" style="margin:0;flex:1;min-width:150px">Температура разговора GLM (0-1)
+          <input id="tunGlmTalkTemp" type="number" min="0" max="1" step="0.05" style="width:100%" />
+        </label>
+      </div>
+
+      <p class="sub" style="margin:-4px 0 10px">Шкала мышления Google/Gemma: минимальное → низкое → среднее → высокое → полное (без ограничений). Резервный GLM-4.6 понимает только вкл/выкл: «минимальное» выключает размышления, когда это безопасно для JSON, все остальные уровни держат их включёнными. GLM в режиме «Чтение» слушается шкалы «Мышление чтения», GLM в «Разговоре» — шкалы «Мышление Live Talk».</p>
+
+      <div class="row" style="margin:2px 0 6px"><b style="color:var(--text)">Общие для обоих провайдеров и режимов</b></div>
+      <div class="row" style="margin-bottom:10px">
         <select id="tunVision" style="flex:1;min-width:200px">
           <option value="always">Картинка страницы: Всегда (эталонное качество)</option>
           <option value="smart">Картинка страницы: Только схемы/формулы (экономия)</option>
         </select>
-      </div>
-      <p class="sub" style="margin:-4px 0 10px">Шкала мышления Google/Gemma: минимальное → низкое → среднее → высокое → полное (без ограничений). Резервный GLM-4.6 понимает только вкл/выкл: «минимальное» выключает размышления, когда это безопасно для JSON, все остальные уровни держат их включёнными.</p>
-      <div class="row" style="margin-bottom:10px">
         <label class="sub" style="margin:0;flex:1;min-width:150px">TTFT-бюджет, сек (ротация при «тишине»)
           <input id="tunTtft" type="number" min="5" max="300" step="5" style="width:100%" />
         </label>
@@ -358,14 +405,6 @@
         </label>
         <label class="sub" style="margin:0;flex:1;min-width:150px">JPEG-качество (40-95)
           <input id="tunQuality" type="number" min="40" max="95" step="1" style="width:100%" />
-        </label>
-      </div>
-      <div class="row" style="margin-bottom:10px">
-        <label class="sub" style="margin:0;flex:1;min-width:150px">Температура (0-1)
-          <input id="tunTemp" type="number" min="0" max="1" step="0.05" style="width:100%" />
-        </label>
-        <label class="sub" style="margin:0;flex:1;min-width:150px">Температура для своего промпта
-          <input id="tunTempCustom" type="number" min="0" max="1" step="0.05" style="width:100%" />
         </label>
       </div>
       <div class="row">
@@ -553,6 +592,29 @@
     return ota.ok ? 'Опубликовано в приложение' : 'OTA: ' + (ota.reason || 'нет токена — изменения не сохранятся для приложения');
   }
 
+  // Заполняет ВСЕ поля настроек (Gemma/GLM × чтение/разговор + общие) из объекта tuning.
+  // Значения по умолчанию = проверенные исторические настройки (см. DEFAULT_TUNING на сервере).
+  function fillTuningFields(t) {
+    if (!t) t = {};
+    const tlVals = ['minimal', 'low', 'medium', 'high', 'full'];
+    const setVal = (id, v) => {
+      const el = $(id);
+      if (el && document.activeElement !== el && v !== undefined && v !== null) el.value = v;
+    };
+    setVal('tunThinking', tlVals.includes(t.thinkingLevel) ? t.thinkingLevel : 'full');
+    setVal('tunThinkingLive', tlVals.includes(t.liveTalkThinkingLevel) ? t.liveTalkThinkingLevel : 'minimal');
+    setVal('tunVision', t.visionMode === 'smart' ? 'smart' : 'always');
+    setVal('tunTtft', Math.round((t.ttftBudgetMs || 60000) / 1000));
+    setVal('tunThumb', String(t.imageThumb || 768));
+    setVal('tunQuality', t.imageQuality != null ? t.imageQuality : 72);
+    setVal('tunTemp', t.temperature != null ? t.temperature : 0.15);
+    setVal('tunTempCustom', t.customTemperature != null ? t.customTemperature : 0.35);
+    setVal('tunGemmaTalkTemp', t.gemmaTalkTemperature != null ? t.gemmaTalkTemperature : 0.55);
+    setVal('tunGlmReadTemp', t.glmReadingTemperature != null ? t.glmReadingTemperature : 0.15);
+    setVal('tunGlmCustomTemp', t.glmCustomTemperature != null ? t.glmCustomTemperature : 0.28);
+    setVal('tunGlmTalkTemp', t.glmTalkTemperature != null ? t.glmTalkTemperature : 0.45);
+  }
+
   function renderRouter() {
     if (!rtState) return;
     if ($('gwSub')) $('gwSub').textContent = `${location.origin}/v1/route`;
@@ -560,16 +622,7 @@
     const st = rtState.stats || {};
     if ($('stModels')) $('stModels').textContent = `${st.gemma26bServed || 0} / ${st.gemma31bServed || 0} / ${st.glmFallbackServed || 0}`;
     if ($('stReqs')) $('stReqs').textContent = `${st.totalRequests || 0} / ${st.failoverEvents || 0}`;
-    const t = rtState.tuning || {};
-    const tlVals = ['minimal', 'low', 'medium', 'high', 'full'];
-    if ($('tunThinking')) $('tunThinking').value = tlVals.includes(t.thinkingLevel) ? t.thinkingLevel : 'full';
-    if ($('tunThinkingLive')) $('tunThinkingLive').value = tlVals.includes(t.liveTalkThinkingLevel) ? t.liveTalkThinkingLevel : 'minimal';
-    if ($('tunVision')) $('tunVision').value = t.visionMode === 'smart' ? 'smart' : 'always';
-    if ($('tunTtft')) $('tunTtft').value = Math.round((t.ttftBudgetMs || 60000) / 1000);
-    if ($('tunThumb')) $('tunThumb').value = String(t.imageThumb || 768);
-    if ($('tunQuality')) $('tunQuality').value = t.imageQuality || 72;
-    if ($('tunTemp')) $('tunTemp').value = t.temperature != null ? t.temperature : 0.15;
-    if ($('tunTempCustom')) $('tunTempCustom').value = t.customTemperature != null ? t.customTemperature : 0.35;
+    fillTuningFields(rtState.tuning || {});
     renderSlots(rtState.slots);
   }
 
@@ -917,6 +970,7 @@
     if (document.activeElement !== $('pageSystemPrompt')) {
       $('pageSystemPrompt').value = state.pageSystemPrompt || '';
     }
+    fillTuningFields(state.tuning || {});
     renderKeyList($('googleKeyList'), state.googleKeys, 'google');
     renderKeyList($('zaiKeyList'), state.zaiKeys, 'zai');
   }
@@ -1018,7 +1072,12 @@
         imageThumb: Number($('tunThumb').value),
         imageQuality: Number($('tunQuality').value),
         temperature: Number($('tunTemp').value),
-        customTemperature: Number($('tunTempCustom').value)
+        customTemperature: Number($('tunTempCustom').value),
+        gemmaReadingTemperature: Number($('tunTemp').value),
+        gemmaTalkTemperature: Number($('tunGemmaTalkTemp').value),
+        glmReadingTemperature: Number($('tunGlmReadTemp').value),
+        glmCustomTemperature: Number($('tunGlmCustomTemp').value),
+        glmTalkTemperature: Number($('tunGlmTalkTemp').value)
       };
       const d = await api('update_tuning', { tuning });
       rtState = d.state; renderRouter();

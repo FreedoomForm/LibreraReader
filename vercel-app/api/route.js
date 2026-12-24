@@ -116,8 +116,8 @@ export default async function handler(request) {
       let authFlipped = false;
       let headers = buildHeaders(authFlipped);
       const payload = cand.provider === "google"
-        ? buildGooglePayload(reqSpec)
-        : buildZaiPayload(reqSpec);
+        ? buildGooglePayload(reqSpec, pool.tuning)
+        : buildZaiPayload(reqSpec, pool.tuning);
 
       let switchedByRateLimit = false;
       const candStartTs = Date.now();
