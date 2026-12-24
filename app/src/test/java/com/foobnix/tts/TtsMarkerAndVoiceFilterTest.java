@@ -3138,6 +3138,10 @@ public class TtsMarkerAndVoiceFilterTest {
         assertTrue(parts.get(0).hasSpeakerVoice());
         assertTrue(parts.get(1).hasSpeakerVoice());
         assertFalse(parts.get(0).voice.equals(parts.get(1).voice));
+        // the parts must use the collision-resolved cast voices, NOT a raw name hash (regression:
+        // Липочка and Аграфена Кондратьевна both hashed to the same base voice once)
+        assertEquals(cast.nameToVoice.get("Липочка"), parts.get(0).voice);
+        assertEquals(cast.nameToVoice.get("Аграфена Кондратьевна"), parts.get(1).voice);
         // and the printed label stays inside the first hl anchor so the highlighter can find the line
         assertTrue(parts.get(0).hlAnchors.length > 0 && parts.get(0).hlAnchors[0].contains("Липочка"));
         assertTrue(parts.get(1).hlAnchors.length > 0 && parts.get(1).hlAnchors[0].contains("Аграфена Кондратьевна"));

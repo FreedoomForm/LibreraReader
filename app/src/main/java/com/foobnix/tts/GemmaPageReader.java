@@ -4098,9 +4098,16 @@ StringBuilder prompt = new StringBuilder(8192);
                         && !mapPrinted.equals(mapSpoken))
                         ? new String[][]{{mapPrinted, mapSpoken}}
                         : null;
+                // use the collision-resolved voice from the page's cast (two characters must never
+                // share one base voice while the pool still has a free one), hash-derived only when
+                // the label is unknown to the cast
+                String resolvedVoice = cast.nameToVoice.containsKey(labelName)
+                        ? cast.nameToVoice.get(labelName) : castVoiceFor(labelName);
+                VoiceFilterEngine.Params resolvedFilter = cast.nameToFilter.containsKey(labelName)
+                        ? cast.nameToFilter.get(labelName) : castFilterFor(labelName);
                 out.add(new Segment(false, spoken, spoken, seg.box,
                         firstPart ? seg.bgMusic : "", firstPart ? seg.bgVolume : -1f,
-                        castVoiceFor(labelName), castFilterFor(labelName),
+                        resolvedVoice, resolvedFilter,
                         new String[]{firstAnchor, lastAnchor}, map));
                 firstPart = false;
             }
