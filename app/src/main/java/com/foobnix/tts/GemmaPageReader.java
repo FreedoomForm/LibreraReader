@@ -1981,6 +1981,7 @@ public final class GemmaPageReader {
     static final class IncrementalPageStreamParser {
         private final String customPrompt;
         private final String rawPageText;
+        private DialogueCast dialogueCastCache;
         private final StreamListener listener;
         private final Map<String, RectF> anchorMap;
         private final List<AnchorBlock> anchorBlocks;
@@ -2023,6 +2024,7 @@ public final class GemmaPageReader {
                 boolean glmModelActive) {
             this.customPrompt = customPrompt == null ? "" : customPrompt;
             this.rawPageText = rawPageText == null ? "" : rawPageText;
+            this.dialogueCastCache = null;
             this.listener = listener;
             this.anchorMap = anchorMap != null ? anchorMap : Collections.<String, RectF>emptyMap();
             this.anchorBlocks = anchorBlocks;
@@ -2031,6 +2033,17 @@ public final class GemmaPageReader {
             if (!this.customPrompt.trim().isEmpty()) {
                 this.headerFilter = VoiceFilterEngine.Params.inferFromPrompt(this.customPrompt);
             }
+        }
+
+        /** Lazily built per-page deterministic dialogue cast (null when the page is not dialogue). */
+        private DialogueCast dialogueCastForPage() {
+            if (dialogueCastCache == null) {
+                dialogueCastCache = buildDialogueCastFromPageText(rawPageText);
+                if (dialogueCastCache == null) {
+                    dialogueCastCache = new DialogueCast(new ArrayList<String>()); // non-null sentinel, not a dialogue page
+                }
+            }
+            return dialogueCastCache.isDialoguePage() ? dialogueCastCache : null;
         }
 
         void setGlmModelActive(boolean active) {
@@ -2274,6 +2287,7 @@ public final class GemmaPageReader {
                 List<Segment> toEmit = glmModelActive
                         ? repairGlmSegmentIfNeeded(s, initial, anchorBlocks, customPrompt, rawPageText, lockedPlainAnchorIds)
                         : Collections.singletonList(initial);
+                toEmit = applyDialogueCastIfNeeded(toEmit, dialogueCastForPage());
 
                 for (Segment candidate : toEmit) {
                     if (!emittedRawSegments.isEmpty()) {
@@ -3319,6 +3333,7 @@ public final class GemmaPageReader {
                 .append("   4.6 EVERY FORMULA MUST BE SPOKEN COMPLETELY (a formula study guide's formulas ARE its content): for each printed equation, limit, derivative or expression in reading order, produce segments that READ IT FULLY in natural spoken math of the book's language (e.g. \"f плюс g\", \"m секанс равна отношению f от x минус f от a к x минус a\", \"предел при x стремится к a\", \"x в квадрате плюс три x плюс два\"). NEVER replace an equation with just \"далее формула\" or a summary that omits its symbols - the listener must hear EVERY term and symbol. The VECTORS/MATRICES rule above only forbids mechanically digit-reading coordinate tuples; it is NEVER a reason to skip algebra.\n")
                 .append("   4.7 COMPLETENESS GUARANTEE: cover every sentence AND every formula of the book's BODY text in order - nothing may be skipped or silently dropped (page furniture - running heads/footers, publisher names, page numbers - is never body text, see the PAGE FURNITURE rule above). When the extracted text is damaged or disagrees with the page image, TRUST THE PAGE IMAGE and the `[P]` anchor blocks.\n")
                 .append("   4.8 DYNAMIC SPEAKER VOICES (dialogue immersion): split `text` at SPEAKER-CHANGE boundaries so EACH segment has ONE speaker (narration flows uninterrupted); narrator keeps `recommendedVoice`, every speaking character gets `\"voice\":\"<CAST voice>\"`, SAME voice per character. CAST: \"en-US-AndrewMultilingualNeural\" male warm, \"en-US-BrianMultilingualNeural\" male clear, \"de-DE-FlorianMultilingualNeural\" male deep/elder, \"en-US-EmmaMultilingualNeural\" female warm, \"de-DE-SeraphinaMultilingualNeural\" female young, \"ru-RU-DmitryNeural\" russian male, \"ru-RU-SvetlanaNeural\" russian female. NEVER change spoken words - only split & tag voices; stream as you go, do NOT pre-plan the whole page.\n");
+        sys.append(buildDialogueCastPromptRules());
 
         if (hasCustomPrompt) {
             sys.append("   4.9 USER CUSTOM READING INSTRUCTION / PERSONA (HIGHEST PRIORITY - ITS LANGUAGE AND SCRIPT COMMANDS OVERRIDE THE BOOK-LANGUAGE RULE; IT ALSO SHAPES VOICE CHARACTER & COMMENTARY):\n")
@@ -3493,6 +3508,7 @@ StringBuilder prompt = new StringBuilder(8192);
                     .append("   4.6 EVERY FORMULA MUST BE SPOKEN COMPLETELY (a formula study guide's formulas ARE its content): for each printed equation, limit, derivative or expression in reading order, produce segments that READ IT FULLY in natural spoken math of the book's language (e.g. \"f плюс g\", \"m секанс равна отношению f от x минус f от a к x минус a\", \"предел при x стремится к a\", \"x в квадрате плюс три x плюс два\" - or the English equivalents). NEVER replace an equation with just \"далее формула\" / \"here is a formula\" or a summary that omits its symbols - the listener must hear EVERY term and symbol. The VECTORS/MATRICES rule above only forbids mechanically digit-reading coordinate tuples; it is NEVER a reason to skip algebra.\n")
                     .append("   4.7 COMPLETENESS GUARANTEE: cover every sentence AND every formula of the book's BODY text in order - nothing may be skipped or silently dropped (page furniture - running heads/footers, publisher names, page numbers - is never body text, see the PAGE FURNITURE rule above). When the extracted text is damaged or disagrees with the page image, TRUST THE PAGE IMAGE and the `[P]` anchor blocks.\n");
             prompt.append("   4.8 DYNAMIC SPEAKER VOICES (dialogue immersion): split `text` at SPEAKER-CHANGE boundaries so EACH segment has ONE speaker (narration flows uninterrupted); narrator keeps `recommendedVoice`, every speaking character gets \"voice\":\"<CAST voice>\", SAME voice per character. CAST: \"en-US-AndrewMultilingualNeural\" male warm, \"en-US-BrianMultilingualNeural\" male clear, \"de-DE-FlorianMultilingualNeural\" male deep/elder, \"en-US-EmmaMultilingualNeural\" female warm, \"de-DE-SeraphinaMultilingualNeural\" female young, \"ru-RU-DmitryNeural\" russian male, \"ru-RU-SvetlanaNeural\" russian female. NEVER change spoken words - only split & tag voices; stream as you go, do NOT pre-plan the whole page.\n");
+        prompt.append(buildDialogueCastPromptRules());
             if (hasCustomPrompt) {
                 prompt.append("   4.9 USER CUSTOM READING INSTRUCTION / PERSONA (HIGHEST PRIORITY - ITS LANGUAGE AND SCRIPT COMMANDS OVERRIDE THE BOOK-LANGUAGE RULE; IT ALSO SHAPES VOICE FILTER & EXTRA COMMENTARY):\n")
                         .append("     \"\"\"\n")
@@ -3537,11 +3553,34 @@ StringBuilder prompt = new StringBuilder(8192);
 
     /** The user's reading command framed as a true system-level instruction block. */
     static String buildAbsoluteCommandBlock(String customPrompt) {
-        StringBuilder sb = new StringBuilder(900);
+        StringBuilder sb = new StringBuilder(1200);
         sb.append("ABSOLUTE USER READING COMMAND (HIGHEST AUTHORITY - OVERRIDES THE BOOK-LANGUAGE DEFAULTS IN THE TASK INSTRUCTIONS):\n\"\"\"\n")
                 .append(customPrompt == null ? "" : customPrompt.trim())
                 .append("\n\"\"\"\n")
-                .append("When that command names a target language or script, produce EVERY spoken segment in it - translating the book's text on the fly as needed (Uzbek ALWAYS in the Latin script) - NO MATTER which language the book is printed in. Its persona and tone instructions apply to the whole narration as well.\n");
+                .append("When that command names a target language or script, produce EVERY spoken segment in it - translating the book's text on the fly as needed (Uzbek ALWAYS in the Latin script) - NO MATTER which language the book is printed in. Its persona and tone instructions apply to the whole narration as well.\n")
+                .append("The persona and tone shape the NARRATOR's voice and manner ONLY: in dialogue every speaking character still keeps their own distinct voice (Rules 4.8 / 4.8.1 / 4.8.2) and speaker names stay unspoken (Rule 4.8.1).\n");
+        return sb.toString();
+    }
+
+    /**
+     * Dialogue immersion rules appended after the existing rule 4.8 (DYNAMIC SPEAKER VOICES) in
+     * BOTH narration prompts (Gemma and Z.ai). Added 2026-12-24 after the bug report: the reader
+     * spoke the characters' names aloud on every line of Ostrovsky's plays («Липочка.», «Аграфена
+     * Кондратьевна.») and never changed the voice between speakers of a dialogue although rule 4.8
+     * promised multi-voice reading - because (a) rules 4.2/4.7/4.8 forced verbatim speaking of the
+     * speaker labels ("NEVER change spoken words"), (b) the persona's "pick one male voice" plus
+     * the ABSOLUTE COMMAND's "apply to the whole narration" collapsed the whole cast into one
+     * voice. These sub-rules state the exceptions explicitly (added numbering only - the earlier
+     * rules are untouched).
+     */
+    static String buildDialogueCastPromptRules() {
+        StringBuilder sb = new StringBuilder(3400);
+        sb.append("   4.8.1 DIALOGUE SPEAKER NAMES ARE NEVER READ ALOUD (EXCEPTION to \"NEVER change spoken words\" in 4.8 and to the word-for-word rules 4.2/4.7/4.9 - this exception covers speaker attribution ONLY):\n")
+                .append("   - In PLAYS / DRAMA SCRIPTS the speaker's name label at the start of a line («Липочка. Сейчас, сейчас, маменька!», «Аграфена Кондратьевна. Что ты…», «ГОРОДНИЧИЙ: …») is attribution, NOT spoken text: NEVER read the character's name aloud - the character's own voice identifies who speaks. Use the label ONLY to choose that character's `voice`; start the spoken `text` with the actual words («Сейчас, сейчас, маменька!»).\n")
+                .append("   - In NOVEL/PROSE dialogue the dialogue attribution tag («— Привет, — сказал Иван.», «— Пойдём, — ответила Марья.») is NOT spoken aloud either once the speaking character's own voice identifies the speaker: speak the replies in the characters' voices and DROP «сказал Иван» / «ответила Марья» from `text`. NARRATION is NEVER affected: «Иван вошёл в комнату и сел» must still be spoken word-for-word as usual.\n")
+                .append("   - Keep the dropped attribution visible for word-by-word highlighting: put it verbatim into the FIRST `hl` anchor (e.g. \"hl\":[\"Липочка. Сейчас, сейчас\",\"маменька!\"]) and add ONE `map` pair tying printed to spoken (e.g. \"map\":[[\"Липочка. Сейчас, сейчас\",\"Сейчас, сейчас\"]]) so the live highlight stays on the printed line.\n")
+                .append("   4.8.2 PERSONA VS DIALOGUE VOICES (CRITICAL - NEVER COLLAPSE THE CAST INTO ONE VOICE): the persona / custom reading instruction shapes the NARRATOR's voice and manner ONLY - it NEVER means one single voice for the whole page! Even when the persona text says «подбери один мужской голос» / «pick one male voice», in dialogue EVERY speaking character ALWAYS gets their OWN distinct voice from the CAST (gender- and age-appropriate); the persona IS the narrator and the characters ARE their own people. EVERY dialogue segment MUST carry \"voice\":\"<CAST voice>\" (REQUIRED - never omitted); narration segments keep `recommendedVoice`. The SAME character keeps the SAME voice on every line of the page (and from page to page).\n")
+                .append("   4.8.3 PLAYS & MULTI-CHARACTER DIALOGUE - REQUIRED OUTPUT EXAMPLE (imitate this exactly): printed play text «Липочка. Сейчас, сейчас, маменька! Аграфена Кондратьевна. Что ты, что ты, негодная!» MUST become TWO segments: {\"text\":\"Сейчас, сейчас, маменька!\",\"voice\":\"ru-RU-SvetlanaNeural\",\"voiceFilter\":{\"pitch\":1.10,\"rate\":1.03,\"formantScale\":1.07},\"hl\":[\"Липочка. Сейчас, сейчас,\",\"маменька!\"],\"map\":[[\"Липочка. Сейчас, сейчас\",\"Сейчас, сейчас\"]]} and {\"text\":\"Что ты, что ты, негодная!\",\"voice\":\"en-US-EmmaMultilingualNeural\",\"voiceFilter\":{\"pitch\":0.92,\"rate\":0.97,\"formantScale\":0.94},\"hl\":[\"Аграфена Кондратьевна. Что ты,\",\"негодная!\"],\"map\":[[\"Аграфена Кондратьевна. Что ты\",\"Что ты\"]]} - the names «Липочка» and «Аграфена Кондратьевна» are NEVER spoken and the two women speak with DIFFERENT voices AND DIFFERENT timbres. When a play has MORE characters than CAST voices, give the extra characters distinct per-segment `voiceFilter` timbres (pitch 0.90..1.14, formantScale 0.92..1.10, rate 0.90..1.08) on a CAST voice so every character sounds different. Stage directions in brackets/parentheses («(Липочка вбегает.)») are spoken by the narrator voice (or omitted) - never by a character voice.\n");
         return sb.toString();
     }
 
@@ -3776,11 +3815,316 @@ StringBuilder prompt = new StringBuilder(8192);
                         firstSeg.hlAnchors,
                         firstSeg.hlMap));
             }
+            segments = applyDialogueCastIfNeeded(segments, buildDialogueCastFromPageText(rawPageText));
             return new PageResult(lang, voice, filterParams, pageBgMusic, pageBgVolume, segments);
         } catch (Throwable t) {
             safeLogE(t);
             return null;
         }
+    }
+
+
+    // ==================== DIALOGUE CAST FALLBACK (2026-12-24) ====================
+    //
+    // Deterministic safety net for drama/dialogue pages. The prompt rules (4.8 / 4.8.1-4.8.3) teach
+    // the model to stop speaking the speaker names («Липочка.», «Аграфена Кондратьевна.») and to give
+    // every character their own voice - but when the model STILL returns a play line with the speaker
+    // label inside the spoken text (e.g. "Липочка. Сейчас, сейчас, маменька!" with no "voice"), this
+    // fallback fixes the segment itself: it splits the line at each known speaker label of the printed
+    // page, removes the label from the spoken words, and assigns every character a stable distinct
+    // Edge Neural voice + timbre. Everything is derived from the printed page text and the speaker
+    // name only, so the SAME character keeps the SAME voice on every line and page of the book.
+
+    /** Edge Neural female voices used by the deterministic dialogue cast fallback. */
+    private static final String[] CAST_FEMALE_VOICES = {
+            "ru-RU-SvetlanaNeural",
+            "en-US-EmmaMultilingualNeural",
+            "de-DE-SeraphinaMultilingualNeural",
+    };
+    /** Edge Neural male voices used by the deterministic dialogue cast fallback. */
+    private static final String[] CAST_MALE_VOICES = {
+            "ru-RU-DmitryNeural",
+            "en-US-AndrewMultilingualNeural",
+            "de-DE-FlorianMultilingualNeural",
+            "en-US-BrianMultilingualNeural",
+            "en-GB-RyanNeural",
+    };
+    /** Male Russian/Ukrainian/Belarusian given names that end in -а/-я and would fool the suffix test. */
+    private static final java.util.Set<String> CAST_MALE_NAME_EXCEPTIONS = new HashSet<String>(java.util.Arrays.asList(
+            "никита", "илья", "кузьма", "фома", "савва", "лука", "миша", "ваня", "петя", "коля",
+            "дима", "вася", "женя", "сережа", "серёжа", "боря", "гриша", "юра", "федя", "степа",
+            "стёпа", "витя", "вова", "гоша", "даня", "саша", "паша", "рома", "толя",
+            // Russian masculine nouns / titles ending in -а / -я must never get a female voice
+            "князь", "судья", "староста", "слуга", "воевода", "батюшка", "владыка", "дядя",
+            "мужчина", "юноша", "дедушка", "папа", "господин", "сударь", "пан", "герр"));
+    /** Common English female given names (the Cyrillic -а/-я ending covers ru/uk/by names). */
+    private static final java.util.Set<String> CAST_FEMALE_NAME_HINTS = new HashSet<String>(java.util.Arrays.asList(
+            "mary", "anna", "anne", "sarah", "elizabeth", "jane", "emma", "kate", "alice", "margaret",
+            "susan", "lisa", "helen", "nina", "vera", "daria", "sophia", "sophie", "martha", "clara",
+            "julia", "charlotte", "olivia", "emilia", "natalie", "nadine", "rose", "rachel", "rebecca",
+            "sofia", "victoria", "veronica", "polina", "galina", "irina", "larisa", "lyudmila", "valentina",
+            // female titles / nouns of address in plays (they never end in -а/-я)
+            "lady", "miss", "mrs", "ms", "madam", "madame", "dame", "queen", "princess", "duchess",
+            "countess", "mistress", "frau", "fräulein", "senora", "signora", "миссис", "мисс",
+            "мадам", "мадмуазель", "фрау", "леди", "королева", "княгиня", "графиня", "богиня"));
+
+    /**
+     * A play/dialogue speaker label in flat page text: «Липочка. Сейчас…», «Аграфена Кондратьевна. Что…»,
+     * «ГОРОДНИЧИЙ: …», «LADY MACBETH. …». Anchored to the start of the text or to sentence-ending
+     * punctuation so ordinary mid-sentence words are never mistaken for a speaker name.
+     */
+    private static final java.util.regex.Pattern SPEAKER_LABEL_PATTERN = java.util.regex.Pattern.compile(
+            "(?:^|(?<=[.!?…»\"]))\\s*([А-ЯЁA-Z][\\wа-яёА-ЯЁA-Za-z'’\\-]{1,}(?:\\s+[А-ЯЁA-Z][\\wа-яёА-ЯЁA-Za-z'’\\-]{1,}){0,2})[.:]\\s+(?=[А-ЯЁA-Z«\"—0-9])");
+
+    /** Known speakers of one printed page, each with a stable voice + timbre. */
+    static final class DialogueCast {
+        /** speaker name (as printed) -> Edge Neural voice id */
+        final Map<String, String> nameToVoice = new HashMap<String, String>();
+        /** speaker name (as printed) -> distinct timbre (Pitch/rate/formant variation) */
+        final Map<String, VoiceFilterEngine.Params> nameToFilter = new HashMap<String, VoiceFilterEngine.Params>();
+        /** known label pattern built from the detected names (null when not a dialogue page) */
+        final java.util.regex.Pattern knownLabelPattern;
+
+        DialogueCast(java.util.List<String> names) {
+            // Assign voices in first-appearance order and RESOLVE COLLISIONS inside this page:
+            // two different characters must never share one base voice when the pool still has a
+            // free voice (2026-12-24: Липочка and Аграфена Кондратьевна both hashed to the same
+            // voice - the listener heard no voice change between the two women). Characters with
+            // the same voice on purpose (pool exhausted) still differ by their own voiceFilter
+            // timbre from castFilterFor().
+            java.util.Set<String> usedVoices = new HashSet<String>();
+            for (int i = 0; i < names.size(); i++) {
+                String n = names.get(i);
+                if (nameToVoice.containsKey(n)) {
+                    continue;
+                }
+                String voice = castVoiceFor(n);
+                if (usedVoices.contains(voice)) {
+                    String[] pool = isLikelyFemaleName(normalizeSpeakerName(n).toLowerCase(Locale.US))
+                            ? CAST_FEMALE_VOICES : CAST_MALE_VOICES;
+                    int start = -1;
+                    for (int k = 0; k < pool.length; k++) {
+                        if (pool[k].equals(voice)) { start = k; break; }
+                    }
+                    for (int k = 1; k <= pool.length && start >= 0; k++) {
+                        String cand = pool[(start + k) % pool.length];
+                        if (!usedVoices.contains(cand)) {
+                            voice = cand;
+                            break;
+                        }
+                    }
+                }
+                usedVoices.add(voice);
+                nameToVoice.put(n, voice);
+                nameToFilter.put(n, castFilterFor(n));
+            }
+            knownLabelPattern = names.isEmpty() ? null : buildKnownLabelPattern(names);
+        }
+
+        boolean isDialoguePage() {
+            return knownLabelPattern != null && nameToVoice.size() >= 2;
+        }
+    }
+
+    /** Builds the page's dialogue cast from the printed page text, or null when it is not dialogue. */
+    static DialogueCast buildDialogueCastFromPageText(String rawPageText) {
+        if (rawPageText == null || rawPageText.trim().length() < 12) {
+            return null;
+        }
+        try {
+            // Pause markers can sit where a sentence ends - treat them as sentence breaks so a label
+            // right after «ttsPAUSE» is still recognized as a speaker change.
+            String flat = rawPageText.replace("ttsPAUSE", ". ");
+            java.util.regex.Matcher m = SPEAKER_LABEL_PATTERN.matcher(flat);
+            java.util.LinkedHashMap<String, Integer> counts = new java.util.LinkedHashMap<String, Integer>();
+            int total = 0;
+            int maxOneName = 0;
+            while (m.find()) {
+                String name = normalizeSpeakerName(m.group(1));
+                if (name.isEmpty()) continue;
+                Integer c = counts.get(name);
+                int nc = (c == null ? 0 : c) + 1;
+                counts.put(name, nc);
+                total++;
+                if (nc > maxOneName) maxOneName = nc;
+            }
+            if (counts.size() < 2 || total < 3) {
+                return null; // ordinary prose page - the model prompt rules handle its own dialogue
+            }
+            java.util.List<String> names = new ArrayList<String>(counts.keySet());
+            return new DialogueCast(names);
+        } catch (Throwable t) {
+            safeLogE(t);
+            return null;
+        }
+    }
+
+    /** Strips and collapses whitespace so «Аграфена  Кондратьевна» and «Аграфена Кондратьевна» match. */
+    static String normalizeSpeakerName(String name) {
+        if (name == null) return "";
+        return name.trim().replaceAll("\\s+", " ");
+    }
+
+    /** Deterministic stable voice for a character name - identical on every line and every page. */
+    static String castVoiceFor(String name) {
+        String key = normalizeSpeakerName(name).toLowerCase(Locale.US);
+        String[] pool = isLikelyFemaleName(key) ? CAST_FEMALE_VOICES : CAST_MALE_VOICES;
+        int h = key.hashCode();
+        if (h == Integer.MIN_VALUE) h = 0;
+        return pool[Math.abs(h) % pool.length];
+    }
+
+    /** Deterministic distinct timbre per character so same-pool voices still sound different. */
+    static VoiceFilterEngine.Params castFilterFor(String name) {
+        String key = normalizeSpeakerName(name).toLowerCase(Locale.US);
+        int h = Math.abs(key.hashCode());
+        float pitch = 0.90f + (h % 11) * 0.022f;          // 0.90 .. 1.12
+        float formant = 0.92f + ((h / 11) % 9) * 0.02f;  // 0.92 .. 1.08
+        float rate = 0.94f + ((h / 99) % 6) * 0.02f;     // 0.94 .. 1.04
+        return new VoiceFilterEngine.Params(pitch, rate, formant,
+                0f, 0f, 0f, 0f, 0f, 0f, 0f, 5.1f, 0f, "Cast:" + key);
+    }
+
+    /** Name-based gender heuristic for the fallback cast (the model path judges gender properly). */
+    static boolean isLikelyFemaleName(String lowerName) {
+        if (lowerName == null || lowerName.isEmpty()) return false;
+        String first = lowerName.trim().split("\\s+")[0];
+        if (CAST_MALE_NAME_EXCEPTIONS.contains(first)) return false;
+        if (CAST_FEMALE_NAME_HINTS.contains(first)) return true;
+        // Russian/Ukrainian/Belarusian female given names end in -а / -я (Липочка, Аграфена, Марья).
+        return first.endsWith("а") || first.endsWith("я");
+    }
+
+    /** Regex that matches any KNOWN speaker label of this page at a sentence boundary. */
+    private static java.util.regex.Pattern buildKnownLabelPattern(java.util.List<String> names) {
+        StringBuilder sb = new StringBuilder(256);
+        sb.append("(?:^|(?<=[.!?…»\"]))\\s*(");
+        java.util.List<String> sorted = new ArrayList<String>(names);
+        Collections.sort(sorted, new Comparator<String>() {
+            @Override
+            public int compare(String a, String b) {
+                return b.length() - a.length(); // longest names first: «Аграфена Кондратьевна» > «Аграфена»
+            }
+        });
+        for (int i = 0; i < sorted.size(); i++) {
+            if (i > 0) sb.append('|');
+            sb.append(java.util.regex.Pattern.quote(sorted.get(i)));
+        }
+        sb.append(")[.:]\\s+(?=[А-ЯЁA-Z«\"—0-9])");
+        return java.util.regex.Pattern.compile(sb.toString());
+    }
+
+    /**
+     * Applies the deterministic dialogue cast to parsed model segments: every non-visual text segment
+     * that still speaks a KNOWN speaker label («Липочка. Сейчас, сейчас…») is split at the labels,
+     * the labels are removed from the spoken words and every part gets its character's own voice.
+     * Segments without known labels pass through untouched, so a model that already obeyed rules
+     * 4.8/4.8.1-4.8.3 keeps full control of its own voices.
+     */
+    static List<Segment> applyDialogueCastIfNeeded(List<Segment> segments, DialogueCast cast) {
+        if (cast == null || !cast.isDialoguePage() || segments == null || segments.isEmpty()) {
+            return segments;
+        }
+        boolean changed = false;
+        List<Segment> out = new ArrayList<Segment>(segments.size());
+        for (int i = 0; i < segments.size(); i++) {
+            Segment seg = segments.get(i);
+            if (seg == null || seg.isVisual || seg.text == null || seg.text.trim().isEmpty()) {
+                out.add(seg);
+                continue;
+            }
+            List<Segment> split = splitSegmentAtSpeakerLabels(seg, cast);
+            if (split.size() != 1 || split.get(0) != seg) {
+                changed = true;
+            }
+            out.addAll(split);
+        }
+        return changed ? out : segments;
+    }
+
+    /** Splits ONE segment at every known speaker label inside its spoken text. */
+    static List<Segment> splitSegmentAtSpeakerLabels(Segment seg, DialogueCast cast) {
+        List<Segment> out = new ArrayList<Segment>();
+        if (seg == null || seg.isVisual || seg.text == null || seg.text.trim().isEmpty()
+                || cast == null || !cast.isDialoguePage()) {
+            out.add(seg);
+            return out;
+        }
+        try {
+            java.util.regex.Matcher m = cast.knownLabelPattern.matcher(seg.text);
+            List<Integer> nameStarts = new ArrayList<Integer>();
+            List<Integer> labelEnds = new ArrayList<Integer>();
+            List<String> labelNames = new ArrayList<String>();
+            while (m.find()) {
+                nameStarts.add(m.start(1));
+                labelEnds.add(m.end());
+                labelNames.add(m.group(1));
+            }
+            if (nameStarts.isEmpty()) {
+                out.add(seg);
+                return out;
+            }
+            boolean firstPart = true;
+            // 1) leading narration before the first label keeps the original (narrator) voice
+            int narrationEnd = nameStarts.get(0);
+            String narration = seg.text.substring(0, narrationEnd).trim();
+            if (!narration.isEmpty()) {
+                String[] words = narration.split("\\s+");
+                String firstAnchor = joinWords(words, 0, Math.min(3, words.length));
+                String lastAnchor = joinWords(words, Math.max(0, words.length - 3), words.length);
+                out.add(new Segment(false, narration, narration, seg.box,
+                        firstPart ? seg.bgMusic : "", firstPart ? seg.bgVolume : -1f,
+                        seg.voice, seg.voiceFilter,
+                        new String[]{firstAnchor, lastAnchor}, null));
+                firstPart = false;
+            }
+            // 2) every labelled turn becomes its own segment: the name is dropped from the spoken
+            //    words, the character's own voice + timbre is applied, and the printed label stays
+            //    inside the first `hl` anchor + the `map` pair so the word highlight still aligns.
+            for (int i = 0; i < nameStarts.size(); i++) {
+                int spokenStart = labelEnds.get(i);
+                int spokenEnd = (i + 1 < nameStarts.size()) ? nameStarts.get(i + 1) : seg.text.length();
+                String spoken = seg.text.substring(spokenStart, spokenEnd).trim();
+                if (spoken.isEmpty()) continue;
+                String labelName = labelNames.get(i);
+                String printedLabel = seg.text.substring(nameStarts.get(i), labelEnds.get(i)).trim();
+                String[] spokenWords = spoken.split("\\s+");
+                String[] printedWords = (printedLabel + " " + spoken).trim().split("\\s+");
+                String firstAnchor = joinWords(printedWords, 0, Math.min(4, printedWords.length));
+                String lastAnchor = joinWords(spokenWords, Math.max(0, spokenWords.length - 3), spokenWords.length);
+                String mapPrinted = joinWords(printedWords, 0, Math.min(3, printedWords.length));
+                String mapSpoken = joinWords(spokenWords, 0, Math.min(2, spokenWords.length));
+                String[][] map = (!mapSpoken.isEmpty() && !mapPrinted.isEmpty()
+                        && !mapPrinted.equals(mapSpoken))
+                        ? new String[][]{{mapPrinted, mapSpoken}}
+                        : null;
+                out.add(new Segment(false, spoken, spoken, seg.box,
+                        firstPart ? seg.bgMusic : "", firstPart ? seg.bgVolume : -1f,
+                        castVoiceFor(labelName), castFilterFor(labelName),
+                        new String[]{firstAnchor, lastAnchor}, map));
+                firstPart = false;
+            }
+            if (out.isEmpty()) {
+                out.add(seg);
+            }
+            return out;
+        } catch (Throwable t) {
+            safeLogE(t);
+            out.clear();
+            out.add(seg);
+            return out;
+        }
+    }
+
+    /** Joins words[from..to) with single spaces. */
+    private static String joinWords(String[] words, int from, int to) {
+        if (words == null || words.length == 0 || from >= to) return "";
+        StringBuilder sb = new StringBuilder(64);
+        for (int i = Math.max(0, from); i < Math.min(to, words.length); i++) {
+            if (i > Math.max(0, from)) sb.append(' ');
+            sb.append(words[i]);
+        }
+        return sb.toString().trim();
     }
 
     static List<Segment> deduplicateAdjacentCaptionSegments(List<Segment> raw) {

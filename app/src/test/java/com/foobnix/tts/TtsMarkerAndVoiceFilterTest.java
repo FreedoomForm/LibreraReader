@@ -16,6 +16,7 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
 /**
@@ -3065,4 +3066,117 @@ public class TtsMarkerAndVoiceFilterTest {
         }
     }
 
+
+
+    // ==================== 2026-12-24: dialogue multi-voice reading fixes ====================
+
+    private static final String OSTROVSKY_PAGE =
+            "Липочка. Сейчас, сейчас, маменька! Аграфена Кондратьевна. Что ты, что ты, негодная! "
+                    + "Липочка. Право, маменька, я не виновата! Аграфена Кондратьевна. Врёшь, врёшь, негодная! "
+                    + "Липочка. Ей-богу, не виновата! Устинья Наумовна. Полно вам ссориться.";
+
+    @Test
+    public void resolveSegmentVoice_speakerVoiceAlwaysWinsOverConfiguredVoice() {
+        // Regression for "он вообще не меняет голоса во время чтения диалога разных людей":
+        // resolveVoice(configured, ...) short-circuits to the configured voice, so a model-tagged
+        // per-speaker voice must bypass it. The configured voice stays the narrator default.
+        assertEquals("ru-RU-SvetlanaNeural",
+                EdgeTtsClient.resolveSegmentVoice(
+                        "ru-RU-DmitryNeural", "ru", "ru-RU-SvetlanaNeural", "", "Сейчас, сейчас, маменька!"));
+        assertEquals("ru-RU-DmitryNeural",
+                EdgeTtsClient.resolveSegmentVoice(
+                        "ru-RU-DmitryNeural", "ru", "", "", "Иван вошёл в комнату"));
+        // Multilingual cast voices must survive the language gate for any book language.
+        assertEquals("de-DE-SeraphinaMultilingualNeural",
+                EdgeTtsClient.resolveSegmentVoice(
+                        "ru-RU-DmitryNeural", "ru", "de-DE-SeraphinaMultilingualNeural", "", "Что ты, негодная!"));
+    }
+
+    @Test
+    public void dialogueCast_detectsPlayPageAndGivesEveryCharacterItsOwnVoice() {
+        GemmaPageReader.DialogueCast cast = GemmaPageReader.buildDialogueCastFromPageText(OSTROVSKY_PAGE);
+        assertNotNull("play page must be detected as dialogue", cast);
+        assertTrue(cast.isDialoguePage());
+        assertTrue(cast.nameToVoice.containsKey("Липочка"));
+        assertTrue(cast.nameToVoice.containsKey("Аграфена Кондратьевна"));
+        assertTrue(cast.nameToVoice.containsKey("Устинья Наумовна"));
+        // The three women MUST NOT share one base voice - the listener must HEAR the speaker change.
+        String v1 = cast.nameToVoice.get("Липочка");
+        String v2 = cast.nameToVoice.get("Аграфена Кондратьевна");
+        String v3 = cast.nameToVoice.get("Устинья Наумовна");
+        assertNotNull(v1);
+        assertNotNull(v2);
+        assertNotNull(v3);
+        assertFalse("Липочка and Аграфена Кондратьевна must differ: " + v1, v1.equals(v2));
+        assertFalse("Липочка and Устинья Наумовна must differ: " + v1, v1.equals(v3));
+        assertFalse("Аграфена Кондратьевна and Устинья Наумовна must differ: " + v2, v2.equals(v3));
+        // stable across calls (same character -> same voice on every line and page)
+        assertEquals(v1, GemmaPageReader.buildDialogueCastFromPageText(OSTROVSKY_PAGE).nameToVoice.get("Липочка"));
+    }
+
+    @Test
+    public void dialogueCast_ignoresOrdinaryProsePages() {
+        assertNull(GemmaPageReader.buildDialogueCastFromPageText(
+                "Иван И. Иванов. Родился он в Москве. Он пришёл. Дождь шёл весь день."));
+        assertNull(GemmaPageReader.buildDialogueCastFromPageText("Короткий текст."));
+        assertNull(GemmaPageReader.buildDialogueCastFromPageText(null));
+    }
+
+    @Test
+    public void splitSegmentAtSpeakerLabels_dropsSpokenNamesAndAssignsCharacterVoices() {
+        GemmaPageReader.DialogueCast cast = GemmaPageReader.buildDialogueCastFromPageText(OSTROVSKY_PAGE);
+        assertNotNull(cast);
+        GemmaPageReader.Segment seg = new GemmaPageReader.Segment(
+                false, "Липочка. Сейчас, сейчас, маменька! Аграфена Кондратьевна. Что ты, что ты, негодная!",
+                null);
+        List<GemmaPageReader.Segment> parts = GemmaPageReader.splitSegmentAtSpeakerLabels(seg, cast);
+        assertEquals(2, parts.size());
+        // the speaker names are NEVER spoken aloud any more
+        assertEquals("Сейчас, сейчас, маменька!", parts.get(0).text);
+        assertEquals("Что ты, что ты, негодная!", parts.get(1).text);
+        // every character speaks in their OWN voice
+        assertTrue(parts.get(0).hasSpeakerVoice());
+        assertTrue(parts.get(1).hasSpeakerVoice());
+        assertFalse(parts.get(0).voice.equals(parts.get(1).voice));
+        // and the printed label stays inside the first hl anchor so the highlighter can find the line
+        assertTrue(parts.get(0).hlAnchors.length > 0 && parts.get(0).hlAnchors[0].contains("Липочка"));
+        assertTrue(parts.get(1).hlAnchors.length > 0 && parts.get(1).hlAnchors[0].contains("Аграфена Кондратьевна"));
+        // a segment WITHOUT known speaker labels must pass through untouched
+        GemmaPageReader.Segment plain = new GemmaPageReader.Segment(false, "Обычное повествование без реплик.", null);
+        List<GemmaPageReader.Segment> same = GemmaPageReader.splitSegmentAtSpeakerLabels(plain, cast);
+        assertEquals(1, same.size());
+        assertSame(plain, same.get(0));
+    }
+
+    @Test
+    public void dialogueCastPromptRulesAreEmbeddedInBothNarrationPrompts() {
+        String rules = GemmaPageReader.buildDialogueCastPromptRules();
+        assertTrue(rules.contains("4.8.1 DIALOGUE SPEAKER NAMES ARE NEVER READ ALOUD"));
+        assertTrue(rules.contains("4.8.2 PERSONA VS DIALOGUE VOICES"));
+        assertTrue(rules.contains("4.8.3 PLAYS & MULTI-CHARACTER DIALOGUE"));
+        assertTrue(rules.contains("Липочка"));
+        // both provider prompts (Gemma and Z.ai) must carry the dialogue rules
+        String[] zai = GemmaPageReader.buildZaiSystemAndUserPrompt(
+                false, OSTROVSKY_PAGE, null, "ru-RU-DmitryNeural", "", "");
+        assertTrue("Z.ai prompt must embed 4.8.1", zai[0].contains("4.8.1 DIALOGUE SPEAKER NAMES ARE NEVER READ ALOUD"));
+        assertTrue("Z.ai prompt must embed 4.8.3", zai[0].contains("4.8.3 PLAYS & MULTI-CHARACTER DIALOGUE"));
+        String gemma = GemmaPageReader.buildGemmaPromptText(
+                false, OSTROVSKY_PAGE, null, "ru-RU-DmitryNeural", "", "");
+        assertTrue("Gemma prompt must embed 4.8.1", gemma.contains("4.8.1 DIALOGUE SPEAKER NAMES ARE NEVER READ ALOUD"));
+        assertTrue("Gemma prompt must embed 4.8.2", gemma.contains("4.8.2 PERSONA VS DIALOGUE VOICES"));
+        // the pre-existing rules must survive untouched (T45: never delete prompt content)
+        assertTrue(gemma.contains("4.8 DYNAMIC SPEAKER VOICES"));
+        assertTrue(gemma.contains("NEVER change spoken words"));
+        assertTrue(gemma.contains("STRICT VERBATIM BOOK TEXT"));
+        // the ABSOLUTE COMMAND block must state the persona-vs-cast rule too
+        String abs = GemmaPageReader.buildAbsoluteCommandBlock("Читай как Ричард Фейнман");
+        assertTrue(abs.contains("persona and tone shape the NARRATOR"));
+    }
+
+    @Test
+    public void personaNeverCollapsesDialogueCast_promptSaysItExplicitly() {
+        String rules = GemmaPageReader.buildDialogueCastPromptRules();
+        assertTrue(rules.contains("NEVER COLLAPSE THE CAST INTO ONE VOICE"));
+        assertTrue(rules.contains("EVERY dialogue segment MUST carry"));
+    }
 }

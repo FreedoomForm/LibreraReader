@@ -811,9 +811,9 @@ public final class Mp3BookExporter {
                                 if (seg == null || TxtUtils.isEmpty(seg.text)) {
                                     return;
                                 }
-                                String v = EdgeTtsClient.resolveVoice(
+                                String v = EdgeTtsClient.resolveSegmentVoice(
                                         options.voiceId, liveLang[0],
-                                        seg.hasSpeakerVoice() ? seg.voice : liveVoice[0], seg.text);
+                                        seg.voice, liveVoice[0], seg.text);
                                 VoiceFilterEngine.Params segVf = seg.hasSpeakerVoiceFilter()
                                         ? seg.voiceFilter : livePageVf[0];
                                 float rate = Math.max(0.25f, Math.min(2.5f,
@@ -846,9 +846,9 @@ public final class Mp3BookExporter {
                             ? res.voiceFilter : baseFilter;
                     for (GemmaPageReader.Segment seg : res.segments) {
                         if (seg == null || TxtUtils.isEmpty(seg.text)) continue;
-                        String v = EdgeTtsClient.resolveVoice(
+                        String v = EdgeTtsClient.resolveSegmentVoice(
                                 options.voiceId, res.languageCode,
-                                seg.hasSpeakerVoice() ? seg.voice : res.recommendedVoice, seg.text);
+                                seg.voice, res.recommendedVoice, seg.text);
                         VoiceFilterEngine.Params effVf = seg.hasSpeakerVoiceFilter() ? seg.voiceFilter : pageVf;
                         float rate = Math.max(0.25f, Math.min(2.5f,
                                 options.speed * (effVf != null ? effVf.rate : 1.0f)));

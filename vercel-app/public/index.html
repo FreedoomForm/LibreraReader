@@ -290,6 +290,7 @@
             <li><b>Gemma (Google) — «Чтение»</b>: системный промпт разбора страницы (кнопка «Показать встроенный шаблон» выше показывает его целиком) + строгий JSON-контракт вывода.</li>
             <li><b>GLM (Z.ai) — «Чтение»</b>: отдельный нарративный промпт чтения (свой текст и своя логика мышления) — приложение отправляет его в Z.ai вместо промпта Gemma.</li>
             <li><b>Gemma (Google) и GLM (Z.ai) — «Разговор» (Live Talk)</b>: свой системный промпт диалога с учётом книги и роли, отдельный для Gemma и для GLM.</li>
+            <li><b>Диалоги и пьесы (оба промпта чтения)</b>: имена говорящих («Липочка.», «Аграфена Кондратьевна.», «— сказал Иван») не произносятся вслух, а каждому персонажу даётся свой устойчивый голос — чтение идёт от лица нескольких человек с реальной сменой голосов между репликами (правила 4.8 / 4.8.1–4.8.3).</li>
           </ul>
           Поле выше пустое = приложение использует эти встроенные промпты (это рекомендуемое состояние). Ваш текст в поле полностью заменяет промпт чтения для Gemma и Z.ai сразу.
         </div>
@@ -1227,6 +1228,8 @@
     '   4.6 EVERY FORMULA MUST BE SPOKEN COMPLETELY: every term and symbol is heard.',
     '   4.7 COMPLETENESS GUARANTEE: cover every sentence AND every formula of the BODY text in order (page furniture is never body text).',
     '   4.8 DYNAMIC SPEAKER VOICES: split `text` at SPEAKER-CHANGE boundaries; one speaker per segment.',
+    '   4.8.1 DIALOGUE SPEAKER NAMES ARE NEVER READ ALOUD (EXCEPTION to the verbatim rule 4.2/4.7 for speaker attribution only): in plays/dialogue the speaker label («Липочка.», «Аграфена Кондратьевна.», «ГОРОДНИЧИЙ:») and the dialogue attribution tag («— сказал Иван», «— ответила Марья») are attribution, NOT spoken text - NEVER read the character names aloud; use them only to pick that character\'s `voice`; keep the printed label inside the first `hl` anchor + one `map` pair so word-by-word highlighting stays aligned. Narration is ALWAYS read verbatim as usual.',
+    '   4.8.2 DIALOGUE VOICES (CRITICAL): every speaking character gets their OWN distinct voice from the catalog (SAME voice per character, gender/age-appropriate); a persona / custom reading instruction shapes the NARRATOR only and NEVER collapses the cast into one single voice; every dialogue segment MUST include "voice" (never omitted). When characters outnumber catalog voices, differentiate the rest with distinct per-segment `voiceFilter` timbres (pitch/formantScale/rate).',
     '{{PERSONA}}',
     '{{MUSIC_CATALOG}}',
     '   - HIGHLIGHT ANCHORS (`hl`): every segment carries verbatim first/last printed phrases.',

@@ -1398,9 +1398,9 @@ import java.util.concurrent.Future;
                             if (seg == null || seg.text == null || seg.text.trim().isEmpty()) {
                                 continue;
                             }
-                            String nextVoice = EdgeTtsClient.resolveVoice(
+                            String nextVoice = EdgeTtsClient.resolveSegmentVoice(
                                     AppState.get().ttsEdgeVoice, detectedLang,
-                                    seg.hasSpeakerVoice() ? seg.voice : gemmaVoice, seg.text);
+                                    seg.voice, gemmaVoice, seg.text);
                             VoiceFilterEngine.Params f = seg.hasSpeakerVoiceFilter()
                                     ? seg.voiceFilter
                                     : (nextFilter != null ? nextFilter : VoiceFilterEngine.Params.NEUTRAL);
@@ -2334,10 +2334,11 @@ import java.util.concurrent.Future;
                                             assignedIdx = streamedSegments.size();
                                             streamedSegments.add(segment);
                                             segLang = headerLangHolder[0];
-                                            segVoice = EdgeTtsClient.resolveVoice(
+                                            segVoice = EdgeTtsClient.resolveSegmentVoice(
                                                     AppState.get().ttsEdgeVoice,
                                                     segLang,
-                                                    segment.hasSpeakerVoice() ? segment.voice : headerVoiceHolder[0],
+                                                    segment.voice,
+                                                    headerVoiceHolder[0],
                                                     segment.text);
                                             VoiceFilterEngine.Params vf = segment.hasSpeakerVoiceFilter()
                                                     ? segment.voiceFilter
@@ -2606,9 +2607,12 @@ import java.util.concurrent.Future;
                                         @Override
                                         public EdgeTtsClient.SynthesisResult call() throws Exception {
                                             File out = new File(cacheDir, "seg_" + sessionToken + "_" + batchIdx + ".mp3");
+                                            // Per-speaker voice (dialogue character) must WIN over the
+                                            // configured narrator voice - resolveVoice(configured,...)
+                                            // would short-circuit to the configured voice otherwise.
                                             String bVoice = bSeg.hasSpeakerVoice()
                                                     ? EdgeTtsClient.resolveVoice(
-                                                            AppState.get().ttsEdgeVoice, synthLang, bSeg.voice, bSeg.text)
+                                                            "", synthLang, bSeg.voice, bSeg.text)
                                                     : voice;
                                             float bSpeed = effectiveEdgeSpeed;
                                             float bPitch = effectiveEdgePitch;
@@ -2708,9 +2712,12 @@ import java.util.concurrent.Future;
                             currentAudio = batchFut.get();
                         } else {
                             File out = new File(cacheDir, "seg_" + sessionToken + "_" + i + "_r" + playAttempt + ".mp3");
+                            // Per-speaker voice (dialogue character) must WIN over the configured
+                            // narrator voice - resolveVoice(configured,...) would short-circuit
+                            // to the configured voice otherwise (2026-12-24 multi-voice bug).
                             String pVoice = seg.hasSpeakerVoice()
                                     ? EdgeTtsClient.resolveVoice(
-                                            AppState.get().ttsEdgeVoice, synthLang, seg.voice, seg.text)
+                                            "", synthLang, seg.voice, seg.text)
                                     : voice;
                             float pSpeed = effectiveEdgeSpeed;
                             float pPitch = effectiveEdgePitch;
