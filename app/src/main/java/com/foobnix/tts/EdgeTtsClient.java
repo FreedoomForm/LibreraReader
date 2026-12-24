@@ -893,6 +893,27 @@ public final class EdgeTtsClient {
         return list;
     }
 
+    /**
+     * Resolves the effective Edge Neural voice for ONE narration segment. When the model tagged
+     * the segment with its own per-speaker voice (dynamic multi-voice cast: dialogue characters),
+     * THAT speaker voice always wins over the configured base/narrator voice - passing the
+     * configured voice as {@link #resolveVoice}'s first argument would short-circuit and return
+     * it immediately, silently collapsing every dialogue character into one single voice
+     * (2026-12-24 bug report: "он вообще не меняет голоса во время чтения диалога разных людей").
+     * The configured voice stays the default narrator voice for segments without a speaker voice.
+     */
+    public static String resolveSegmentVoice(
+            String configuredVoice,
+            String languageCode,
+            String speakerVoice,
+            String fallbackRecommendedVoice,
+            String sampleText) {
+        if (speakerVoice != null && !speakerVoice.trim().isEmpty()) {
+            return resolveVoice("", languageCode, speakerVoice.trim(), sampleText);
+        }
+        return resolveVoice(configuredVoice, languageCode, fallbackRecommendedVoice, sampleText);
+    }
+
     public static String resolveVoice(String configuredVoice, String languageCode, String gemmaRecommendedVoice, String sampleText) {
         if (configuredVoice != null && !configuredVoice.trim().isEmpty()) {
             return configuredVoice.trim();

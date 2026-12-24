@@ -95,9 +95,13 @@ public final class TtsPageDiskCache {
         // user's explicit voice at synthesis time. Keeping the voice in the key made
         // every voice switch a full AI re-analysis of already-read pages (5+ minute
         // waits); now switching voice reuses the cached analysis instantly.
+        // v11 (2026-12-24 dialogue fix): the page ANALYSIS itself changed - speaker
+        // labels are no longer spoken aloud and every dialogue segment now carries its
+        // own per-character voice - so every v10 cache entry (names spoken, single
+        // voice) must be re-analyzed once under the new prompt rules.
         String safeText = rawText == null ? "" : rawText.trim();
         String safePrompt = GemmaVoicePersona.resolveEffectivePromptForCache(customPrompt);
-        String raw = "v10|" + GemmaPageReader.getActiveCacheModelTag()
+        String raw = "v11|" + GemmaPageReader.getActiveCacheModelTag()
                 + "|b=" + (bookPath == null ? "" : bookPath)
                 + "|p=" + pageNumber
                 + "|t=" + sha256Hex(safeText) + ":" + safeText.length()
